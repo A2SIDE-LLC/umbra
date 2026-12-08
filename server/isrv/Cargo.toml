@@ -1,0 +1,33 @@
+[package]
+name = "mc189-isrv"
+version = "0.1.0"
+edition = "2021"
+description = "月蝕 싱글 내장서버 — 자바 없이 도는 1.8.9(프로토콜 47) 서버. docs/lanes/rsingle.md"
+publish = false
+
+[dependencies]
+flate2 = "1.1"
+serde_json = "1"
+isrv-worldgen = { path = "../isrv-worldgen" }
+# ---- rs-online ---- 정품 로그인 확인(hasJoined)·암호화 (docs/lanes/rs-online.md). 클라(루트 Cargo.toml)와 같은 판·기능
+aes = "0.8"
+rsa = { version = "0.9", default-features = false, features = ["std", "u64_digit"] }
+sha1 = { version = "0.10", features = ["oid"] }
+rand = "0.8"
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+# ---- mods v5 ---- 서버 쪽 모드 실행기 (docs/lanes/mods-v5.md §6). 클라(루트 Cargo.toml)와 같은 판·기능
+sha2 = "0.10"
+wasmtime = { version = "=49.0.2", default-features = false, features = ["cranelift", "runtime", "std"], optional = true }
+# ---- rtmpack ---- 모드 팩 폴더(zip/jar) 읽기 — 클라 mc_draw3 와 서버 mc_srv_pack 이 같이 쓴다 (src/modpack.rs). 클라(루트 Cargo.toml)와 같은 판·기능
+zip = { version = "9", default-features = false, features = ["deflate"], optional = true }
+# modpack.rs 의 O_NOFOLLOW (심링크 거부)
+libc = { version = "0.2", optional = true }
+
+[features]
+default = ["mods"]
+# v5 모드 실행기 (wasmtime). 끄면 v5 등록표 읽기·보존만 남고 모드는 안 돈다
+mods = ["dep:wasmtime", "dep:zip", "dep:libc"]
+
+[dev-dependencies]
+# v5 시험: 텍스트(wat)로 작은 모드를 만든다 (루트와 같은 판)
+wat = "=1.259.0"

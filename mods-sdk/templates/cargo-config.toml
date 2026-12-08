@@ -1,0 +1,3 @@
+# `cargo build` 만 쳐도 wasm 으로 (mc189 mod build 도 같은 것을 부른다)
+[build]
+target = "wasm32-unknown-unknown"

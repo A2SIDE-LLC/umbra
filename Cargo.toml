@@ -1,0 +1,5 @@
+[workspace]
+resolver = "2"
+members = ["server/isrv", "server/isrv-worldgen"]
+# 시험용 예제 모드·SDK 는 각자 독립 크레이트 (wasm32 로 따로 빌드된다)
+exclude = ["mods-sdk", "mods-examples"]

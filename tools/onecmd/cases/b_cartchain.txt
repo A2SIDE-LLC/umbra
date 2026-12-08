@@ -1,0 +1,9 @@
+# (b) 명령 블록 수레 6대 사슬 — 레드스톤 블록·작동 레일이 떨어져 깔리고, 수레들이 쌓인 채 명령을 돌린 뒤
+#     맨 위 수레가 kill 로 모두 지움. 정품에서 되는 꼴: 수레가 바깥(위), 떨어지는 레일·레드스톤이 안쪽(아래)
+#     (레드스톤이 위·수레가 아래인 꼴은 정품에서도 레드스톤이 아이템으로 떨어지고 수레가 안 돈다 — 2026-11-06 확인)
+@box -3 0 -3 12 20 12
+#     정리는 1.8 식: 수레가 옆에 정리용 명령 블록(fill air)을 놓고 그 밑에 레드스톤 블록을 놓아 1틱 뒤 기둥을 지운다.
+@wait 10
+tp t 0.5 4 -6.5
+setblock 0 4 0 command_block 0 replace {Command:"summon MinecartCommandBlock ~ ~1 ~ {Command:kill @e[type=MinecartCommandBlock,r=1],Riding:{id:MinecartCommandBlock,Command:setblock ~ ~-1 ~1 redstone_block,Riding:{id:MinecartCommandBlock,Command:\"setblock ~ ~ ~1 command_block 0 replace {Command:fill ~ ~-2 ~-1 ~ ~1 ~ air}\",Riding:{id:MinecartCommandBlock,Command:setblock ~ ~3 ~ wool 14,Riding:{id:MinecartCommandBlock,Command:setblock ~ ~3 ~ wool 5,Riding:{id:MinecartCommandBlock,Command:fill ~2 ~-2 ~2 ~6 ~ ~6 stonebrick 0 hollow,Riding:{id:FallingSand,Block:activator_rail,Time:1,Riding:{id:FallingSand,Block:redstone_block,Time:1}}}}}}}}"}
+setblock 1 4 0 redstone_block

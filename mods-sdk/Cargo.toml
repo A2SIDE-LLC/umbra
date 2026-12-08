@@ -1,0 +1,32 @@
+[package]
+name = "mc189-mod-sdk"
+version = "0.5.0"
+edition = "2021"
+rust-version = "1.83"
+description = "月蝕(mc189rs) 모드 SDK — wasm32 모드의 Mod 트레이트·매크로·import 묶음 (ABI v1~v5·v7)"
+authors = ["shino"]
+readme = false
+keywords = ["minecraft", "wasm", "mod", "sdk"]
+categories = ["game-development", "no-std", "wasm"]
+# ---- sdkdx ---- 공개 준비만 (docs/lanes/sdkdx.md 「배포」). 실제 공개는 shino 가 정한 뒤에 — 그때까지 publish 를 막아 둔다
+publish = false
+# 크레이트 묶음에 넣지 않을 것 (시험 호스트·템플릿 시험 산출물)
+exclude = ["hosttest/", "target/"]
+
+# 메인 워크스페이스와 분리
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+default = []
+# ---- brmod ---- std 를 쓰는 모드용: SDK 의 wasm 할당기·panic 핸들러를 빼고 std 것을 쓴다
+std = []
+# ---- sdkdx ---- 패닉 메시지를 형식대로 (expect("…")·panic!("{x}") 도). 끄면(기본) 고정 글만 — 자리(파일:줄:칸)는 늘 나온다.
+# 켜면 형식 코드를 안 쓰던 모드가 약 8 KB 커진다. `mc189 mod new` 템플릿은 켠다 (개발 편의)
+panic-message = []
+
+[package.metadata.mc189]
+# 이 SDK 가 낼 수 있는 mc_abi (src/compat.rs HOST_ABIS 와 같다)
+abis = [1, 2, 3, 4, 5, 7]

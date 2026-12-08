@@ -1,0 +1,22 @@
+[package]
+name = "__MOD_ID__"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# 혼자 도는 크레이트 (다른 워크스페이스 안에 만들어도 섞이지 않게)
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+__SDK_DEP__
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+# 함수 이름(name 섹션)은 남긴다 — 모드가 죽으면 게임이 「어느 함수에서」를 보여 준다. 크기를 더 줄이려면 "symbols"
+strip = "debuginfo"
