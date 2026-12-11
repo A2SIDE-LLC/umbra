@@ -93,6 +93,6 @@ cargo run --release -p mc189-isrv --example serve   # サンプルのサーバ�
 ---
 
 <p align="center">
-  <sub>開発</sub><br>
+  <sub>Developed by</sub><br>
   <a href="https://a2side.com"><img src="assets/a2side.png" alt="A2SIDE" width="200"></a>
 </p>
