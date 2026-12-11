@@ -1,14 +1,12 @@
-<p align="center"><img src=".github/logo.png" width="120" alt="umbra"></p>
-
 <p align="center"><img src="assets/logo.png" alt="Umbra" width="256"></p>
 
-**日本語** | [English](README.en.md)
+**日本語** | [English](README.en.md) | [한국어](README.ko.md)
 
 # Umbra
 
 **Umbra は、Rust で一から書いた（Java を使わない）Minecraft サーバーです。標準は 1.8.9（プロトコル 47）で、1.7.10 と 1.12.2 のモードもあり、サーバー側で Veil モッド（wasm）を実行します。**
 
-Java なしで動く Rust 製の Minecraft サーバーです。標準は 1.8.9（プロトコル 47）で、サーバー起動時に `eklise-version` で 1.7.10 / 1.12.2 も選べます。サーバー側のモッドは [Veil](https://github.com/A2SIDE-LLC/veil) 規格の wasm モッドを wasmtime で実行します。
+1.7.10 / 1.12.2 はサーバー起動時に `eklise-version` で選びます。サーバー側のモッドは [Veil](https://github.com/A2SIDE-LLC/veil) 規格の wasm モッドで、wasmtime で実行します。
 
 月蝕 Eklise との関係：Umbra は Eklise（Minecraft 1.8.9 の Rust 製クライアント）の内蔵・専用サーバーとして育ちました。**クライアントは別で非公開**で、このリポジトリにはサーバーだけが入っています。バニラのクライアントでも接続できます（バニラのプロトコルにそのまま従っています）。
 

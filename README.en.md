@@ -1,14 +1,12 @@
-<p align="center"><img src=".github/logo.png" width="120" alt="umbra"></p>
-
 <p align="center"><img src="assets/logo.png" alt="Umbra" width="256"></p>
 
-[日本語](README.md) | **English**
+[日本語](README.md) | **English** | [한국어](README.ko.md)
 
 # Umbra
 
 **Umbra is a from-scratch Minecraft server written in Rust (no Java): 1.8.9 (protocol 47) by default, with 1.7.10 and 1.12.2 modes, and it runs Veil mods (wasm) on the server side.**
 
-A Minecraft server written in Rust that runs without Java. The default is 1.8.9 (protocol 47); when starting the server you can pick 1.7.10 or 1.12.2 instead with `eklise-version`. Server-side mods are wasm mods following the [Veil](https://github.com/A2SIDE-LLC/veil) spec, run with wasmtime.
+You pick 1.7.10 or 1.12.2 with `eklise-version` when starting the server. Server-side mods are wasm mods following the [Veil](https://github.com/A2SIDE-LLC/veil) spec, run with wasmtime.
 
 Relationship to 月蝕 Eklise: Umbra grew up as the built-in, dedicated server of Eklise (a Minecraft 1.8.9 client written in Rust). **The client is separate and private**; this repository contains only the server. Vanilla clients can connect too (Umbra follows the vanilla protocol exactly).
 
@@ -23,7 +21,7 @@ Relationship to 月蝕 Eklise: Umbra grew up as the built-in, dedicated server o
 | `data/` | Tables baked into the server at compile time (recipes, physics, sounds, etc. — see "Data" below) |
 | `mods-sdk/`, `mods-examples/` | A copy of the Veil SDK used in tests and 5 example mods (the tests build them to wasm) |
 
-## Build & Run
+## Build and run
 
 ```sh
 rustup target add wasm32-unknown-unknown   # The tests build the example mods as wasm
@@ -34,7 +32,7 @@ cargo run --release -p mc189-isrv --example serve   # Example server launcher (s
 
 For `serve` arguments and settings (`server.properties` keys, `eklise-version`, online-mode, bind address), see `server/isrv/examples/serve.rs` and `server/isrv/src/props.rs`. online-mode is off by default and the bind address defaults to 127.0.0.1. When exposing the server to the internet, read `conn::Limits` and `perm.rs` in the code first, not the `docs` (the results of the hardening audit are in the table below).
 
-## Implementation Status
+## Implementation status
 
 Legend: **Done** = code and tests exist · **Partial** = only partly done · **Not done** · **Unverified** = code exists but has not been checked on screen or compared with vanilla. "Evidence" refers to documentation paths in the original repository (a private monorepo); this repository contains only the code and tests. Statuses are based on the original `merge1112` branch (2026-11-16, commit `86e8ce2c`), and some records lag behind the code (the original docs also note that "the code is ahead of the docs").
 
