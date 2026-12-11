@@ -1,20 +1,13 @@
 //! __MOD_NAME__ — HUD 모드 틀 (`mc189 mod new --template hud`).
 //! 고치고 `mc189 mod dev` 를 켜 두면 저장할 때마다 빌드·설치되고, 게임이 바로 다시 불러온다.
 #![no_std]
-extern crate alloc;
-
-use alloc::format;
-use mc189_mod_sdk::settings::{Category, Check, Color, Icon, Slider, Table};
-use mc189_mod_sdk::{client, hud, keys, mc189_hud_parts, mc189_mod, mc189_settings, sub, subscribe, ui2, Mod};
+use mc189_mod_sdk::prelude::*;
 
 // ---- 허브 설정 (컴파일 때 검사되는 표 — 키를 상수로 읽으니 오타가 없다)
 const SHOW: Check = Check::new("show", "표시", true);
 const COLOR: Color = Color::new("color", "글자 색", 0xFFFFFF).tab(1);
 const ALPHA: Slider = Slider::new("bg_alpha", "배경 진하기", 0.0, 100.0, 5.0, 55.0).unit("%").tab(1);
 const SETTINGS: Table = Table::new(Category::Hud, Icon::Gauge).tabs(&["일반", "모양"]).items(&[SHOW.item(), COLOR.item(), ALPHA.item()]);
-mc189_settings!(SETTINGS);
-// ---- HUD 배치 편집기에 보일 조각
-mc189_hud_parts!("main" = "__MOD_NAME__");
 
 struct M {
     key: keys::KeyId,
@@ -48,4 +41,15 @@ impl Mod for M {
     }
 }
 
-mc189_mod!(M, abi = 4, id = "__MOD_ID__", name = "__MOD_NAME__", version = "0.1.0", description = "__MOD_NAME__", authors = ["__AUTHOR__"], groups = ["base", "ui"]);
+// 판(abi)은 매크로가 고른다 (main 만 있으면 4). ui2 를 쓰므로 groups 에 "ui"
+veil_mod! {
+    id: "__MOD_ID__",
+    name: "__MOD_NAME__",
+    version: "0.1.0",
+    description: "__MOD_NAME__",
+    authors: ["__AUTHOR__"],
+    main: M,
+    groups: ["base", "ui"],
+    settings: SETTINGS,
+    hud_parts: ["main" = "__MOD_NAME__"],
+}

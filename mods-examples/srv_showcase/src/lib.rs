@@ -1,3 +1,5 @@
+//! [예제 · 판 5 · 보통] 서버 자료·사건·모드 패킷 한 바퀴 (/home). 전체 표: mods-examples/README.md
+//!
 //! v6 서버 예제 — 자료(`mc_srv_data`)·사건(`mc_srv_event`)·모드 패킷(`mc_net`) 한 바퀴 (docs/lanes/mods-v6-server.md).
 //!
 //! - `/home` · `/home set` — 모드 명령 등록·탭 완성·플레이어 저장 바이트(`player_data`)·`/tp` 길.

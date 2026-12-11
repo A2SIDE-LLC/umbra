@@ -1,0 +1,63 @@
+# 정품 1.12.2 엔드 생성기 (tools/dump/EndGen1122.java 로 client.jar 에서 뽑음): seed 줄 다음 기둥 10개·청크 지형 해시(FNV-1a64, y→z→x, id<<4|meta)·엔드 돌 수·isIslandChunk
+seed 12345
+spike 0 42 0 4 97 0
+spike 1 33 24 5 103 0
+spike 2 12 39 3 91 0
+spike 3 -12 39 2 76 0
+spike 4 -33 24 4 94 0
+spike 5 -42 0 4 100 0
+spike 6 -33 -24 2 79 1
+spike 7 -12 -39 3 88 0
+spike 8 12 -39 3 85 0
+spike 9 33 -24 2 82 1
+chunk 0 0 6392fcca4cf67955 13675 0
+chunk 1 0 f4f082e0aea52b95 13619 0
+chunk -1 -1 455647015a619e95 13605 0
+chunk 3 -2 864bc16246dc5155 11349 0
+chunk 5 5 eb05052ea5b62325 0 0
+chunk -6 2 4c16bc3a3602ea85 9896 0
+chunk 64 0 eb05052ea5b62325 0 0
+chunk 0 64 b07ec14adb9add35 10101 0
+chunk -70 10 3d1083ba99daf5a5 7908 1
+chunk 70 70 eb05052ea5b62325 0 0
+chunk 100 -3 4bcbfe6b28c64925 11550 1
+chunk -120 -40 6359f1b61a7184a5 8948 1
+chunk 200 150 e0a27d4b3d6f9af5 43 0
+chunk -300 260 eb05052ea5b62325 0 0
+chunk 1000 1000 eb05052ea5b62325 0 0
+chunk -1500 800 a1c6056c4478c5f5 2641 1
+chunk 65 -5 eb05052ea5b62325 0 0
+chunk 80 30 eb05052ea5b62325 0 0
+chunk -90 -90 eb05052ea5b62325 0 0
+chunk 150 0 eb05052ea5b62325 0 0
+seed -4172144997902289642
+spike 0 42 0 4 94 0
+spike 1 33 24 3 88 0
+spike 2 12 39 2 82 1
+spike 3 -12 39 3 91 0
+spike 4 -33 24 2 79 1
+spike 5 -42 0 5 103 0
+spike 6 -33 -24 2 76 0
+spike 7 -12 -39 4 100 0
+spike 8 12 -39 3 85 0
+spike 9 33 -24 4 97 0
+chunk 0 0 b6989a30fe859405 12696 0
+chunk 1 0 c9e78cfdecfc9135 12241 0
+chunk -1 -1 c753cbc94111d9e5 12670 0
+chunk 3 -2 1ac021b2e310a395 9397 0
+chunk 5 5 eb05052ea5b62325 0 0
+chunk -6 2 18004cf5bf1f6615 27 0
+chunk 64 0 eb05052ea5b62325 0 0
+chunk 0 64 eb05052ea5b62325 0 0
+chunk -70 10 fb3db130e30efc85 3812 1
+chunk 70 70 26e155de960ef755 2255 1
+chunk 100 -3 eb05052ea5b62325 0 0
+chunk -120 -40 9231042f88be86d5 259 1
+chunk 200 150 eb05052ea5b62325 0 0
+chunk -300 260 a81205efaf68ebc5 1078 0
+chunk 1000 1000 ff327a1d99fc2cb5 7313 1
+chunk -1500 800 eb05052ea5b62325 0 0
+chunk 65 -5 f958aebe37024135 103 0
+chunk 80 30 eb05052ea5b62325 0 0
+chunk -90 -90 eb05052ea5b62325 0 0
+chunk 150 0 eb05052ea5b62325 0 0

@@ -6,7 +6,7 @@
 //! - 압축 폭탄: 항목 읽기는 풀린 크기 상한(선언 크기 + 실제 읽기 `take`)으로 자른다.
 
 use std::fs::File;
-use std::io::Read;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
 pub const MAX_PACK_BYTES: u64 = 1 << 30;
@@ -61,7 +61,8 @@ pub fn list(mods_dir: &Path, mod_id: &str) -> Vec<String> {
 /// 열린 팩
 pub struct Pack {
     pub name: String,
-    zip: zip::ZipArchive<File>,
+    /// ---- kaiz-eng ---- R3: BufReader 로 zip 중앙 디렉터리·항목 읽기의 자잘한 read 시스템콜을 줄인다
+    zip: zip::ZipArchive<BufReader<File>>,
 }
 
 fn open_nofollow(p: &Path) -> std::io::Result<File> {
@@ -94,7 +95,7 @@ impl Pack {
         if m.len() > MAX_PACK_BYTES {
             return Err(format!("팩 `{name}` 이 너무 크다 ({} B)", m.len()));
         }
-        let zip = zip::ZipArchive::new(f).map_err(|e| format!("팩 `{name}` zip 오류: {e}"))?;
+        let zip = zip::ZipArchive::new(BufReader::with_capacity(64 * 1024, f)).map_err(|e| format!("팩 `{name}` zip 오류: {e}"))?;
         if zip.len() > MAX_ENTRIES {
             return Err(format!("팩 `{name}` 항목이 너무 많다 ({})", zip.len()));
         }

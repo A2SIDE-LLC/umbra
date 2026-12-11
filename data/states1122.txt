@@ -1,0 +1,3223 @@
+# 정품 1.12.2 블록 상태 (tools/dump/StateDump1122.java 로 client.jar 에서 뽑아 메타에 안 드는 속성을 뺌)
+# B 이름 id 메타에_드는_속성들(,)  /  S id meta 값들(같은 순서, ,)  — 틀 palette 는 이 속성만 보고 고른다
+# R id meta 돌림90 돌림180 돌림270 좌우뒤집기 앞뒤뒤집기 (getStateFromMeta(meta).withRotation/withMirror 의 메타, 바뀌는 것만)
+B minecraft:air 0 -
+S 0 0 -
+B minecraft:stone 1 variant
+S 1 0 stone
+S 1 1 granite
+S 1 2 smooth_granite
+S 1 3 diorite
+S 1 4 smooth_diorite
+S 1 5 andesite
+S 1 6 smooth_andesite
+B minecraft:grass 2 -
+S 2 0 -
+B minecraft:dirt 3 variant
+S 3 0 dirt
+S 3 1 coarse_dirt
+S 3 2 podzol
+B minecraft:cobblestone 4 -
+S 4 0 -
+B minecraft:planks 5 variant
+S 5 0 oak
+S 5 1 spruce
+S 5 2 birch
+S 5 3 jungle
+S 5 4 acacia
+S 5 5 dark_oak
+B minecraft:sapling 6 stage,type
+S 6 0 0,oak
+S 6 1 0,spruce
+S 6 2 0,birch
+S 6 3 0,jungle
+S 6 4 0,acacia
+S 6 5 0,dark_oak
+S 6 8 1,oak
+S 6 9 1,spruce
+S 6 10 1,birch
+S 6 11 1,jungle
+S 6 12 1,acacia
+S 6 13 1,dark_oak
+B minecraft:bedrock 7 -
+S 7 0 -
+B minecraft:flowing_water 8 level
+S 8 0 0
+S 8 1 1
+S 8 2 2
+S 8 3 3
+S 8 4 4
+S 8 5 5
+S 8 6 6
+S 8 7 7
+S 8 8 8
+S 8 9 9
+S 8 10 10
+S 8 11 11
+S 8 12 12
+S 8 13 13
+S 8 14 14
+S 8 15 15
+B minecraft:water 9 level
+S 9 0 0
+S 9 1 1
+S 9 2 2
+S 9 3 3
+S 9 4 4
+S 9 5 5
+S 9 6 6
+S 9 7 7
+S 9 8 8
+S 9 9 9
+S 9 10 10
+S 9 11 11
+S 9 12 12
+S 9 13 13
+S 9 14 14
+S 9 15 15
+B minecraft:flowing_lava 10 level
+S 10 0 0
+S 10 1 1
+S 10 2 2
+S 10 3 3
+S 10 4 4
+S 10 5 5
+S 10 6 6
+S 10 7 7
+S 10 8 8
+S 10 9 9
+S 10 10 10
+S 10 11 11
+S 10 12 12
+S 10 13 13
+S 10 14 14
+S 10 15 15
+B minecraft:lava 11 level
+S 11 0 0
+S 11 1 1
+S 11 2 2
+S 11 3 3
+S 11 4 4
+S 11 5 5
+S 11 6 6
+S 11 7 7
+S 11 8 8
+S 11 9 9
+S 11 10 10
+S 11 11 11
+S 11 12 12
+S 11 13 13
+S 11 14 14
+S 11 15 15
+B minecraft:sand 12 variant
+S 12 0 sand
+S 12 1 red_sand
+B minecraft:gravel 13 -
+S 13 0 -
+B minecraft:gold_ore 14 -
+S 14 0 -
+B minecraft:iron_ore 15 -
+S 15 0 -
+B minecraft:coal_ore 16 -
+S 16 0 -
+B minecraft:log 17 axis,variant
+S 17 4 x,oak
+S 17 5 x,spruce
+S 17 6 x,birch
+S 17 7 x,jungle
+S 17 0 y,oak
+S 17 1 y,spruce
+S 17 2 y,birch
+S 17 3 y,jungle
+S 17 8 z,oak
+S 17 9 z,spruce
+S 17 10 z,birch
+S 17 11 z,jungle
+S 17 12 none,oak
+S 17 13 none,spruce
+S 17 14 none,birch
+S 17 15 none,jungle
+B minecraft:leaves 18 check_decay,decayable,variant
+S 18 8 true,true,oak
+S 18 9 true,true,spruce
+S 18 10 true,true,birch
+S 18 11 true,true,jungle
+S 18 12 true,false,oak
+S 18 13 true,false,spruce
+S 18 14 true,false,birch
+S 18 15 true,false,jungle
+S 18 0 false,true,oak
+S 18 1 false,true,spruce
+S 18 2 false,true,birch
+S 18 3 false,true,jungle
+S 18 4 false,false,oak
+S 18 5 false,false,spruce
+S 18 6 false,false,birch
+S 18 7 false,false,jungle
+B minecraft:sponge 19 wet
+S 19 1 true
+S 19 0 false
+B minecraft:glass 20 -
+S 20 0 -
+B minecraft:lapis_ore 21 -
+S 21 0 -
+B minecraft:lapis_block 22 -
+S 22 0 -
+B minecraft:dispenser 23 facing,triggered
+S 23 8 down,true
+S 23 0 down,false
+S 23 9 up,true
+S 23 1 up,false
+S 23 10 north,true
+S 23 2 north,false
+S 23 11 south,true
+S 23 3 south,false
+S 23 12 west,true
+S 23 4 west,false
+S 23 13 east,true
+S 23 5 east,false
+B minecraft:sandstone 24 type
+S 24 0 sandstone
+S 24 1 chiseled_sandstone
+S 24 2 smooth_sandstone
+B minecraft:noteblock 25 -
+S 25 0 -
+B minecraft:bed 26 facing,occupied,part
+S 26 14 north,true,head
+S 26 2 north,true,foot
+S 26 10 north,false,head
+S 26 2 north,false,foot
+S 26 12 south,true,head
+S 26 0 south,true,foot
+S 26 8 south,false,head
+S 26 0 south,false,foot
+S 26 13 west,true,head
+S 26 1 west,true,foot
+S 26 9 west,false,head
+S 26 1 west,false,foot
+S 26 15 east,true,head
+S 26 3 east,true,foot
+S 26 11 east,false,head
+S 26 3 east,false,foot
+B minecraft:golden_rail 27 powered,shape
+S 27 8 true,north_south
+S 27 9 true,east_west
+S 27 10 true,ascending_east
+S 27 11 true,ascending_west
+S 27 12 true,ascending_north
+S 27 13 true,ascending_south
+S 27 0 false,north_south
+S 27 1 false,east_west
+S 27 2 false,ascending_east
+S 27 3 false,ascending_west
+S 27 4 false,ascending_north
+S 27 5 false,ascending_south
+B minecraft:detector_rail 28 powered,shape
+S 28 8 true,north_south
+S 28 9 true,east_west
+S 28 10 true,ascending_east
+S 28 11 true,ascending_west
+S 28 12 true,ascending_north
+S 28 13 true,ascending_south
+S 28 0 false,north_south
+S 28 1 false,east_west
+S 28 2 false,ascending_east
+S 28 3 false,ascending_west
+S 28 4 false,ascending_north
+S 28 5 false,ascending_south
+B minecraft:sticky_piston 29 extended,facing
+S 29 8 true,down
+S 29 9 true,up
+S 29 10 true,north
+S 29 11 true,south
+S 29 12 true,west
+S 29 13 true,east
+S 29 0 false,down
+S 29 1 false,up
+S 29 2 false,north
+S 29 3 false,south
+S 29 4 false,west
+S 29 5 false,east
+B minecraft:web 30 -
+S 30 0 -
+B minecraft:tallgrass 31 type
+S 31 0 dead_bush
+S 31 1 tall_grass
+S 31 2 fern
+B minecraft:deadbush 32 -
+S 32 0 -
+B minecraft:piston 33 extended,facing
+S 33 8 true,down
+S 33 9 true,up
+S 33 10 true,north
+S 33 11 true,south
+S 33 12 true,west
+S 33 13 true,east
+S 33 0 false,down
+S 33 1 false,up
+S 33 2 false,north
+S 33 3 false,south
+S 33 4 false,west
+S 33 5 false,east
+B minecraft:piston_head 34 facing,type
+S 34 0 down,normal
+S 34 8 down,sticky
+S 34 1 up,normal
+S 34 9 up,sticky
+S 34 2 north,normal
+S 34 10 north,sticky
+S 34 3 south,normal
+S 34 11 south,sticky
+S 34 4 west,normal
+S 34 12 west,sticky
+S 34 5 east,normal
+S 34 13 east,sticky
+B minecraft:wool 35 color
+S 35 0 white
+S 35 1 orange
+S 35 2 magenta
+S 35 3 light_blue
+S 35 4 yellow
+S 35 5 lime
+S 35 6 pink
+S 35 7 gray
+S 35 8 silver
+S 35 9 cyan
+S 35 10 purple
+S 35 11 blue
+S 35 12 brown
+S 35 13 green
+S 35 14 red
+S 35 15 black
+B minecraft:piston_extension 36 facing,type
+S 36 0 down,normal
+S 36 8 down,sticky
+S 36 1 up,normal
+S 36 9 up,sticky
+S 36 2 north,normal
+S 36 10 north,sticky
+S 36 3 south,normal
+S 36 11 south,sticky
+S 36 4 west,normal
+S 36 12 west,sticky
+S 36 5 east,normal
+S 36 13 east,sticky
+B minecraft:yellow_flower 37 -
+S 37 0 -
+B minecraft:red_flower 38 type
+S 38 0 poppy
+S 38 1 blue_orchid
+S 38 2 allium
+S 38 3 houstonia
+S 38 4 red_tulip
+S 38 5 orange_tulip
+S 38 6 white_tulip
+S 38 7 pink_tulip
+S 38 8 oxeye_daisy
+B minecraft:brown_mushroom 39 -
+S 39 0 -
+B minecraft:red_mushroom 40 -
+S 40 0 -
+B minecraft:gold_block 41 -
+S 41 0 -
+B minecraft:iron_block 42 -
+S 42 0 -
+B minecraft:double_stone_slab 43 seamless,variant
+S 43 8 true,stone
+S 43 9 true,sandstone
+S 43 10 true,wood_old
+S 43 11 true,cobblestone
+S 43 12 true,brick
+S 43 13 true,stone_brick
+S 43 14 true,nether_brick
+S 43 15 true,quartz
+S 43 0 false,stone
+S 43 1 false,sandstone
+S 43 2 false,wood_old
+S 43 3 false,cobblestone
+S 43 4 false,brick
+S 43 5 false,stone_brick
+S 43 6 false,nether_brick
+S 43 7 false,quartz
+B minecraft:stone_slab 44 half,variant
+S 44 8 top,stone
+S 44 9 top,sandstone
+S 44 10 top,wood_old
+S 44 11 top,cobblestone
+S 44 12 top,brick
+S 44 13 top,stone_brick
+S 44 14 top,nether_brick
+S 44 15 top,quartz
+S 44 0 bottom,stone
+S 44 1 bottom,sandstone
+S 44 2 bottom,wood_old
+S 44 3 bottom,cobblestone
+S 44 4 bottom,brick
+S 44 5 bottom,stone_brick
+S 44 6 bottom,nether_brick
+S 44 7 bottom,quartz
+B minecraft:brick_block 45 -
+S 45 0 -
+B minecraft:tnt 46 explode
+S 46 1 true
+S 46 0 false
+B minecraft:bookshelf 47 -
+S 47 0 -
+B minecraft:mossy_cobblestone 48 -
+S 48 0 -
+B minecraft:obsidian 49 -
+S 49 0 -
+B minecraft:torch 50 facing
+S 50 5 up
+S 50 4 north
+S 50 3 south
+S 50 2 west
+S 50 1 east
+B minecraft:fire 51 age
+S 51 0 0
+S 51 1 1
+S 51 2 2
+S 51 3 3
+S 51 4 4
+S 51 5 5
+S 51 6 6
+S 51 7 7
+S 51 8 8
+S 51 9 9
+S 51 10 10
+S 51 11 11
+S 51 12 12
+S 51 13 13
+S 51 14 14
+S 51 15 15
+B minecraft:mob_spawner 52 -
+S 52 0 -
+B minecraft:oak_stairs 53 facing,half
+S 53 7 north,top
+S 53 3 north,bottom
+S 53 6 south,top
+S 53 2 south,bottom
+S 53 5 west,top
+S 53 1 west,bottom
+S 53 4 east,top
+S 53 0 east,bottom
+B minecraft:chest 54 facing
+S 54 2 north
+S 54 3 south
+S 54 4 west
+S 54 5 east
+B minecraft:redstone_wire 55 power
+S 55 0 0
+S 55 1 1
+S 55 2 2
+S 55 3 3
+S 55 4 4
+S 55 5 5
+S 55 6 6
+S 55 7 7
+S 55 8 8
+S 55 9 9
+S 55 10 10
+S 55 11 11
+S 55 12 12
+S 55 13 13
+S 55 14 14
+S 55 15 15
+B minecraft:diamond_ore 56 -
+S 56 0 -
+B minecraft:diamond_block 57 -
+S 57 0 -
+B minecraft:crafting_table 58 -
+S 58 0 -
+B minecraft:wheat 59 age
+S 59 0 0
+S 59 1 1
+S 59 2 2
+S 59 3 3
+S 59 4 4
+S 59 5 5
+S 59 6 6
+S 59 7 7
+B minecraft:farmland 60 moisture
+S 60 0 0
+S 60 1 1
+S 60 2 2
+S 60 3 3
+S 60 4 4
+S 60 5 5
+S 60 6 6
+S 60 7 7
+B minecraft:furnace 61 facing
+S 61 2 north
+S 61 3 south
+S 61 4 west
+S 61 5 east
+B minecraft:lit_furnace 62 facing
+S 62 2 north
+S 62 3 south
+S 62 4 west
+S 62 5 east
+B minecraft:standing_sign 63 rotation
+S 63 0 0
+S 63 1 1
+S 63 2 2
+S 63 3 3
+S 63 4 4
+S 63 5 5
+S 63 6 6
+S 63 7 7
+S 63 8 8
+S 63 9 9
+S 63 10 10
+S 63 11 11
+S 63 12 12
+S 63 13 13
+S 63 14 14
+S 63 15 15
+B minecraft:wooden_door 64 facing,half,hinge,open,powered
+S 64 10 north,upper,left,true,true
+S 64 8 north,upper,left,true,false
+S 64 10 north,upper,left,false,true
+S 64 8 north,upper,left,false,false
+S 64 11 north,upper,right,true,true
+S 64 9 north,upper,right,true,false
+S 64 11 north,upper,right,false,true
+S 64 9 north,upper,right,false,false
+S 64 7 north,lower,left,true,true
+S 64 7 north,lower,left,true,false
+S 64 3 north,lower,left,false,true
+S 64 3 north,lower,left,false,false
+S 64 7 north,lower,right,true,true
+S 64 7 north,lower,right,true,false
+S 64 3 north,lower,right,false,true
+S 64 3 north,lower,right,false,false
+S 64 10 south,upper,left,true,true
+S 64 8 south,upper,left,true,false
+S 64 10 south,upper,left,false,true
+S 64 8 south,upper,left,false,false
+S 64 11 south,upper,right,true,true
+S 64 9 south,upper,right,true,false
+S 64 11 south,upper,right,false,true
+S 64 9 south,upper,right,false,false
+S 64 5 south,lower,left,true,true
+S 64 5 south,lower,left,true,false
+S 64 1 south,lower,left,false,true
+S 64 1 south,lower,left,false,false
+S 64 5 south,lower,right,true,true
+S 64 5 south,lower,right,true,false
+S 64 1 south,lower,right,false,true
+S 64 1 south,lower,right,false,false
+S 64 10 west,upper,left,true,true
+S 64 8 west,upper,left,true,false
+S 64 10 west,upper,left,false,true
+S 64 8 west,upper,left,false,false
+S 64 11 west,upper,right,true,true
+S 64 9 west,upper,right,true,false
+S 64 11 west,upper,right,false,true
+S 64 9 west,upper,right,false,false
+S 64 6 west,lower,left,true,true
+S 64 6 west,lower,left,true,false
+S 64 2 west,lower,left,false,true
+S 64 2 west,lower,left,false,false
+S 64 6 west,lower,right,true,true
+S 64 6 west,lower,right,true,false
+S 64 2 west,lower,right,false,true
+S 64 2 west,lower,right,false,false
+S 64 10 east,upper,left,true,true
+S 64 8 east,upper,left,true,false
+S 64 10 east,upper,left,false,true
+S 64 8 east,upper,left,false,false
+S 64 11 east,upper,right,true,true
+S 64 9 east,upper,right,true,false
+S 64 11 east,upper,right,false,true
+S 64 9 east,upper,right,false,false
+S 64 4 east,lower,left,true,true
+S 64 4 east,lower,left,true,false
+S 64 0 east,lower,left,false,true
+S 64 0 east,lower,left,false,false
+S 64 4 east,lower,right,true,true
+S 64 4 east,lower,right,true,false
+S 64 0 east,lower,right,false,true
+S 64 0 east,lower,right,false,false
+B minecraft:ladder 65 facing
+S 65 2 north
+S 65 3 south
+S 65 4 west
+S 65 5 east
+B minecraft:rail 66 shape
+S 66 0 north_south
+S 66 1 east_west
+S 66 2 ascending_east
+S 66 3 ascending_west
+S 66 4 ascending_north
+S 66 5 ascending_south
+S 66 6 south_east
+S 66 7 south_west
+S 66 8 north_west
+S 66 9 north_east
+B minecraft:stone_stairs 67 facing,half
+S 67 7 north,top
+S 67 3 north,bottom
+S 67 6 south,top
+S 67 2 south,bottom
+S 67 5 west,top
+S 67 1 west,bottom
+S 67 4 east,top
+S 67 0 east,bottom
+B minecraft:wall_sign 68 facing
+S 68 2 north
+S 68 3 south
+S 68 4 west
+S 68 5 east
+B minecraft:lever 69 facing,powered
+S 69 8 down_x,true
+S 69 0 down_x,false
+S 69 9 east,true
+S 69 1 east,false
+S 69 10 west,true
+S 69 2 west,false
+S 69 11 south,true
+S 69 3 south,false
+S 69 12 north,true
+S 69 4 north,false
+S 69 13 up_z,true
+S 69 5 up_z,false
+S 69 14 up_x,true
+S 69 6 up_x,false
+S 69 15 down_z,true
+S 69 7 down_z,false
+B minecraft:stone_pressure_plate 70 powered
+S 70 1 true
+S 70 0 false
+B minecraft:iron_door 71 facing,half,hinge,open,powered
+S 71 10 north,upper,left,true,true
+S 71 8 north,upper,left,true,false
+S 71 10 north,upper,left,false,true
+S 71 8 north,upper,left,false,false
+S 71 11 north,upper,right,true,true
+S 71 9 north,upper,right,true,false
+S 71 11 north,upper,right,false,true
+S 71 9 north,upper,right,false,false
+S 71 7 north,lower,left,true,true
+S 71 7 north,lower,left,true,false
+S 71 3 north,lower,left,false,true
+S 71 3 north,lower,left,false,false
+S 71 7 north,lower,right,true,true
+S 71 7 north,lower,right,true,false
+S 71 3 north,lower,right,false,true
+S 71 3 north,lower,right,false,false
+S 71 10 south,upper,left,true,true
+S 71 8 south,upper,left,true,false
+S 71 10 south,upper,left,false,true
+S 71 8 south,upper,left,false,false
+S 71 11 south,upper,right,true,true
+S 71 9 south,upper,right,true,false
+S 71 11 south,upper,right,false,true
+S 71 9 south,upper,right,false,false
+S 71 5 south,lower,left,true,true
+S 71 5 south,lower,left,true,false
+S 71 1 south,lower,left,false,true
+S 71 1 south,lower,left,false,false
+S 71 5 south,lower,right,true,true
+S 71 5 south,lower,right,true,false
+S 71 1 south,lower,right,false,true
+S 71 1 south,lower,right,false,false
+S 71 10 west,upper,left,true,true
+S 71 8 west,upper,left,true,false
+S 71 10 west,upper,left,false,true
+S 71 8 west,upper,left,false,false
+S 71 11 west,upper,right,true,true
+S 71 9 west,upper,right,true,false
+S 71 11 west,upper,right,false,true
+S 71 9 west,upper,right,false,false
+S 71 6 west,lower,left,true,true
+S 71 6 west,lower,left,true,false
+S 71 2 west,lower,left,false,true
+S 71 2 west,lower,left,false,false
+S 71 6 west,lower,right,true,true
+S 71 6 west,lower,right,true,false
+S 71 2 west,lower,right,false,true
+S 71 2 west,lower,right,false,false
+S 71 10 east,upper,left,true,true
+S 71 8 east,upper,left,true,false
+S 71 10 east,upper,left,false,true
+S 71 8 east,upper,left,false,false
+S 71 11 east,upper,right,true,true
+S 71 9 east,upper,right,true,false
+S 71 11 east,upper,right,false,true
+S 71 9 east,upper,right,false,false
+S 71 4 east,lower,left,true,true
+S 71 4 east,lower,left,true,false
+S 71 0 east,lower,left,false,true
+S 71 0 east,lower,left,false,false
+S 71 4 east,lower,right,true,true
+S 71 4 east,lower,right,true,false
+S 71 0 east,lower,right,false,true
+S 71 0 east,lower,right,false,false
+B minecraft:wooden_pressure_plate 72 powered
+S 72 1 true
+S 72 0 false
+B minecraft:redstone_ore 73 -
+S 73 0 -
+B minecraft:lit_redstone_ore 74 -
+S 74 0 -
+B minecraft:unlit_redstone_torch 75 facing
+S 75 5 up
+S 75 4 north
+S 75 3 south
+S 75 2 west
+S 75 1 east
+B minecraft:redstone_torch 76 facing
+S 76 5 up
+S 76 4 north
+S 76 3 south
+S 76 2 west
+S 76 1 east
+B minecraft:stone_button 77 facing,powered
+S 77 8 down,true
+S 77 0 down,false
+S 77 13 up,true
+S 77 5 up,false
+S 77 12 north,true
+S 77 4 north,false
+S 77 11 south,true
+S 77 3 south,false
+S 77 10 west,true
+S 77 2 west,false
+S 77 9 east,true
+S 77 1 east,false
+B minecraft:snow_layer 78 layers
+S 78 0 1
+S 78 1 2
+S 78 2 3
+S 78 3 4
+S 78 4 5
+S 78 5 6
+S 78 6 7
+S 78 7 8
+B minecraft:ice 79 -
+S 79 0 -
+B minecraft:snow 80 -
+S 80 0 -
+B minecraft:cactus 81 age
+S 81 0 0
+S 81 1 1
+S 81 2 2
+S 81 3 3
+S 81 4 4
+S 81 5 5
+S 81 6 6
+S 81 7 7
+S 81 8 8
+S 81 9 9
+S 81 10 10
+S 81 11 11
+S 81 12 12
+S 81 13 13
+S 81 14 14
+S 81 15 15
+B minecraft:clay 82 -
+S 82 0 -
+B minecraft:reeds 83 age
+S 83 0 0
+S 83 1 1
+S 83 2 2
+S 83 3 3
+S 83 4 4
+S 83 5 5
+S 83 6 6
+S 83 7 7
+S 83 8 8
+S 83 9 9
+S 83 10 10
+S 83 11 11
+S 83 12 12
+S 83 13 13
+S 83 14 14
+S 83 15 15
+B minecraft:jukebox 84 has_record
+S 84 1 true
+S 84 0 false
+B minecraft:fence 85 -
+S 85 0 -
+B minecraft:pumpkin 86 facing
+S 86 2 north
+S 86 0 south
+S 86 1 west
+S 86 3 east
+B minecraft:netherrack 87 -
+S 87 0 -
+B minecraft:soul_sand 88 -
+S 88 0 -
+B minecraft:glowstone 89 -
+S 89 0 -
+B minecraft:portal 90 axis
+S 90 1 x
+S 90 2 z
+B minecraft:lit_pumpkin 91 facing
+S 91 2 north
+S 91 0 south
+S 91 1 west
+S 91 3 east
+B minecraft:cake 92 bites
+S 92 0 0
+S 92 1 1
+S 92 2 2
+S 92 3 3
+S 92 4 4
+S 92 5 5
+S 92 6 6
+B minecraft:unpowered_repeater 93 delay,facing
+S 93 2 1,north
+S 93 0 1,south
+S 93 1 1,west
+S 93 3 1,east
+S 93 6 2,north
+S 93 4 2,south
+S 93 5 2,west
+S 93 7 2,east
+S 93 10 3,north
+S 93 8 3,south
+S 93 9 3,west
+S 93 11 3,east
+S 93 14 4,north
+S 93 12 4,south
+S 93 13 4,west
+S 93 15 4,east
+B minecraft:powered_repeater 94 delay,facing
+S 94 2 1,north
+S 94 0 1,south
+S 94 1 1,west
+S 94 3 1,east
+S 94 6 2,north
+S 94 4 2,south
+S 94 5 2,west
+S 94 7 2,east
+S 94 10 3,north
+S 94 8 3,south
+S 94 9 3,west
+S 94 11 3,east
+S 94 14 4,north
+S 94 12 4,south
+S 94 13 4,west
+S 94 15 4,east
+B minecraft:stained_glass 95 color
+S 95 0 white
+S 95 1 orange
+S 95 2 magenta
+S 95 3 light_blue
+S 95 4 yellow
+S 95 5 lime
+S 95 6 pink
+S 95 7 gray
+S 95 8 silver
+S 95 9 cyan
+S 95 10 purple
+S 95 11 blue
+S 95 12 brown
+S 95 13 green
+S 95 14 red
+S 95 15 black
+B minecraft:trapdoor 96 facing,half,open
+S 96 12 north,top,true
+S 96 8 north,top,false
+S 96 4 north,bottom,true
+S 96 0 north,bottom,false
+S 96 13 south,top,true
+S 96 9 south,top,false
+S 96 5 south,bottom,true
+S 96 1 south,bottom,false
+S 96 14 west,top,true
+S 96 10 west,top,false
+S 96 6 west,bottom,true
+S 96 2 west,bottom,false
+S 96 15 east,top,true
+S 96 11 east,top,false
+S 96 7 east,bottom,true
+S 96 3 east,bottom,false
+B minecraft:monster_egg 97 variant
+S 97 0 stone
+S 97 1 cobblestone
+S 97 2 stone_brick
+S 97 3 mossy_brick
+S 97 4 cracked_brick
+S 97 5 chiseled_brick
+B minecraft:stonebrick 98 variant
+S 98 0 stonebrick
+S 98 1 mossy_stonebrick
+S 98 2 cracked_stonebrick
+S 98 3 chiseled_stonebrick
+B minecraft:brown_mushroom_block 99 variant
+S 99 1 north_west
+S 99 2 north
+S 99 3 north_east
+S 99 4 west
+S 99 5 center
+S 99 6 east
+S 99 7 south_west
+S 99 8 south
+S 99 9 south_east
+S 99 10 stem
+S 99 0 all_inside
+S 99 14 all_outside
+S 99 15 all_stem
+B minecraft:red_mushroom_block 100 variant
+S 100 1 north_west
+S 100 2 north
+S 100 3 north_east
+S 100 4 west
+S 100 5 center
+S 100 6 east
+S 100 7 south_west
+S 100 8 south
+S 100 9 south_east
+S 100 10 stem
+S 100 0 all_inside
+S 100 14 all_outside
+S 100 15 all_stem
+B minecraft:iron_bars 101 -
+S 101 0 -
+B minecraft:glass_pane 102 -
+S 102 0 -
+B minecraft:melon_block 103 -
+S 103 0 -
+B minecraft:pumpkin_stem 104 age
+S 104 0 0
+S 104 1 1
+S 104 2 2
+S 104 3 3
+S 104 4 4
+S 104 5 5
+S 104 6 6
+S 104 7 7
+B minecraft:melon_stem 105 age
+S 105 0 0
+S 105 1 1
+S 105 2 2
+S 105 3 3
+S 105 4 4
+S 105 5 5
+S 105 6 6
+S 105 7 7
+B minecraft:vine 106 east,north,south,west
+S 106 15 true,true,true,true
+S 106 13 true,true,true,false
+S 106 14 true,true,false,true
+S 106 12 true,true,false,false
+S 106 11 true,false,true,true
+S 106 9 true,false,true,false
+S 106 10 true,false,false,true
+S 106 8 true,false,false,false
+S 106 7 false,true,true,true
+S 106 5 false,true,true,false
+S 106 6 false,true,false,true
+S 106 4 false,true,false,false
+S 106 3 false,false,true,true
+S 106 1 false,false,true,false
+S 106 2 false,false,false,true
+S 106 0 false,false,false,false
+B minecraft:fence_gate 107 facing,open,powered
+S 107 14 north,true,true
+S 107 6 north,true,false
+S 107 10 north,false,true
+S 107 2 north,false,false
+S 107 12 south,true,true
+S 107 4 south,true,false
+S 107 8 south,false,true
+S 107 0 south,false,false
+S 107 13 west,true,true
+S 107 5 west,true,false
+S 107 9 west,false,true
+S 107 1 west,false,false
+S 107 15 east,true,true
+S 107 7 east,true,false
+S 107 11 east,false,true
+S 107 3 east,false,false
+B minecraft:brick_stairs 108 facing,half
+S 108 7 north,top
+S 108 3 north,bottom
+S 108 6 south,top
+S 108 2 south,bottom
+S 108 5 west,top
+S 108 1 west,bottom
+S 108 4 east,top
+S 108 0 east,bottom
+B minecraft:stone_brick_stairs 109 facing,half
+S 109 7 north,top
+S 109 3 north,bottom
+S 109 6 south,top
+S 109 2 south,bottom
+S 109 5 west,top
+S 109 1 west,bottom
+S 109 4 east,top
+S 109 0 east,bottom
+B minecraft:mycelium 110 -
+S 110 0 -
+B minecraft:waterlily 111 -
+S 111 0 -
+B minecraft:nether_brick 112 -
+S 112 0 -
+B minecraft:nether_brick_fence 113 -
+S 113 0 -
+B minecraft:nether_brick_stairs 114 facing,half
+S 114 7 north,top
+S 114 3 north,bottom
+S 114 6 south,top
+S 114 2 south,bottom
+S 114 5 west,top
+S 114 1 west,bottom
+S 114 4 east,top
+S 114 0 east,bottom
+B minecraft:nether_wart 115 age
+S 115 0 0
+S 115 1 1
+S 115 2 2
+S 115 3 3
+B minecraft:enchanting_table 116 -
+S 116 0 -
+B minecraft:brewing_stand 117 has_bottle_0,has_bottle_1,has_bottle_2
+S 117 7 true,true,true
+S 117 3 true,true,false
+S 117 5 true,false,true
+S 117 1 true,false,false
+S 117 6 false,true,true
+S 117 2 false,true,false
+S 117 4 false,false,true
+S 117 0 false,false,false
+B minecraft:cauldron 118 level
+S 118 0 0
+S 118 1 1
+S 118 2 2
+S 118 3 3
+B minecraft:end_portal 119 -
+S 119 0 -
+B minecraft:end_portal_frame 120 eye,facing
+S 120 6 true,north
+S 120 4 true,south
+S 120 5 true,west
+S 120 7 true,east
+S 120 2 false,north
+S 120 0 false,south
+S 120 1 false,west
+S 120 3 false,east
+B minecraft:end_stone 121 -
+S 121 0 -
+B minecraft:dragon_egg 122 -
+S 122 0 -
+B minecraft:redstone_lamp 123 -
+S 123 0 -
+B minecraft:lit_redstone_lamp 124 -
+S 124 0 -
+B minecraft:double_wooden_slab 125 variant
+S 125 0 oak
+S 125 1 spruce
+S 125 2 birch
+S 125 3 jungle
+S 125 4 acacia
+S 125 5 dark_oak
+B minecraft:wooden_slab 126 half,variant
+S 126 8 top,oak
+S 126 9 top,spruce
+S 126 10 top,birch
+S 126 11 top,jungle
+S 126 12 top,acacia
+S 126 13 top,dark_oak
+S 126 0 bottom,oak
+S 126 1 bottom,spruce
+S 126 2 bottom,birch
+S 126 3 bottom,jungle
+S 126 4 bottom,acacia
+S 126 5 bottom,dark_oak
+B minecraft:cocoa 127 age,facing
+S 127 2 0,north
+S 127 0 0,south
+S 127 1 0,west
+S 127 3 0,east
+S 127 6 1,north
+S 127 4 1,south
+S 127 5 1,west
+S 127 7 1,east
+S 127 10 2,north
+S 127 8 2,south
+S 127 9 2,west
+S 127 11 2,east
+B minecraft:sandstone_stairs 128 facing,half
+S 128 7 north,top
+S 128 3 north,bottom
+S 128 6 south,top
+S 128 2 south,bottom
+S 128 5 west,top
+S 128 1 west,bottom
+S 128 4 east,top
+S 128 0 east,bottom
+B minecraft:emerald_ore 129 -
+S 129 0 -
+B minecraft:ender_chest 130 facing
+S 130 2 north
+S 130 3 south
+S 130 4 west
+S 130 5 east
+B minecraft:tripwire_hook 131 attached,facing,powered
+S 131 14 true,north,true
+S 131 6 true,north,false
+S 131 12 true,south,true
+S 131 4 true,south,false
+S 131 13 true,west,true
+S 131 5 true,west,false
+S 131 15 true,east,true
+S 131 7 true,east,false
+S 131 10 false,north,true
+S 131 2 false,north,false
+S 131 8 false,south,true
+S 131 0 false,south,false
+S 131 9 false,west,true
+S 131 1 false,west,false
+S 131 11 false,east,true
+S 131 3 false,east,false
+B minecraft:tripwire 132 attached,disarmed,powered
+S 132 13 true,true,true
+S 132 12 true,true,false
+S 132 5 true,false,true
+S 132 4 true,false,false
+S 132 9 false,true,true
+S 132 8 false,true,false
+S 132 1 false,false,true
+S 132 0 false,false,false
+B minecraft:emerald_block 133 -
+S 133 0 -
+B minecraft:spruce_stairs 134 facing,half
+S 134 7 north,top
+S 134 3 north,bottom
+S 134 6 south,top
+S 134 2 south,bottom
+S 134 5 west,top
+S 134 1 west,bottom
+S 134 4 east,top
+S 134 0 east,bottom
+B minecraft:birch_stairs 135 facing,half
+S 135 7 north,top
+S 135 3 north,bottom
+S 135 6 south,top
+S 135 2 south,bottom
+S 135 5 west,top
+S 135 1 west,bottom
+S 135 4 east,top
+S 135 0 east,bottom
+B minecraft:jungle_stairs 136 facing,half
+S 136 7 north,top
+S 136 3 north,bottom
+S 136 6 south,top
+S 136 2 south,bottom
+S 136 5 west,top
+S 136 1 west,bottom
+S 136 4 east,top
+S 136 0 east,bottom
+B minecraft:command_block 137 conditional,facing
+S 137 8 true,down
+S 137 9 true,up
+S 137 10 true,north
+S 137 11 true,south
+S 137 12 true,west
+S 137 13 true,east
+S 137 0 false,down
+S 137 1 false,up
+S 137 2 false,north
+S 137 3 false,south
+S 137 4 false,west
+S 137 5 false,east
+B minecraft:beacon 138 -
+S 138 0 -
+B minecraft:cobblestone_wall 139 variant
+S 139 0 cobblestone
+S 139 1 mossy_cobblestone
+B minecraft:flower_pot 140 legacy_data
+S 140 0 0
+S 140 1 1
+S 140 2 2
+S 140 3 3
+S 140 4 4
+S 140 5 5
+S 140 6 6
+S 140 7 7
+S 140 8 8
+S 140 9 9
+S 140 10 10
+S 140 11 11
+S 140 12 12
+S 140 13 13
+S 140 14 14
+S 140 15 15
+B minecraft:carrots 141 age
+S 141 0 0
+S 141 1 1
+S 141 2 2
+S 141 3 3
+S 141 4 4
+S 141 5 5
+S 141 6 6
+S 141 7 7
+B minecraft:potatoes 142 age
+S 142 0 0
+S 142 1 1
+S 142 2 2
+S 142 3 3
+S 142 4 4
+S 142 5 5
+S 142 6 6
+S 142 7 7
+B minecraft:wooden_button 143 facing,powered
+S 143 8 down,true
+S 143 0 down,false
+S 143 13 up,true
+S 143 5 up,false
+S 143 12 north,true
+S 143 4 north,false
+S 143 11 south,true
+S 143 3 south,false
+S 143 10 west,true
+S 143 2 west,false
+S 143 9 east,true
+S 143 1 east,false
+B minecraft:skull 144 facing,nodrop
+S 144 8 down,true
+S 144 0 down,false
+S 144 9 up,true
+S 144 1 up,false
+S 144 10 north,true
+S 144 2 north,false
+S 144 11 south,true
+S 144 3 south,false
+S 144 12 west,true
+S 144 4 west,false
+S 144 13 east,true
+S 144 5 east,false
+B minecraft:anvil 145 damage,facing
+S 145 2 0,north
+S 145 0 0,south
+S 145 1 0,west
+S 145 3 0,east
+S 145 6 1,north
+S 145 4 1,south
+S 145 5 1,west
+S 145 7 1,east
+S 145 10 2,north
+S 145 8 2,south
+S 145 9 2,west
+S 145 11 2,east
+B minecraft:trapped_chest 146 facing
+S 146 2 north
+S 146 3 south
+S 146 4 west
+S 146 5 east
+B minecraft:light_weighted_pressure_plate 147 power
+S 147 0 0
+S 147 1 1
+S 147 2 2
+S 147 3 3
+S 147 4 4
+S 147 5 5
+S 147 6 6
+S 147 7 7
+S 147 8 8
+S 147 9 9
+S 147 10 10
+S 147 11 11
+S 147 12 12
+S 147 13 13
+S 147 14 14
+S 147 15 15
+B minecraft:heavy_weighted_pressure_plate 148 power
+S 148 0 0
+S 148 1 1
+S 148 2 2
+S 148 3 3
+S 148 4 4
+S 148 5 5
+S 148 6 6
+S 148 7 7
+S 148 8 8
+S 148 9 9
+S 148 10 10
+S 148 11 11
+S 148 12 12
+S 148 13 13
+S 148 14 14
+S 148 15 15
+B minecraft:unpowered_comparator 149 facing,mode,powered
+S 149 10 north,compare,true
+S 149 2 north,compare,false
+S 149 14 north,subtract,true
+S 149 6 north,subtract,false
+S 149 8 south,compare,true
+S 149 0 south,compare,false
+S 149 12 south,subtract,true
+S 149 4 south,subtract,false
+S 149 9 west,compare,true
+S 149 1 west,compare,false
+S 149 13 west,subtract,true
+S 149 5 west,subtract,false
+S 149 11 east,compare,true
+S 149 3 east,compare,false
+S 149 15 east,subtract,true
+S 149 7 east,subtract,false
+B minecraft:powered_comparator 150 facing,mode,powered
+S 150 10 north,compare,true
+S 150 2 north,compare,false
+S 150 14 north,subtract,true
+S 150 6 north,subtract,false
+S 150 8 south,compare,true
+S 150 0 south,compare,false
+S 150 12 south,subtract,true
+S 150 4 south,subtract,false
+S 150 9 west,compare,true
+S 150 1 west,compare,false
+S 150 13 west,subtract,true
+S 150 5 west,subtract,false
+S 150 11 east,compare,true
+S 150 3 east,compare,false
+S 150 15 east,subtract,true
+S 150 7 east,subtract,false
+B minecraft:daylight_detector 151 power
+S 151 0 0
+S 151 1 1
+S 151 2 2
+S 151 3 3
+S 151 4 4
+S 151 5 5
+S 151 6 6
+S 151 7 7
+S 151 8 8
+S 151 9 9
+S 151 10 10
+S 151 11 11
+S 151 12 12
+S 151 13 13
+S 151 14 14
+S 151 15 15
+B minecraft:redstone_block 152 -
+S 152 0 -
+B minecraft:quartz_ore 153 -
+S 153 0 -
+B minecraft:hopper 154 enabled,facing
+S 154 0 true,down
+S 154 2 true,north
+S 154 3 true,south
+S 154 4 true,west
+S 154 5 true,east
+S 154 8 false,down
+S 154 10 false,north
+S 154 11 false,south
+S 154 12 false,west
+S 154 13 false,east
+B minecraft:quartz_block 155 variant
+S 155 0 default
+S 155 1 chiseled
+S 155 2 lines_y
+S 155 3 lines_x
+S 155 4 lines_z
+B minecraft:quartz_stairs 156 facing,half
+S 156 7 north,top
+S 156 3 north,bottom
+S 156 6 south,top
+S 156 2 south,bottom
+S 156 5 west,top
+S 156 1 west,bottom
+S 156 4 east,top
+S 156 0 east,bottom
+B minecraft:activator_rail 157 powered,shape
+S 157 8 true,north_south
+S 157 9 true,east_west
+S 157 10 true,ascending_east
+S 157 11 true,ascending_west
+S 157 12 true,ascending_north
+S 157 13 true,ascending_south
+S 157 0 false,north_south
+S 157 1 false,east_west
+S 157 2 false,ascending_east
+S 157 3 false,ascending_west
+S 157 4 false,ascending_north
+S 157 5 false,ascending_south
+B minecraft:dropper 158 facing,triggered
+S 158 8 down,true
+S 158 0 down,false
+S 158 9 up,true
+S 158 1 up,false
+S 158 10 north,true
+S 158 2 north,false
+S 158 11 south,true
+S 158 3 south,false
+S 158 12 west,true
+S 158 4 west,false
+S 158 13 east,true
+S 158 5 east,false
+B minecraft:stained_hardened_clay 159 color
+S 159 0 white
+S 159 1 orange
+S 159 2 magenta
+S 159 3 light_blue
+S 159 4 yellow
+S 159 5 lime
+S 159 6 pink
+S 159 7 gray
+S 159 8 silver
+S 159 9 cyan
+S 159 10 purple
+S 159 11 blue
+S 159 12 brown
+S 159 13 green
+S 159 14 red
+S 159 15 black
+B minecraft:stained_glass_pane 160 color
+S 160 0 white
+S 160 1 orange
+S 160 2 magenta
+S 160 3 light_blue
+S 160 4 yellow
+S 160 5 lime
+S 160 6 pink
+S 160 7 gray
+S 160 8 silver
+S 160 9 cyan
+S 160 10 purple
+S 160 11 blue
+S 160 12 brown
+S 160 13 green
+S 160 14 red
+S 160 15 black
+B minecraft:leaves2 161 check_decay,decayable,variant
+S 161 8 true,true,acacia
+S 161 9 true,true,dark_oak
+S 161 12 true,false,acacia
+S 161 13 true,false,dark_oak
+S 161 0 false,true,acacia
+S 161 1 false,true,dark_oak
+S 161 4 false,false,acacia
+S 161 5 false,false,dark_oak
+B minecraft:log2 162 axis,variant
+S 162 4 x,acacia
+S 162 5 x,dark_oak
+S 162 0 y,acacia
+S 162 1 y,dark_oak
+S 162 8 z,acacia
+S 162 9 z,dark_oak
+S 162 12 none,acacia
+S 162 13 none,dark_oak
+B minecraft:acacia_stairs 163 facing,half
+S 163 7 north,top
+S 163 3 north,bottom
+S 163 6 south,top
+S 163 2 south,bottom
+S 163 5 west,top
+S 163 1 west,bottom
+S 163 4 east,top
+S 163 0 east,bottom
+B minecraft:dark_oak_stairs 164 facing,half
+S 164 7 north,top
+S 164 3 north,bottom
+S 164 6 south,top
+S 164 2 south,bottom
+S 164 5 west,top
+S 164 1 west,bottom
+S 164 4 east,top
+S 164 0 east,bottom
+B minecraft:slime 165 -
+S 165 0 -
+B minecraft:barrier 166 -
+S 166 0 -
+B minecraft:iron_trapdoor 167 facing,half,open
+S 167 12 north,top,true
+S 167 8 north,top,false
+S 167 4 north,bottom,true
+S 167 0 north,bottom,false
+S 167 13 south,top,true
+S 167 9 south,top,false
+S 167 5 south,bottom,true
+S 167 1 south,bottom,false
+S 167 14 west,top,true
+S 167 10 west,top,false
+S 167 6 west,bottom,true
+S 167 2 west,bottom,false
+S 167 15 east,top,true
+S 167 11 east,top,false
+S 167 7 east,bottom,true
+S 167 3 east,bottom,false
+B minecraft:prismarine 168 variant
+S 168 0 prismarine
+S 168 1 prismarine_bricks
+S 168 2 dark_prismarine
+B minecraft:sea_lantern 169 -
+S 169 0 -
+B minecraft:hay_block 170 axis
+S 170 4 x
+S 170 0 y
+S 170 8 z
+B minecraft:carpet 171 color
+S 171 0 white
+S 171 1 orange
+S 171 2 magenta
+S 171 3 light_blue
+S 171 4 yellow
+S 171 5 lime
+S 171 6 pink
+S 171 7 gray
+S 171 8 silver
+S 171 9 cyan
+S 171 10 purple
+S 171 11 blue
+S 171 12 brown
+S 171 13 green
+S 171 14 red
+S 171 15 black
+B minecraft:hardened_clay 172 -
+S 172 0 -
+B minecraft:coal_block 173 -
+S 173 0 -
+B minecraft:packed_ice 174 -
+S 174 0 -
+B minecraft:double_plant 175 facing,half,variant
+S 175 10 north,upper,sunflower
+S 175 10 north,upper,syringa
+S 175 10 north,upper,double_grass
+S 175 10 north,upper,double_fern
+S 175 10 north,upper,double_rose
+S 175 10 north,upper,paeonia
+S 175 0 north,lower,sunflower
+S 175 1 north,lower,syringa
+S 175 2 north,lower,double_grass
+S 175 3 north,lower,double_fern
+S 175 4 north,lower,double_rose
+S 175 5 north,lower,paeonia
+S 175 8 south,upper,sunflower
+S 175 8 south,upper,syringa
+S 175 8 south,upper,double_grass
+S 175 8 south,upper,double_fern
+S 175 8 south,upper,double_rose
+S 175 8 south,upper,paeonia
+S 175 0 south,lower,sunflower
+S 175 1 south,lower,syringa
+S 175 2 south,lower,double_grass
+S 175 3 south,lower,double_fern
+S 175 4 south,lower,double_rose
+S 175 5 south,lower,paeonia
+S 175 9 west,upper,sunflower
+S 175 9 west,upper,syringa
+S 175 9 west,upper,double_grass
+S 175 9 west,upper,double_fern
+S 175 9 west,upper,double_rose
+S 175 9 west,upper,paeonia
+S 175 0 west,lower,sunflower
+S 175 1 west,lower,syringa
+S 175 2 west,lower,double_grass
+S 175 3 west,lower,double_fern
+S 175 4 west,lower,double_rose
+S 175 5 west,lower,paeonia
+S 175 11 east,upper,sunflower
+S 175 11 east,upper,syringa
+S 175 11 east,upper,double_grass
+S 175 11 east,upper,double_fern
+S 175 11 east,upper,double_rose
+S 175 11 east,upper,paeonia
+S 175 0 east,lower,sunflower
+S 175 1 east,lower,syringa
+S 175 2 east,lower,double_grass
+S 175 3 east,lower,double_fern
+S 175 4 east,lower,double_rose
+S 175 5 east,lower,paeonia
+B minecraft:standing_banner 176 rotation
+S 176 0 0
+S 176 1 1
+S 176 2 2
+S 176 3 3
+S 176 4 4
+S 176 5 5
+S 176 6 6
+S 176 7 7
+S 176 8 8
+S 176 9 9
+S 176 10 10
+S 176 11 11
+S 176 12 12
+S 176 13 13
+S 176 14 14
+S 176 15 15
+B minecraft:wall_banner 177 facing
+S 177 2 north
+S 177 3 south
+S 177 4 west
+S 177 5 east
+B minecraft:daylight_detector_inverted 178 power
+S 178 0 0
+S 178 1 1
+S 178 2 2
+S 178 3 3
+S 178 4 4
+S 178 5 5
+S 178 6 6
+S 178 7 7
+S 178 8 8
+S 178 9 9
+S 178 10 10
+S 178 11 11
+S 178 12 12
+S 178 13 13
+S 178 14 14
+S 178 15 15
+B minecraft:red_sandstone 179 type
+S 179 0 red_sandstone
+S 179 1 chiseled_red_sandstone
+S 179 2 smooth_red_sandstone
+B minecraft:red_sandstone_stairs 180 facing,half
+S 180 7 north,top
+S 180 3 north,bottom
+S 180 6 south,top
+S 180 2 south,bottom
+S 180 5 west,top
+S 180 1 west,bottom
+S 180 4 east,top
+S 180 0 east,bottom
+B minecraft:double_stone_slab2 181 seamless
+S 181 8 true
+S 181 0 false
+B minecraft:stone_slab2 182 half
+S 182 8 top
+S 182 0 bottom
+B minecraft:spruce_fence_gate 183 facing,open,powered
+S 183 14 north,true,true
+S 183 6 north,true,false
+S 183 10 north,false,true
+S 183 2 north,false,false
+S 183 12 south,true,true
+S 183 4 south,true,false
+S 183 8 south,false,true
+S 183 0 south,false,false
+S 183 13 west,true,true
+S 183 5 west,true,false
+S 183 9 west,false,true
+S 183 1 west,false,false
+S 183 15 east,true,true
+S 183 7 east,true,false
+S 183 11 east,false,true
+S 183 3 east,false,false
+B minecraft:birch_fence_gate 184 facing,open,powered
+S 184 14 north,true,true
+S 184 6 north,true,false
+S 184 10 north,false,true
+S 184 2 north,false,false
+S 184 12 south,true,true
+S 184 4 south,true,false
+S 184 8 south,false,true
+S 184 0 south,false,false
+S 184 13 west,true,true
+S 184 5 west,true,false
+S 184 9 west,false,true
+S 184 1 west,false,false
+S 184 15 east,true,true
+S 184 7 east,true,false
+S 184 11 east,false,true
+S 184 3 east,false,false
+B minecraft:jungle_fence_gate 185 facing,open,powered
+S 185 14 north,true,true
+S 185 6 north,true,false
+S 185 10 north,false,true
+S 185 2 north,false,false
+S 185 12 south,true,true
+S 185 4 south,true,false
+S 185 8 south,false,true
+S 185 0 south,false,false
+S 185 13 west,true,true
+S 185 5 west,true,false
+S 185 9 west,false,true
+S 185 1 west,false,false
+S 185 15 east,true,true
+S 185 7 east,true,false
+S 185 11 east,false,true
+S 185 3 east,false,false
+B minecraft:dark_oak_fence_gate 186 facing,open,powered
+S 186 14 north,true,true
+S 186 6 north,true,false
+S 186 10 north,false,true
+S 186 2 north,false,false
+S 186 12 south,true,true
+S 186 4 south,true,false
+S 186 8 south,false,true
+S 186 0 south,false,false
+S 186 13 west,true,true
+S 186 5 west,true,false
+S 186 9 west,false,true
+S 186 1 west,false,false
+S 186 15 east,true,true
+S 186 7 east,true,false
+S 186 11 east,false,true
+S 186 3 east,false,false
+B minecraft:acacia_fence_gate 187 facing,open,powered
+S 187 14 north,true,true
+S 187 6 north,true,false
+S 187 10 north,false,true
+S 187 2 north,false,false
+S 187 12 south,true,true
+S 187 4 south,true,false
+S 187 8 south,false,true
+S 187 0 south,false,false
+S 187 13 west,true,true
+S 187 5 west,true,false
+S 187 9 west,false,true
+S 187 1 west,false,false
+S 187 15 east,true,true
+S 187 7 east,true,false
+S 187 11 east,false,true
+S 187 3 east,false,false
+B minecraft:spruce_fence 188 -
+S 188 0 -
+B minecraft:birch_fence 189 -
+S 189 0 -
+B minecraft:jungle_fence 190 -
+S 190 0 -
+B minecraft:dark_oak_fence 191 -
+S 191 0 -
+B minecraft:acacia_fence 192 -
+S 192 0 -
+B minecraft:spruce_door 193 facing,half,hinge,open,powered
+S 193 10 north,upper,left,true,true
+S 193 8 north,upper,left,true,false
+S 193 10 north,upper,left,false,true
+S 193 8 north,upper,left,false,false
+S 193 11 north,upper,right,true,true
+S 193 9 north,upper,right,true,false
+S 193 11 north,upper,right,false,true
+S 193 9 north,upper,right,false,false
+S 193 7 north,lower,left,true,true
+S 193 7 north,lower,left,true,false
+S 193 3 north,lower,left,false,true
+S 193 3 north,lower,left,false,false
+S 193 7 north,lower,right,true,true
+S 193 7 north,lower,right,true,false
+S 193 3 north,lower,right,false,true
+S 193 3 north,lower,right,false,false
+S 193 10 south,upper,left,true,true
+S 193 8 south,upper,left,true,false
+S 193 10 south,upper,left,false,true
+S 193 8 south,upper,left,false,false
+S 193 11 south,upper,right,true,true
+S 193 9 south,upper,right,true,false
+S 193 11 south,upper,right,false,true
+S 193 9 south,upper,right,false,false
+S 193 5 south,lower,left,true,true
+S 193 5 south,lower,left,true,false
+S 193 1 south,lower,left,false,true
+S 193 1 south,lower,left,false,false
+S 193 5 south,lower,right,true,true
+S 193 5 south,lower,right,true,false
+S 193 1 south,lower,right,false,true
+S 193 1 south,lower,right,false,false
+S 193 10 west,upper,left,true,true
+S 193 8 west,upper,left,true,false
+S 193 10 west,upper,left,false,true
+S 193 8 west,upper,left,false,false
+S 193 11 west,upper,right,true,true
+S 193 9 west,upper,right,true,false
+S 193 11 west,upper,right,false,true
+S 193 9 west,upper,right,false,false
+S 193 6 west,lower,left,true,true
+S 193 6 west,lower,left,true,false
+S 193 2 west,lower,left,false,true
+S 193 2 west,lower,left,false,false
+S 193 6 west,lower,right,true,true
+S 193 6 west,lower,right,true,false
+S 193 2 west,lower,right,false,true
+S 193 2 west,lower,right,false,false
+S 193 10 east,upper,left,true,true
+S 193 8 east,upper,left,true,false
+S 193 10 east,upper,left,false,true
+S 193 8 east,upper,left,false,false
+S 193 11 east,upper,right,true,true
+S 193 9 east,upper,right,true,false
+S 193 11 east,upper,right,false,true
+S 193 9 east,upper,right,false,false
+S 193 4 east,lower,left,true,true
+S 193 4 east,lower,left,true,false
+S 193 0 east,lower,left,false,true
+S 193 0 east,lower,left,false,false
+S 193 4 east,lower,right,true,true
+S 193 4 east,lower,right,true,false
+S 193 0 east,lower,right,false,true
+S 193 0 east,lower,right,false,false
+B minecraft:birch_door 194 facing,half,hinge,open,powered
+S 194 10 north,upper,left,true,true
+S 194 8 north,upper,left,true,false
+S 194 10 north,upper,left,false,true
+S 194 8 north,upper,left,false,false
+S 194 11 north,upper,right,true,true
+S 194 9 north,upper,right,true,false
+S 194 11 north,upper,right,false,true
+S 194 9 north,upper,right,false,false
+S 194 7 north,lower,left,true,true
+S 194 7 north,lower,left,true,false
+S 194 3 north,lower,left,false,true
+S 194 3 north,lower,left,false,false
+S 194 7 north,lower,right,true,true
+S 194 7 north,lower,right,true,false
+S 194 3 north,lower,right,false,true
+S 194 3 north,lower,right,false,false
+S 194 10 south,upper,left,true,true
+S 194 8 south,upper,left,true,false
+S 194 10 south,upper,left,false,true
+S 194 8 south,upper,left,false,false
+S 194 11 south,upper,right,true,true
+S 194 9 south,upper,right,true,false
+S 194 11 south,upper,right,false,true
+S 194 9 south,upper,right,false,false
+S 194 5 south,lower,left,true,true
+S 194 5 south,lower,left,true,false
+S 194 1 south,lower,left,false,true
+S 194 1 south,lower,left,false,false
+S 194 5 south,lower,right,true,true
+S 194 5 south,lower,right,true,false
+S 194 1 south,lower,right,false,true
+S 194 1 south,lower,right,false,false
+S 194 10 west,upper,left,true,true
+S 194 8 west,upper,left,true,false
+S 194 10 west,upper,left,false,true
+S 194 8 west,upper,left,false,false
+S 194 11 west,upper,right,true,true
+S 194 9 west,upper,right,true,false
+S 194 11 west,upper,right,false,true
+S 194 9 west,upper,right,false,false
+S 194 6 west,lower,left,true,true
+S 194 6 west,lower,left,true,false
+S 194 2 west,lower,left,false,true
+S 194 2 west,lower,left,false,false
+S 194 6 west,lower,right,true,true
+S 194 6 west,lower,right,true,false
+S 194 2 west,lower,right,false,true
+S 194 2 west,lower,right,false,false
+S 194 10 east,upper,left,true,true
+S 194 8 east,upper,left,true,false
+S 194 10 east,upper,left,false,true
+S 194 8 east,upper,left,false,false
+S 194 11 east,upper,right,true,true
+S 194 9 east,upper,right,true,false
+S 194 11 east,upper,right,false,true
+S 194 9 east,upper,right,false,false
+S 194 4 east,lower,left,true,true
+S 194 4 east,lower,left,true,false
+S 194 0 east,lower,left,false,true
+S 194 0 east,lower,left,false,false
+S 194 4 east,lower,right,true,true
+S 194 4 east,lower,right,true,false
+S 194 0 east,lower,right,false,true
+S 194 0 east,lower,right,false,false
+B minecraft:jungle_door 195 facing,half,hinge,open,powered
+S 195 10 north,upper,left,true,true
+S 195 8 north,upper,left,true,false
+S 195 10 north,upper,left,false,true
+S 195 8 north,upper,left,false,false
+S 195 11 north,upper,right,true,true
+S 195 9 north,upper,right,true,false
+S 195 11 north,upper,right,false,true
+S 195 9 north,upper,right,false,false
+S 195 7 north,lower,left,true,true
+S 195 7 north,lower,left,true,false
+S 195 3 north,lower,left,false,true
+S 195 3 north,lower,left,false,false
+S 195 7 north,lower,right,true,true
+S 195 7 north,lower,right,true,false
+S 195 3 north,lower,right,false,true
+S 195 3 north,lower,right,false,false
+S 195 10 south,upper,left,true,true
+S 195 8 south,upper,left,true,false
+S 195 10 south,upper,left,false,true
+S 195 8 south,upper,left,false,false
+S 195 11 south,upper,right,true,true
+S 195 9 south,upper,right,true,false
+S 195 11 south,upper,right,false,true
+S 195 9 south,upper,right,false,false
+S 195 5 south,lower,left,true,true
+S 195 5 south,lower,left,true,false
+S 195 1 south,lower,left,false,true
+S 195 1 south,lower,left,false,false
+S 195 5 south,lower,right,true,true
+S 195 5 south,lower,right,true,false
+S 195 1 south,lower,right,false,true
+S 195 1 south,lower,right,false,false
+S 195 10 west,upper,left,true,true
+S 195 8 west,upper,left,true,false
+S 195 10 west,upper,left,false,true
+S 195 8 west,upper,left,false,false
+S 195 11 west,upper,right,true,true
+S 195 9 west,upper,right,true,false
+S 195 11 west,upper,right,false,true
+S 195 9 west,upper,right,false,false
+S 195 6 west,lower,left,true,true
+S 195 6 west,lower,left,true,false
+S 195 2 west,lower,left,false,true
+S 195 2 west,lower,left,false,false
+S 195 6 west,lower,right,true,true
+S 195 6 west,lower,right,true,false
+S 195 2 west,lower,right,false,true
+S 195 2 west,lower,right,false,false
+S 195 10 east,upper,left,true,true
+S 195 8 east,upper,left,true,false
+S 195 10 east,upper,left,false,true
+S 195 8 east,upper,left,false,false
+S 195 11 east,upper,right,true,true
+S 195 9 east,upper,right,true,false
+S 195 11 east,upper,right,false,true
+S 195 9 east,upper,right,false,false
+S 195 4 east,lower,left,true,true
+S 195 4 east,lower,left,true,false
+S 195 0 east,lower,left,false,true
+S 195 0 east,lower,left,false,false
+S 195 4 east,lower,right,true,true
+S 195 4 east,lower,right,true,false
+S 195 0 east,lower,right,false,true
+S 195 0 east,lower,right,false,false
+B minecraft:acacia_door 196 facing,half,hinge,open,powered
+S 196 10 north,upper,left,true,true
+S 196 8 north,upper,left,true,false
+S 196 10 north,upper,left,false,true
+S 196 8 north,upper,left,false,false
+S 196 11 north,upper,right,true,true
+S 196 9 north,upper,right,true,false
+S 196 11 north,upper,right,false,true
+S 196 9 north,upper,right,false,false
+S 196 7 north,lower,left,true,true
+S 196 7 north,lower,left,true,false
+S 196 3 north,lower,left,false,true
+S 196 3 north,lower,left,false,false
+S 196 7 north,lower,right,true,true
+S 196 7 north,lower,right,true,false
+S 196 3 north,lower,right,false,true
+S 196 3 north,lower,right,false,false
+S 196 10 south,upper,left,true,true
+S 196 8 south,upper,left,true,false
+S 196 10 south,upper,left,false,true
+S 196 8 south,upper,left,false,false
+S 196 11 south,upper,right,true,true
+S 196 9 south,upper,right,true,false
+S 196 11 south,upper,right,false,true
+S 196 9 south,upper,right,false,false
+S 196 5 south,lower,left,true,true
+S 196 5 south,lower,left,true,false
+S 196 1 south,lower,left,false,true
+S 196 1 south,lower,left,false,false
+S 196 5 south,lower,right,true,true
+S 196 5 south,lower,right,true,false
+S 196 1 south,lower,right,false,true
+S 196 1 south,lower,right,false,false
+S 196 10 west,upper,left,true,true
+S 196 8 west,upper,left,true,false
+S 196 10 west,upper,left,false,true
+S 196 8 west,upper,left,false,false
+S 196 11 west,upper,right,true,true
+S 196 9 west,upper,right,true,false
+S 196 11 west,upper,right,false,true
+S 196 9 west,upper,right,false,false
+S 196 6 west,lower,left,true,true
+S 196 6 west,lower,left,true,false
+S 196 2 west,lower,left,false,true
+S 196 2 west,lower,left,false,false
+S 196 6 west,lower,right,true,true
+S 196 6 west,lower,right,true,false
+S 196 2 west,lower,right,false,true
+S 196 2 west,lower,right,false,false
+S 196 10 east,upper,left,true,true
+S 196 8 east,upper,left,true,false
+S 196 10 east,upper,left,false,true
+S 196 8 east,upper,left,false,false
+S 196 11 east,upper,right,true,true
+S 196 9 east,upper,right,true,false
+S 196 11 east,upper,right,false,true
+S 196 9 east,upper,right,false,false
+S 196 4 east,lower,left,true,true
+S 196 4 east,lower,left,true,false
+S 196 0 east,lower,left,false,true
+S 196 0 east,lower,left,false,false
+S 196 4 east,lower,right,true,true
+S 196 4 east,lower,right,true,false
+S 196 0 east,lower,right,false,true
+S 196 0 east,lower,right,false,false
+B minecraft:dark_oak_door 197 facing,half,hinge,open,powered
+S 197 10 north,upper,left,true,true
+S 197 8 north,upper,left,true,false
+S 197 10 north,upper,left,false,true
+S 197 8 north,upper,left,false,false
+S 197 11 north,upper,right,true,true
+S 197 9 north,upper,right,true,false
+S 197 11 north,upper,right,false,true
+S 197 9 north,upper,right,false,false
+S 197 7 north,lower,left,true,true
+S 197 7 north,lower,left,true,false
+S 197 3 north,lower,left,false,true
+S 197 3 north,lower,left,false,false
+S 197 7 north,lower,right,true,true
+S 197 7 north,lower,right,true,false
+S 197 3 north,lower,right,false,true
+S 197 3 north,lower,right,false,false
+S 197 10 south,upper,left,true,true
+S 197 8 south,upper,left,true,false
+S 197 10 south,upper,left,false,true
+S 197 8 south,upper,left,false,false
+S 197 11 south,upper,right,true,true
+S 197 9 south,upper,right,true,false
+S 197 11 south,upper,right,false,true
+S 197 9 south,upper,right,false,false
+S 197 5 south,lower,left,true,true
+S 197 5 south,lower,left,true,false
+S 197 1 south,lower,left,false,true
+S 197 1 south,lower,left,false,false
+S 197 5 south,lower,right,true,true
+S 197 5 south,lower,right,true,false
+S 197 1 south,lower,right,false,true
+S 197 1 south,lower,right,false,false
+S 197 10 west,upper,left,true,true
+S 197 8 west,upper,left,true,false
+S 197 10 west,upper,left,false,true
+S 197 8 west,upper,left,false,false
+S 197 11 west,upper,right,true,true
+S 197 9 west,upper,right,true,false
+S 197 11 west,upper,right,false,true
+S 197 9 west,upper,right,false,false
+S 197 6 west,lower,left,true,true
+S 197 6 west,lower,left,true,false
+S 197 2 west,lower,left,false,true
+S 197 2 west,lower,left,false,false
+S 197 6 west,lower,right,true,true
+S 197 6 west,lower,right,true,false
+S 197 2 west,lower,right,false,true
+S 197 2 west,lower,right,false,false
+S 197 10 east,upper,left,true,true
+S 197 8 east,upper,left,true,false
+S 197 10 east,upper,left,false,true
+S 197 8 east,upper,left,false,false
+S 197 11 east,upper,right,true,true
+S 197 9 east,upper,right,true,false
+S 197 11 east,upper,right,false,true
+S 197 9 east,upper,right,false,false
+S 197 4 east,lower,left,true,true
+S 197 4 east,lower,left,true,false
+S 197 0 east,lower,left,false,true
+S 197 0 east,lower,left,false,false
+S 197 4 east,lower,right,true,true
+S 197 4 east,lower,right,true,false
+S 197 0 east,lower,right,false,true
+S 197 0 east,lower,right,false,false
+B minecraft:end_rod 198 facing
+S 198 0 down
+S 198 1 up
+S 198 2 north
+S 198 3 south
+S 198 4 west
+S 198 5 east
+B minecraft:chorus_plant 199 -
+S 199 0 -
+B minecraft:chorus_flower 200 age
+S 200 0 0
+S 200 1 1
+S 200 2 2
+S 200 3 3
+S 200 4 4
+S 200 5 5
+B minecraft:purpur_block 201 -
+S 201 0 -
+B minecraft:purpur_pillar 202 axis
+S 202 4 x
+S 202 0 y
+S 202 8 z
+B minecraft:purpur_stairs 203 facing,half
+S 203 7 north,top
+S 203 3 north,bottom
+S 203 6 south,top
+S 203 2 south,bottom
+S 203 5 west,top
+S 203 1 west,bottom
+S 203 4 east,top
+S 203 0 east,bottom
+B minecraft:purpur_double_slab 204 -
+S 204 0 -
+B minecraft:purpur_slab 205 half
+S 205 8 top
+S 205 0 bottom
+B minecraft:end_bricks 206 -
+S 206 0 -
+B minecraft:beetroots 207 age
+S 207 0 0
+S 207 1 1
+S 207 2 2
+S 207 3 3
+B minecraft:grass_path 208 -
+S 208 0 -
+B minecraft:end_gateway 209 -
+S 209 0 -
+B minecraft:repeating_command_block 210 conditional,facing
+S 210 8 true,down
+S 210 9 true,up
+S 210 10 true,north
+S 210 11 true,south
+S 210 12 true,west
+S 210 13 true,east
+S 210 0 false,down
+S 210 1 false,up
+S 210 2 false,north
+S 210 3 false,south
+S 210 4 false,west
+S 210 5 false,east
+B minecraft:chain_command_block 211 conditional,facing
+S 211 8 true,down
+S 211 9 true,up
+S 211 10 true,north
+S 211 11 true,south
+S 211 12 true,west
+S 211 13 true,east
+S 211 0 false,down
+S 211 1 false,up
+S 211 2 false,north
+S 211 3 false,south
+S 211 4 false,west
+S 211 5 false,east
+B minecraft:frosted_ice 212 age
+S 212 0 0
+S 212 1 1
+S 212 2 2
+S 212 3 3
+B minecraft:magma 213 -
+S 213 0 -
+B minecraft:nether_wart_block 214 -
+S 214 0 -
+B minecraft:red_nether_brick 215 -
+S 215 0 -
+B minecraft:bone_block 216 axis
+S 216 4 x
+S 216 0 y
+S 216 8 z
+B minecraft:structure_void 217 -
+S 217 0 -
+B minecraft:observer 218 facing,powered
+S 218 8 down,true
+S 218 0 down,false
+S 218 9 up,true
+S 218 1 up,false
+S 218 10 north,true
+S 218 2 north,false
+S 218 11 south,true
+S 218 3 south,false
+S 218 12 west,true
+S 218 4 west,false
+S 218 13 east,true
+S 218 5 east,false
+B minecraft:white_shulker_box 219 facing
+S 219 0 down
+S 219 1 up
+S 219 2 north
+S 219 3 south
+S 219 4 west
+S 219 5 east
+B minecraft:orange_shulker_box 220 facing
+S 220 0 down
+S 220 1 up
+S 220 2 north
+S 220 3 south
+S 220 4 west
+S 220 5 east
+B minecraft:magenta_shulker_box 221 facing
+S 221 0 down
+S 221 1 up
+S 221 2 north
+S 221 3 south
+S 221 4 west
+S 221 5 east
+B minecraft:light_blue_shulker_box 222 facing
+S 222 0 down
+S 222 1 up
+S 222 2 north
+S 222 3 south
+S 222 4 west
+S 222 5 east
+B minecraft:yellow_shulker_box 223 facing
+S 223 0 down
+S 223 1 up
+S 223 2 north
+S 223 3 south
+S 223 4 west
+S 223 5 east
+B minecraft:lime_shulker_box 224 facing
+S 224 0 down
+S 224 1 up
+S 224 2 north
+S 224 3 south
+S 224 4 west
+S 224 5 east
+B minecraft:pink_shulker_box 225 facing
+S 225 0 down
+S 225 1 up
+S 225 2 north
+S 225 3 south
+S 225 4 west
+S 225 5 east
+B minecraft:gray_shulker_box 226 facing
+S 226 0 down
+S 226 1 up
+S 226 2 north
+S 226 3 south
+S 226 4 west
+S 226 5 east
+B minecraft:silver_shulker_box 227 facing
+S 227 0 down
+S 227 1 up
+S 227 2 north
+S 227 3 south
+S 227 4 west
+S 227 5 east
+B minecraft:cyan_shulker_box 228 facing
+S 228 0 down
+S 228 1 up
+S 228 2 north
+S 228 3 south
+S 228 4 west
+S 228 5 east
+B minecraft:purple_shulker_box 229 facing
+S 229 0 down
+S 229 1 up
+S 229 2 north
+S 229 3 south
+S 229 4 west
+S 229 5 east
+B minecraft:blue_shulker_box 230 facing
+S 230 0 down
+S 230 1 up
+S 230 2 north
+S 230 3 south
+S 230 4 west
+S 230 5 east
+B minecraft:brown_shulker_box 231 facing
+S 231 0 down
+S 231 1 up
+S 231 2 north
+S 231 3 south
+S 231 4 west
+S 231 5 east
+B minecraft:green_shulker_box 232 facing
+S 232 0 down
+S 232 1 up
+S 232 2 north
+S 232 3 south
+S 232 4 west
+S 232 5 east
+B minecraft:red_shulker_box 233 facing
+S 233 0 down
+S 233 1 up
+S 233 2 north
+S 233 3 south
+S 233 4 west
+S 233 5 east
+B minecraft:black_shulker_box 234 facing
+S 234 0 down
+S 234 1 up
+S 234 2 north
+S 234 3 south
+S 234 4 west
+S 234 5 east
+B minecraft:white_glazed_terracotta 235 facing
+S 235 2 north
+S 235 0 south
+S 235 1 west
+S 235 3 east
+B minecraft:orange_glazed_terracotta 236 facing
+S 236 2 north
+S 236 0 south
+S 236 1 west
+S 236 3 east
+B minecraft:magenta_glazed_terracotta 237 facing
+S 237 2 north
+S 237 0 south
+S 237 1 west
+S 237 3 east
+B minecraft:light_blue_glazed_terracotta 238 facing
+S 238 2 north
+S 238 0 south
+S 238 1 west
+S 238 3 east
+B minecraft:yellow_glazed_terracotta 239 facing
+S 239 2 north
+S 239 0 south
+S 239 1 west
+S 239 3 east
+B minecraft:lime_glazed_terracotta 240 facing
+S 240 2 north
+S 240 0 south
+S 240 1 west
+S 240 3 east
+B minecraft:pink_glazed_terracotta 241 facing
+S 241 2 north
+S 241 0 south
+S 241 1 west
+S 241 3 east
+B minecraft:gray_glazed_terracotta 242 facing
+S 242 2 north
+S 242 0 south
+S 242 1 west
+S 242 3 east
+B minecraft:silver_glazed_terracotta 243 facing
+S 243 2 north
+S 243 0 south
+S 243 1 west
+S 243 3 east
+B minecraft:cyan_glazed_terracotta 244 facing
+S 244 2 north
+S 244 0 south
+S 244 1 west
+S 244 3 east
+B minecraft:purple_glazed_terracotta 245 facing
+S 245 2 north
+S 245 0 south
+S 245 1 west
+S 245 3 east
+B minecraft:blue_glazed_terracotta 246 facing
+S 246 2 north
+S 246 0 south
+S 246 1 west
+S 246 3 east
+B minecraft:brown_glazed_terracotta 247 facing
+S 247 2 north
+S 247 0 south
+S 247 1 west
+S 247 3 east
+B minecraft:green_glazed_terracotta 248 facing
+S 248 2 north
+S 248 0 south
+S 248 1 west
+S 248 3 east
+B minecraft:red_glazed_terracotta 249 facing
+S 249 2 north
+S 249 0 south
+S 249 1 west
+S 249 3 east
+B minecraft:black_glazed_terracotta 250 facing
+S 250 2 north
+S 250 0 south
+S 250 1 west
+S 250 3 east
+B minecraft:concrete 251 color
+S 251 0 white
+S 251 1 orange
+S 251 2 magenta
+S 251 3 light_blue
+S 251 4 yellow
+S 251 5 lime
+S 251 6 pink
+S 251 7 gray
+S 251 8 silver
+S 251 9 cyan
+S 251 10 purple
+S 251 11 blue
+S 251 12 brown
+S 251 13 green
+S 251 14 red
+S 251 15 black
+B minecraft:concrete_powder 252 color
+S 252 0 white
+S 252 1 orange
+S 252 2 magenta
+S 252 3 light_blue
+S 252 4 yellow
+S 252 5 lime
+S 252 6 pink
+S 252 7 gray
+S 252 8 silver
+S 252 9 cyan
+S 252 10 purple
+S 252 11 blue
+S 252 12 brown
+S 252 13 green
+S 252 14 red
+S 252 15 black
+B minecraft:structure_block 255 mode
+S 255 0 save
+S 255 1 load
+S 255 2 corner
+S 255 3 data
+R 17 4 8 4 8 4 4
+R 17 5 9 5 9 5 5
+R 17 6 10 6 10 6 6
+R 17 7 11 7 11 7 7
+R 17 8 4 8 4 8 8
+R 17 9 5 9 5 9 9
+R 17 10 6 10 6 10 10
+R 17 11 7 11 7 11 11
+R 23 2 5 3 4 3 2
+R 23 3 4 2 5 2 3
+R 23 4 2 5 3 4 5
+R 23 5 3 4 2 5 4
+R 23 10 13 11 12 11 10
+R 23 11 12 10 13 10 11
+R 23 12 10 13 11 12 13
+R 23 13 11 12 10 13 12
+R 26 0 1 2 3 2 0
+R 26 1 2 3 0 1 3
+R 26 2 3 0 1 0 2
+R 26 3 0 1 2 3 1
+R 26 8 9 10 11 10 8
+R 26 9 10 11 8 9 11
+R 26 10 11 8 9 8 10
+R 26 11 8 9 10 11 9
+R 26 12 13 14 15 14 12
+R 26 13 14 15 12 13 15
+R 26 14 15 12 13 12 14
+R 26 15 12 13 14 15 13
+R 27 0 1 1 1 0 0
+R 27 1 0 0 0 1 1
+R 27 2 5 3 4 2 3
+R 27 3 4 2 5 3 2
+R 27 4 2 5 3 5 4
+R 27 5 3 4 2 4 5
+R 27 8 9 9 9 8 8
+R 27 9 8 8 8 9 9
+R 27 10 13 11 12 10 11
+R 27 11 12 10 13 11 10
+R 27 12 10 13 11 13 12
+R 27 13 11 12 10 12 13
+R 28 0 1 1 1 0 0
+R 28 1 0 0 0 1 1
+R 28 2 5 3 4 2 3
+R 28 3 4 2 5 3 2
+R 28 4 2 5 3 5 4
+R 28 5 3 4 2 4 5
+R 28 8 9 9 9 8 8
+R 28 9 8 8 8 9 9
+R 28 10 13 11 12 10 11
+R 28 11 12 10 13 11 10
+R 28 12 10 13 11 13 12
+R 28 13 11 12 10 12 13
+R 29 2 5 3 4 3 2
+R 29 3 4 2 5 2 3
+R 29 4 2 5 3 4 5
+R 29 5 3 4 2 5 4
+R 29 10 13 11 12 11 10
+R 29 11 12 10 13 10 11
+R 29 12 10 13 11 12 13
+R 29 13 11 12 10 13 12
+R 33 2 5 3 4 3 2
+R 33 3 4 2 5 2 3
+R 33 4 2 5 3 4 5
+R 33 5 3 4 2 5 4
+R 33 10 13 11 12 11 10
+R 33 11 12 10 13 10 11
+R 33 12 10 13 11 12 13
+R 33 13 11 12 10 13 12
+R 34 2 5 3 4 3 2
+R 34 3 4 2 5 2 3
+R 34 4 2 5 3 4 5
+R 34 5 3 4 2 5 4
+R 34 10 13 11 12 11 10
+R 34 11 12 10 13 10 11
+R 34 12 10 13 11 12 13
+R 34 13 11 12 10 13 12
+R 36 2 5 3 4 3 2
+R 36 3 4 2 5 2 3
+R 36 4 2 5 3 4 5
+R 36 5 3 4 2 5 4
+R 36 10 13 11 12 11 10
+R 36 11 12 10 13 10 11
+R 36 12 10 13 11 12 13
+R 36 13 11 12 10 13 12
+R 50 1 3 2 4 1 2
+R 50 2 4 1 3 2 1
+R 50 3 2 4 1 4 3
+R 50 4 1 3 2 3 4
+R 53 0 2 1 3 0 1
+R 53 1 3 0 2 1 0
+R 53 2 1 3 0 3 2
+R 53 3 0 2 1 2 3
+R 53 4 6 5 7 4 5
+R 53 5 7 4 6 5 4
+R 53 6 5 7 4 7 6
+R 53 7 4 6 5 6 7
+R 54 2 5 3 4 3 2
+R 54 3 4 2 5 2 3
+R 54 4 2 5 3 4 5
+R 54 5 3 4 2 5 4
+R 61 2 5 3 4 3 2
+R 61 3 4 2 5 2 3
+R 61 4 2 5 3 4 5
+R 61 5 3 4 2 5 4
+R 62 2 5 3 4 3 2
+R 62 3 4 2 5 2 3
+R 62 4 2 5 3 4 5
+R 62 5 3 4 2 5 4
+R 63 0 4 8 12 8 0
+R 63 1 5 9 13 7 15
+R 63 2 6 10 14 6 14
+R 63 3 7 11 15 5 13
+R 63 4 8 12 0 4 12
+R 63 5 9 13 1 3 11
+R 63 6 10 14 2 2 10
+R 63 7 11 15 3 1 9
+R 63 8 12 0 4 0 8
+R 63 9 13 1 5 15 7
+R 63 10 14 2 6 14 6
+R 63 11 15 3 7 13 5
+R 63 12 0 4 8 12 4
+R 63 13 1 5 9 11 3
+R 63 14 2 6 10 10 2
+R 63 15 3 7 11 9 1
+R 64 0 1 2 3 0 2
+R 64 1 2 3 0 3 1
+R 64 2 3 0 1 2 0
+R 64 3 0 1 2 1 3
+R 64 4 5 6 7 4 6
+R 64 5 6 7 4 7 5
+R 64 6 7 4 5 6 4
+R 64 7 4 5 6 5 7
+R 64 8 8 8 8 9 9
+R 64 9 9 9 9 8 8
+R 64 10 10 10 10 11 11
+R 64 11 11 11 11 10 10
+R 65 2 5 3 4 3 2
+R 65 3 4 2 5 2 3
+R 65 4 2 5 3 4 5
+R 65 5 3 4 2 5 4
+R 66 0 1 1 1 0 0
+R 66 1 0 0 0 1 1
+R 66 2 5 3 4 2 3
+R 66 3 4 2 5 3 2
+R 66 4 2 5 3 5 4
+R 66 5 3 4 2 4 5
+R 66 6 7 8 9 9 7
+R 66 7 8 9 6 8 6
+R 66 8 9 6 7 7 9
+R 66 9 6 7 8 6 8
+R 67 0 2 1 3 0 1
+R 67 1 3 0 2 1 0
+R 67 2 1 3 0 3 2
+R 67 3 0 2 1 2 3
+R 67 4 6 5 7 4 5
+R 67 5 7 4 6 5 4
+R 67 6 5 7 4 7 6
+R 67 7 4 6 5 6 7
+R 68 2 5 3 4 3 2
+R 68 3 4 2 5 2 3
+R 68 4 2 5 3 4 5
+R 68 5 3 4 2 5 4
+R 69 0 7 0 7 0 0
+R 69 1 3 2 4 1 2
+R 69 2 4 1 3 2 1
+R 69 3 2 4 1 4 3
+R 69 4 1 3 2 3 4
+R 69 5 6 5 6 5 5
+R 69 6 5 6 5 6 6
+R 69 7 0 7 0 7 7
+R 69 8 15 8 15 8 8
+R 69 9 11 10 12 9 10
+R 69 10 12 9 11 10 9
+R 69 11 10 12 9 12 11
+R 69 12 9 11 10 11 12
+R 69 13 14 13 14 13 13
+R 69 14 13 14 13 14 14
+R 69 15 8 15 8 15 15
+R 71 0 1 2 3 0 2
+R 71 1 2 3 0 3 1
+R 71 2 3 0 1 2 0
+R 71 3 0 1 2 1 3
+R 71 4 5 6 7 4 6
+R 71 5 6 7 4 7 5
+R 71 6 7 4 5 6 4
+R 71 7 4 5 6 5 7
+R 71 8 8 8 8 9 9
+R 71 9 9 9 9 8 8
+R 71 10 10 10 10 11 11
+R 71 11 11 11 11 10 10
+R 75 1 3 2 4 1 2
+R 75 2 4 1 3 2 1
+R 75 3 2 4 1 4 3
+R 75 4 1 3 2 3 4
+R 76 1 3 2 4 1 2
+R 76 2 4 1 3 2 1
+R 76 3 2 4 1 4 3
+R 76 4 1 3 2 3 4
+R 77 1 3 2 4 1 2
+R 77 2 4 1 3 2 1
+R 77 3 2 4 1 4 3
+R 77 4 1 3 2 3 4
+R 77 9 11 10 12 9 10
+R 77 10 12 9 11 10 9
+R 77 11 10 12 9 12 11
+R 77 12 9 11 10 11 12
+R 86 0 1 2 3 2 0
+R 86 1 2 3 0 1 3
+R 86 2 3 0 1 0 2
+R 86 3 0 1 2 3 1
+R 90 1 2 1 2 1 1
+R 90 2 1 2 1 2 2
+R 91 0 1 2 3 2 0
+R 91 1 2 3 0 1 3
+R 91 2 3 0 1 0 2
+R 91 3 0 1 2 3 1
+R 93 0 1 2 3 2 0
+R 93 1 2 3 0 1 3
+R 93 2 3 0 1 0 2
+R 93 3 0 1 2 3 1
+R 93 4 5 6 7 6 4
+R 93 5 6 7 4 5 7
+R 93 6 7 4 5 4 6
+R 93 7 4 5 6 7 5
+R 93 8 9 10 11 10 8
+R 93 9 10 11 8 9 11
+R 93 10 11 8 9 8 10
+R 93 11 8 9 10 11 9
+R 93 12 13 14 15 14 12
+R 93 13 14 15 12 13 15
+R 93 14 15 12 13 12 14
+R 93 15 12 13 14 15 13
+R 94 0 1 2 3 2 0
+R 94 1 2 3 0 1 3
+R 94 2 3 0 1 0 2
+R 94 3 0 1 2 3 1
+R 94 4 5 6 7 6 4
+R 94 5 6 7 4 5 7
+R 94 6 7 4 5 4 6
+R 94 7 4 5 6 7 5
+R 94 8 9 10 11 10 8
+R 94 9 10 11 8 9 11
+R 94 10 11 8 9 8 10
+R 94 11 8 9 10 11 9
+R 94 12 13 14 15 14 12
+R 94 13 14 15 12 13 15
+R 94 14 15 12 13 12 14
+R 94 15 12 13 14 15 13
+R 96 0 3 1 2 1 0
+R 96 1 2 0 3 0 1
+R 96 2 0 3 1 2 3
+R 96 3 1 2 0 3 2
+R 96 4 7 5 6 5 4
+R 96 5 6 4 7 4 5
+R 96 6 4 7 5 6 7
+R 96 7 5 6 4 7 6
+R 96 8 11 9 10 9 8
+R 96 9 10 8 11 8 9
+R 96 10 8 11 9 10 11
+R 96 11 9 10 8 11 10
+R 96 12 15 13 14 13 12
+R 96 13 14 12 15 12 13
+R 96 14 12 15 13 14 15
+R 96 15 13 14 12 15 14
+R 99 1 3 9 7 7 3
+R 99 2 6 8 4 8 2
+R 99 3 9 7 1 9 1
+R 99 4 2 6 8 4 6
+R 99 6 8 4 2 6 4
+R 99 7 1 3 9 1 9
+R 99 8 4 2 6 2 8
+R 99 9 7 1 3 3 7
+R 100 1 3 9 7 7 3
+R 100 2 6 8 4 8 2
+R 100 3 9 7 1 9 1
+R 100 4 2 6 8 4 6
+R 100 6 8 4 2 6 4
+R 100 7 1 3 9 1 9
+R 100 8 4 2 6 2 8
+R 100 9 7 1 3 3 7
+R 106 1 2 4 8 4 1
+R 106 2 4 8 1 2 8
+R 106 3 6 12 9 6 9
+R 106 4 8 1 2 1 4
+R 106 5 10 5 10 5 5
+R 106 6 12 9 3 3 12
+R 106 7 14 13 11 7 13
+R 106 8 1 2 4 8 2
+R 106 9 3 6 12 12 3
+R 106 10 5 10 5 10 10
+R 106 11 7 14 13 14 11
+R 106 12 9 3 6 9 6
+R 106 13 11 7 14 13 7
+R 106 14 13 11 7 11 14
+R 107 0 1 2 3 2 0
+R 107 1 2 3 0 1 3
+R 107 2 3 0 1 0 2
+R 107 3 0 1 2 3 1
+R 107 4 5 6 7 6 4
+R 107 5 6 7 4 5 7
+R 107 6 7 4 5 4 6
+R 107 7 4 5 6 7 5
+R 107 8 9 10 11 10 8
+R 107 9 10 11 8 9 11
+R 107 10 11 8 9 8 10
+R 107 11 8 9 10 11 9
+R 107 12 13 14 15 14 12
+R 107 13 14 15 12 13 15
+R 107 14 15 12 13 12 14
+R 107 15 12 13 14 15 13
+R 108 0 2 1 3 0 1
+R 108 1 3 0 2 1 0
+R 108 2 1 3 0 3 2
+R 108 3 0 2 1 2 3
+R 108 4 6 5 7 4 5
+R 108 5 7 4 6 5 4
+R 108 6 5 7 4 7 6
+R 108 7 4 6 5 6 7
+R 109 0 2 1 3 0 1
+R 109 1 3 0 2 1 0
+R 109 2 1 3 0 3 2
+R 109 3 0 2 1 2 3
+R 109 4 6 5 7 4 5
+R 109 5 7 4 6 5 4
+R 109 6 5 7 4 7 6
+R 109 7 4 6 5 6 7
+R 114 0 2 1 3 0 1
+R 114 1 3 0 2 1 0
+R 114 2 1 3 0 3 2
+R 114 3 0 2 1 2 3
+R 114 4 6 5 7 4 5
+R 114 5 7 4 6 5 4
+R 114 6 5 7 4 7 6
+R 114 7 4 6 5 6 7
+R 120 0 1 2 3 2 0
+R 120 1 2 3 0 1 3
+R 120 2 3 0 1 0 2
+R 120 3 0 1 2 3 1
+R 120 4 5 6 7 6 4
+R 120 5 6 7 4 5 7
+R 120 6 7 4 5 4 6
+R 120 7 4 5 6 7 5
+R 127 0 1 2 3 2 0
+R 127 1 2 3 0 1 3
+R 127 2 3 0 1 0 2
+R 127 3 0 1 2 3 1
+R 127 4 5 6 7 6 4
+R 127 5 6 7 4 5 7
+R 127 6 7 4 5 4 6
+R 127 7 4 5 6 7 5
+R 127 8 9 10 11 10 8
+R 127 9 10 11 8 9 11
+R 127 10 11 8 9 8 10
+R 127 11 8 9 10 11 9
+R 128 0 2 1 3 0 1
+R 128 1 3 0 2 1 0
+R 128 2 1 3 0 3 2
+R 128 3 0 2 1 2 3
+R 128 4 6 5 7 4 5
+R 128 5 7 4 6 5 4
+R 128 6 5 7 4 7 6
+R 128 7 4 6 5 6 7
+R 130 2 5 3 4 3 2
+R 130 3 4 2 5 2 3
+R 130 4 2 5 3 4 5
+R 130 5 3 4 2 5 4
+R 131 0 1 2 3 2 0
+R 131 1 2 3 0 1 3
+R 131 2 3 0 1 0 2
+R 131 3 0 1 2 3 1
+R 131 4 5 6 7 6 4
+R 131 5 6 7 4 5 7
+R 131 6 7 4 5 4 6
+R 131 7 4 5 6 7 5
+R 131 8 9 10 11 10 8
+R 131 9 10 11 8 9 11
+R 131 10 11 8 9 8 10
+R 131 11 8 9 10 11 9
+R 131 12 13 14 15 14 12
+R 131 13 14 15 12 13 15
+R 131 14 15 12 13 12 14
+R 131 15 12 13 14 15 13
+R 134 0 2 1 3 0 1
+R 134 1 3 0 2 1 0
+R 134 2 1 3 0 3 2
+R 134 3 0 2 1 2 3
+R 134 4 6 5 7 4 5
+R 134 5 7 4 6 5 4
+R 134 6 5 7 4 7 6
+R 134 7 4 6 5 6 7
+R 135 0 2 1 3 0 1
+R 135 1 3 0 2 1 0
+R 135 2 1 3 0 3 2
+R 135 3 0 2 1 2 3
+R 135 4 6 5 7 4 5
+R 135 5 7 4 6 5 4
+R 135 6 5 7 4 7 6
+R 135 7 4 6 5 6 7
+R 136 0 2 1 3 0 1
+R 136 1 3 0 2 1 0
+R 136 2 1 3 0 3 2
+R 136 3 0 2 1 2 3
+R 136 4 6 5 7 4 5
+R 136 5 7 4 6 5 4
+R 136 6 5 7 4 7 6
+R 136 7 4 6 5 6 7
+R 137 2 5 3 4 3 2
+R 137 3 4 2 5 2 3
+R 137 4 2 5 3 4 5
+R 137 5 3 4 2 5 4
+R 137 10 13 11 12 11 10
+R 137 11 12 10 13 10 11
+R 137 12 10 13 11 12 13
+R 137 13 11 12 10 13 12
+R 143 1 3 2 4 1 2
+R 143 2 4 1 3 2 1
+R 143 3 2 4 1 4 3
+R 143 4 1 3 2 3 4
+R 143 9 11 10 12 9 10
+R 143 10 12 9 11 10 9
+R 143 11 10 12 9 12 11
+R 143 12 9 11 10 11 12
+R 144 2 5 3 4 3 2
+R 144 3 4 2 5 2 3
+R 144 4 2 5 3 4 5
+R 144 5 3 4 2 5 4
+R 144 10 13 11 12 11 10
+R 144 11 12 10 13 10 11
+R 144 12 10 13 11 12 13
+R 144 13 11 12 10 13 12
+R 145 0 1 2 3 0 0
+R 145 1 2 3 0 1 1
+R 145 2 3 0 1 2 2
+R 145 3 0 1 2 3 3
+R 145 4 5 6 7 4 4
+R 145 5 6 7 4 5 5
+R 145 6 7 4 5 6 6
+R 145 7 4 5 6 7 7
+R 145 8 9 10 11 8 8
+R 145 9 10 11 8 9 9
+R 145 10 11 8 9 10 10
+R 145 11 8 9 10 11 11
+R 146 2 5 3 4 3 2
+R 146 3 4 2 5 2 3
+R 146 4 2 5 3 4 5
+R 146 5 3 4 2 5 4
+R 149 0 1 2 3 2 0
+R 149 1 2 3 0 1 3
+R 149 2 3 0 1 0 2
+R 149 3 0 1 2 3 1
+R 149 4 5 6 7 6 4
+R 149 5 6 7 4 5 7
+R 149 6 7 4 5 4 6
+R 149 7 4 5 6 7 5
+R 149 8 9 10 11 10 8
+R 149 9 10 11 8 9 11
+R 149 10 11 8 9 8 10
+R 149 11 8 9 10 11 9
+R 149 12 13 14 15 14 12
+R 149 13 14 15 12 13 15
+R 149 14 15 12 13 12 14
+R 149 15 12 13 14 15 13
+R 150 0 1 2 3 2 0
+R 150 1 2 3 0 1 3
+R 150 2 3 0 1 0 2
+R 150 3 0 1 2 3 1
+R 150 4 5 6 7 6 4
+R 150 5 6 7 4 5 7
+R 150 6 7 4 5 4 6
+R 150 7 4 5 6 7 5
+R 150 8 9 10 11 10 8
+R 150 9 10 11 8 9 11
+R 150 10 11 8 9 8 10
+R 150 11 8 9 10 11 9
+R 150 12 13 14 15 14 12
+R 150 13 14 15 12 13 15
+R 150 14 15 12 13 12 14
+R 150 15 12 13 14 15 13
+R 154 2 5 3 4 3 2
+R 154 3 4 2 5 2 3
+R 154 4 2 5 3 4 5
+R 154 5 3 4 2 5 4
+R 154 10 13 11 12 11 10
+R 154 11 12 10 13 10 11
+R 154 12 10 13 11 12 13
+R 154 13 11 12 10 13 12
+R 155 3 4 3 4 3 3
+R 155 4 3 4 3 4 4
+R 156 0 2 1 3 0 1
+R 156 1 3 0 2 1 0
+R 156 2 1 3 0 3 2
+R 156 3 0 2 1 2 3
+R 156 4 6 5 7 4 5
+R 156 5 7 4 6 5 4
+R 156 6 5 7 4 7 6
+R 156 7 4 6 5 6 7
+R 157 0 1 1 1 0 0
+R 157 1 0 0 0 1 1
+R 157 2 5 3 4 2 3
+R 157 3 4 2 5 3 2
+R 157 4 2 5 3 5 4
+R 157 5 3 4 2 4 5
+R 157 8 9 9 9 8 8
+R 157 9 8 8 8 9 9
+R 157 10 13 11 12 10 11
+R 157 11 12 10 13 11 10
+R 157 12 10 13 11 13 12
+R 157 13 11 12 10 12 13
+R 158 2 5 3 4 3 2
+R 158 3 4 2 5 2 3
+R 158 4 2 5 3 4 5
+R 158 5 3 4 2 5 4
+R 158 10 13 11 12 11 10
+R 158 11 12 10 13 10 11
+R 158 12 10 13 11 12 13
+R 158 13 11 12 10 13 12
+R 162 4 8 4 8 4 4
+R 162 5 9 5 9 5 5
+R 162 8 4 8 4 8 8
+R 162 9 5 9 5 9 9
+R 163 0 2 1 3 0 1
+R 163 1 3 0 2 1 0
+R 163 2 1 3 0 3 2
+R 163 3 0 2 1 2 3
+R 163 4 6 5 7 4 5
+R 163 5 7 4 6 5 4
+R 163 6 5 7 4 7 6
+R 163 7 4 6 5 6 7
+R 164 0 2 1 3 0 1
+R 164 1 3 0 2 1 0
+R 164 2 1 3 0 3 2
+R 164 3 0 2 1 2 3
+R 164 4 6 5 7 4 5
+R 164 5 7 4 6 5 4
+R 164 6 5 7 4 7 6
+R 164 7 4 6 5 6 7
+R 167 0 3 1 2 1 0
+R 167 1 2 0 3 0 1
+R 167 2 0 3 1 2 3
+R 167 3 1 2 0 3 2
+R 167 4 7 5 6 5 4
+R 167 5 6 4 7 4 5
+R 167 6 4 7 5 6 7
+R 167 7 5 6 4 7 6
+R 167 8 11 9 10 9 8
+R 167 9 10 8 11 8 9
+R 167 10 8 11 9 10 11
+R 167 11 9 10 8 11 10
+R 167 12 15 13 14 13 12
+R 167 13 14 12 15 12 13
+R 167 14 12 15 13 14 15
+R 167 15 13 14 12 15 14
+R 170 4 8 4 8 4 4
+R 170 8 4 8 4 8 8
+R 176 0 4 8 12 8 0
+R 176 1 5 9 13 7 15
+R 176 2 6 10 14 6 14
+R 176 3 7 11 15 5 13
+R 176 4 8 12 0 4 12
+R 176 5 9 13 1 3 11
+R 176 6 10 14 2 2 10
+R 176 7 11 15 3 1 9
+R 176 8 12 0 4 0 8
+R 176 9 13 1 5 15 7
+R 176 10 14 2 6 14 6
+R 176 11 15 3 7 13 5
+R 176 12 0 4 8 12 4
+R 176 13 1 5 9 11 3
+R 176 14 2 6 10 10 2
+R 176 15 3 7 11 9 1
+R 177 2 5 3 4 3 2
+R 177 3 4 2 5 2 3
+R 177 4 2 5 3 4 5
+R 177 5 3 4 2 5 4
+R 180 0 2 1 3 0 1
+R 180 1 3 0 2 1 0
+R 180 2 1 3 0 3 2
+R 180 3 0 2 1 2 3
+R 180 4 6 5 7 4 5
+R 180 5 7 4 6 5 4
+R 180 6 5 7 4 7 6
+R 180 7 4 6 5 6 7
+R 183 0 1 2 3 2 0
+R 183 1 2 3 0 1 3
+R 183 2 3 0 1 0 2
+R 183 3 0 1 2 3 1
+R 183 4 5 6 7 6 4
+R 183 5 6 7 4 5 7
+R 183 6 7 4 5 4 6
+R 183 7 4 5 6 7 5
+R 183 8 9 10 11 10 8
+R 183 9 10 11 8 9 11
+R 183 10 11 8 9 8 10
+R 183 11 8 9 10 11 9
+R 183 12 13 14 15 14 12
+R 183 13 14 15 12 13 15
+R 183 14 15 12 13 12 14
+R 183 15 12 13 14 15 13
+R 184 0 1 2 3 2 0
+R 184 1 2 3 0 1 3
+R 184 2 3 0 1 0 2
+R 184 3 0 1 2 3 1
+R 184 4 5 6 7 6 4
+R 184 5 6 7 4 5 7
+R 184 6 7 4 5 4 6
+R 184 7 4 5 6 7 5
+R 184 8 9 10 11 10 8
+R 184 9 10 11 8 9 11
+R 184 10 11 8 9 8 10
+R 184 11 8 9 10 11 9
+R 184 12 13 14 15 14 12
+R 184 13 14 15 12 13 15
+R 184 14 15 12 13 12 14
+R 184 15 12 13 14 15 13
+R 185 0 1 2 3 2 0
+R 185 1 2 3 0 1 3
+R 185 2 3 0 1 0 2
+R 185 3 0 1 2 3 1
+R 185 4 5 6 7 6 4
+R 185 5 6 7 4 5 7
+R 185 6 7 4 5 4 6
+R 185 7 4 5 6 7 5
+R 185 8 9 10 11 10 8
+R 185 9 10 11 8 9 11
+R 185 10 11 8 9 8 10
+R 185 11 8 9 10 11 9
+R 185 12 13 14 15 14 12
+R 185 13 14 15 12 13 15
+R 185 14 15 12 13 12 14
+R 185 15 12 13 14 15 13
+R 186 0 1 2 3 2 0
+R 186 1 2 3 0 1 3
+R 186 2 3 0 1 0 2
+R 186 3 0 1 2 3 1
+R 186 4 5 6 7 6 4
+R 186 5 6 7 4 5 7
+R 186 6 7 4 5 4 6
+R 186 7 4 5 6 7 5
+R 186 8 9 10 11 10 8
+R 186 9 10 11 8 9 11
+R 186 10 11 8 9 8 10
+R 186 11 8 9 10 11 9
+R 186 12 13 14 15 14 12
+R 186 13 14 15 12 13 15
+R 186 14 15 12 13 12 14
+R 186 15 12 13 14 15 13
+R 187 0 1 2 3 2 0
+R 187 1 2 3 0 1 3
+R 187 2 3 0 1 0 2
+R 187 3 0 1 2 3 1
+R 187 4 5 6 7 6 4
+R 187 5 6 7 4 5 7
+R 187 6 7 4 5 4 6
+R 187 7 4 5 6 7 5
+R 187 8 9 10 11 10 8
+R 187 9 10 11 8 9 11
+R 187 10 11 8 9 8 10
+R 187 11 8 9 10 11 9
+R 187 12 13 14 15 14 12
+R 187 13 14 15 12 13 15
+R 187 14 15 12 13 12 14
+R 187 15 12 13 14 15 13
+R 193 0 1 2 3 0 2
+R 193 1 2 3 0 3 1
+R 193 2 3 0 1 2 0
+R 193 3 0 1 2 1 3
+R 193 4 5 6 7 4 6
+R 193 5 6 7 4 7 5
+R 193 6 7 4 5 6 4
+R 193 7 4 5 6 5 7
+R 193 8 8 8 8 9 9
+R 193 9 9 9 9 8 8
+R 193 10 10 10 10 11 11
+R 193 11 11 11 11 10 10
+R 194 0 1 2 3 0 2
+R 194 1 2 3 0 3 1
+R 194 2 3 0 1 2 0
+R 194 3 0 1 2 1 3
+R 194 4 5 6 7 4 6
+R 194 5 6 7 4 7 5
+R 194 6 7 4 5 6 4
+R 194 7 4 5 6 5 7
+R 194 8 8 8 8 9 9
+R 194 9 9 9 9 8 8
+R 194 10 10 10 10 11 11
+R 194 11 11 11 11 10 10
+R 195 0 1 2 3 0 2
+R 195 1 2 3 0 3 1
+R 195 2 3 0 1 2 0
+R 195 3 0 1 2 1 3
+R 195 4 5 6 7 4 6
+R 195 5 6 7 4 7 5
+R 195 6 7 4 5 6 4
+R 195 7 4 5 6 5 7
+R 195 8 8 8 8 9 9
+R 195 9 9 9 9 8 8
+R 195 10 10 10 10 11 11
+R 195 11 11 11 11 10 10
+R 196 0 1 2 3 0 2
+R 196 1 2 3 0 3 1
+R 196 2 3 0 1 2 0
+R 196 3 0 1 2 1 3
+R 196 4 5 6 7 4 6
+R 196 5 6 7 4 7 5
+R 196 6 7 4 5 6 4
+R 196 7 4 5 6 5 7
+R 196 8 8 8 8 9 9
+R 196 9 9 9 9 8 8
+R 196 10 10 10 10 11 11
+R 196 11 11 11 11 10 10
+R 197 0 1 2 3 0 2
+R 197 1 2 3 0 3 1
+R 197 2 3 0 1 2 0
+R 197 3 0 1 2 1 3
+R 197 4 5 6 7 4 6
+R 197 5 6 7 4 7 5
+R 197 6 7 4 5 6 4
+R 197 7 4 5 6 5 7
+R 197 8 8 8 8 9 9
+R 197 9 9 9 9 8 8
+R 197 10 10 10 10 11 11
+R 197 11 11 11 11 10 10
+R 198 2 5 3 4 3 2
+R 198 3 4 2 5 2 3
+R 198 4 2 5 3 4 5
+R 198 5 3 4 2 5 4
+R 202 4 8 4 8 4 4
+R 202 8 4 8 4 8 8
+R 203 0 2 1 3 0 1
+R 203 1 3 0 2 1 0
+R 203 2 1 3 0 3 2
+R 203 3 0 2 1 2 3
+R 203 4 6 5 7 4 5
+R 203 5 7 4 6 5 4
+R 203 6 5 7 4 7 6
+R 203 7 4 6 5 6 7
+R 210 2 5 3 4 3 2
+R 210 3 4 2 5 2 3
+R 210 4 2 5 3 4 5
+R 210 5 3 4 2 5 4
+R 210 10 13 11 12 11 10
+R 210 11 12 10 13 10 11
+R 210 12 10 13 11 12 13
+R 210 13 11 12 10 13 12
+R 211 2 5 3 4 3 2
+R 211 3 4 2 5 2 3
+R 211 4 2 5 3 4 5
+R 211 5 3 4 2 5 4
+R 211 10 13 11 12 11 10
+R 211 11 12 10 13 10 11
+R 211 12 10 13 11 12 13
+R 211 13 11 12 10 13 12
+R 216 4 8 4 8 4 4
+R 216 8 4 8 4 8 8
+R 218 2 5 3 4 3 2
+R 218 3 4 2 5 2 3
+R 218 4 2 5 3 4 5
+R 218 5 3 4 2 5 4
+R 219 2 5 3 4 3 2
+R 219 3 4 2 5 2 3
+R 219 4 2 5 3 4 5
+R 219 5 3 4 2 5 4
+R 220 2 5 3 4 3 2
+R 220 3 4 2 5 2 3
+R 220 4 2 5 3 4 5
+R 220 5 3 4 2 5 4
+R 221 2 5 3 4 3 2
+R 221 3 4 2 5 2 3
+R 221 4 2 5 3 4 5
+R 221 5 3 4 2 5 4
+R 222 2 5 3 4 3 2
+R 222 3 4 2 5 2 3
+R 222 4 2 5 3 4 5
+R 222 5 3 4 2 5 4
+R 223 2 5 3 4 3 2
+R 223 3 4 2 5 2 3
+R 223 4 2 5 3 4 5
+R 223 5 3 4 2 5 4
+R 224 2 5 3 4 3 2
+R 224 3 4 2 5 2 3
+R 224 4 2 5 3 4 5
+R 224 5 3 4 2 5 4
+R 225 2 5 3 4 3 2
+R 225 3 4 2 5 2 3
+R 225 4 2 5 3 4 5
+R 225 5 3 4 2 5 4
+R 226 2 5 3 4 3 2
+R 226 3 4 2 5 2 3
+R 226 4 2 5 3 4 5
+R 226 5 3 4 2 5 4
+R 227 2 5 3 4 3 2
+R 227 3 4 2 5 2 3
+R 227 4 2 5 3 4 5
+R 227 5 3 4 2 5 4
+R 228 2 5 3 4 3 2
+R 228 3 4 2 5 2 3
+R 228 4 2 5 3 4 5
+R 228 5 3 4 2 5 4
+R 229 2 5 3 4 3 2
+R 229 3 4 2 5 2 3
+R 229 4 2 5 3 4 5
+R 229 5 3 4 2 5 4
+R 230 2 5 3 4 3 2
+R 230 3 4 2 5 2 3
+R 230 4 2 5 3 4 5
+R 230 5 3 4 2 5 4
+R 231 2 5 3 4 3 2
+R 231 3 4 2 5 2 3
+R 231 4 2 5 3 4 5
+R 231 5 3 4 2 5 4
+R 232 2 5 3 4 3 2
+R 232 3 4 2 5 2 3
+R 232 4 2 5 3 4 5
+R 232 5 3 4 2 5 4
+R 233 2 5 3 4 3 2
+R 233 3 4 2 5 2 3
+R 233 4 2 5 3 4 5
+R 233 5 3 4 2 5 4
+R 234 2 5 3 4 3 2
+R 234 3 4 2 5 2 3
+R 234 4 2 5 3 4 5
+R 234 5 3 4 2 5 4
+R 235 0 1 2 3 2 0
+R 235 1 2 3 0 1 3
+R 235 2 3 0 1 0 2
+R 235 3 0 1 2 3 1
+R 236 0 1 2 3 2 0
+R 236 1 2 3 0 1 3
+R 236 2 3 0 1 0 2
+R 236 3 0 1 2 3 1
+R 237 0 1 2 3 2 0
+R 237 1 2 3 0 1 3
+R 237 2 3 0 1 0 2
+R 237 3 0 1 2 3 1
+R 238 0 1 2 3 2 0
+R 238 1 2 3 0 1 3
+R 238 2 3 0 1 0 2
+R 238 3 0 1 2 3 1
+R 239 0 1 2 3 2 0
+R 239 1 2 3 0 1 3
+R 239 2 3 0 1 0 2
+R 239 3 0 1 2 3 1
+R 240 0 1 2 3 2 0
+R 240 1 2 3 0 1 3
+R 240 2 3 0 1 0 2
+R 240 3 0 1 2 3 1
+R 241 0 1 2 3 2 0
+R 241 1 2 3 0 1 3
+R 241 2 3 0 1 0 2
+R 241 3 0 1 2 3 1
+R 242 0 1 2 3 2 0
+R 242 1 2 3 0 1 3
+R 242 2 3 0 1 0 2
+R 242 3 0 1 2 3 1
+R 243 0 1 2 3 2 0
+R 243 1 2 3 0 1 3
+R 243 2 3 0 1 0 2
+R 243 3 0 1 2 3 1
+R 244 0 1 2 3 2 0
+R 244 1 2 3 0 1 3
+R 244 2 3 0 1 0 2
+R 244 3 0 1 2 3 1
+R 245 0 1 2 3 2 0
+R 245 1 2 3 0 1 3
+R 245 2 3 0 1 0 2
+R 245 3 0 1 2 3 1
+R 246 0 1 2 3 2 0
+R 246 1 2 3 0 1 3
+R 246 2 3 0 1 0 2
+R 246 3 0 1 2 3 1
+R 247 0 1 2 3 2 0
+R 247 1 2 3 0 1 3
+R 247 2 3 0 1 0 2
+R 247 3 0 1 2 3 1
+R 248 0 1 2 3 2 0
+R 248 1 2 3 0 1 3
+R 248 2 3 0 1 0 2
+R 248 3 0 1 2 3 1
+R 249 0 1 2 3 2 0
+R 249 1 2 3 0 1 3
+R 249 2 3 0 1 0 2
+R 249 3 0 1 2 3 1
+R 250 0 1 2 3 2 0
+R 250 1 2 3 0 1 3
+R 250 2 3 0 1 0 2
+R 250 3 0 1 2 3 1

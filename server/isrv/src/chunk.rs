@@ -19,11 +19,14 @@ pub struct Section {
     pub count: u32,
     /// amz.c tickRefCount (무작위 틱 블록 수 — randtick.rs)
     pub ticks: u32,
+    /// ---- isflat ---- 1.16.5 모드: 1.8 번호로 담으면 속성을 잃는 칸의 정확한 1.16 상태 (색인 순 (칸, 상태)). 그 칸을 바꾸면 지운다.
+    /// 다른 버전에서는 늘 None (docs/lanes/isflat.md §1)
+    pub keep: Option<Arc<Vec<(u16, u16)>>>,
 }
 
 impl Section {
     pub fn new(sky: bool) -> Section {
-        Section { blocks: Arc::new([0; 4096]), block_light: Arc::new([0; 2048]), sky_light: Arc::new([if sky { 0xFF } else { 0 }; 2048]), count: 0, ticks: 0 }
+        Section { blocks: Arc::new([0; 4096]), block_light: Arc::new([0; 2048]), sky_light: Arc::new([if sky { 0xFF } else { 0 }; 2048]), count: 0, ticks: 0, keep: None }
     }
     pub fn recount(&mut self) {
         self.count = self.blocks.iter().filter(|&&b| b >> 4 != 0).count() as u32;
@@ -49,6 +52,10 @@ pub struct Chunk {
     pub biomes: [u8; 256],
     /// amy.j heightMap: 위에서 처음 빛을 막는 블록 바로 위 y
     pub height: [i32; 256],
+    /// ---- isflat ---- 1.16 Anvil 형식(섹션 팔레트)으로 저장할 청크 (1.16.5 모드에서 읽거나 만든 것)
+    pub flat: bool,
+    /// ---- isflat ---- 1.16 바이옴 1024 (읽은 그대로 — 저장 때 되씀. 없으면 2D 바이옴에서 만든다)
+    pub biomes16: Option<Arc<Vec<i32>>>,
     /// 다시 쓸 때 그대로 넘길 나머지 Level 태그 (Entities, TileEntities, TileTicks, InhabitedTime …)
     pub extra: Compound,
     pub populated: bool,
@@ -62,7 +69,7 @@ pub struct Chunk {
 
 impl Chunk {
     pub fn empty(x: i32, z: i32, sky: bool) -> Chunk {
-        Chunk { x, z, sections: Default::default(), biomes: [0xFF; 256], height: [0; 256], extra: Compound::new(), populated: false, light_populated: false, dirty: true, sky, rev: 1 }
+        Chunk { x, z, sections: Default::default(), biomes: [0xFF; 256], height: [0; 256], extra: Compound::new(), flat: false, biomes16: None, populated: false, light_populated: false, dirty: true, sky, rev: 1 }
     }
 
     #[inline]
@@ -97,6 +104,12 @@ impl Chunk {
             s.count -= 1;
         }
         blocks[i] = state;
+        // ---- isflat ---- 보존 칸: 게임이 그 칸을 바꾸면 1.8 번호가 다시 주인 (1.16.5 모드에만 있음)
+        if let Some(k) = s.keep.as_mut() {
+            if let Ok(j) = k.binary_search_by_key(&(i as u16), |e| e.0) {
+                Arc::make_mut(k).remove(j);
+            }
+        }
         let (ot, nt) = (crate::randtick::ticks_randomly(old >> 4), crate::randtick::ticks_randomly(state >> 4));
         if ot && !nt {
             s.ticks -= 1;
@@ -108,6 +121,45 @@ impl Chunk {
             self.rev += 1;
         }
         old
+    }
+
+    /// ---- isflat ---- 보존 칸 읽기 (1.16 상태, 없으면 None)
+    pub fn keep_at(&self, x: i32, y: i32, z: i32) -> Option<u32> {
+        if !(0..256).contains(&y) {
+            return None;
+        }
+        let k = self.sections[(y >> 4) as usize].as_ref()?.keep.as_ref()?;
+        let i = (((y as usize & 15) << 8) | ((z as usize & 15) << 4) | (x as usize & 15)) as u16;
+        k.binary_search_by_key(&i, |e| e.0).ok().map(|j| k[j].1 as u32)
+    }
+
+    /// ---- isflat ---- 보존 칸 쓰기 (칸 값은 그대로 — 부르는 쪽이 먼저 `set` 으로 서버 번호를 넣는다)
+    pub fn set_keep(&mut self, x: i32, y: i32, z: i32, s16: u32) {
+        if !(0..256).contains(&y) {
+            return;
+        }
+        let Some(s) = self.sections[(y >> 4) as usize].as_mut() else { return };
+        let i = (((y as usize & 15) << 8) | ((z as usize & 15) << 4) | (x as usize & 15)) as u16;
+        let k = Arc::make_mut(s.keep.get_or_insert_with(Default::default));
+        match k.binary_search_by_key(&i, |e| e.0) {
+            Ok(j) => k[j].1 = s16 as u16,
+            Err(j) => k.insert(j, (i, s16 as u16)),
+        }
+        self.dirty = true;
+        self.rev += 1;
+    }
+
+    /// ---- isflat ---- 이 청크의 보존 칸 전부 (월드 좌표, 1.16 상태) — 1.16 클라에 청크 뒤 따로 보낸다
+    pub fn keeps(&self) -> Vec<(i32, i32, i32, u32)> {
+        let mut out = Vec::new();
+        for (sy, s) in self.sections.iter().enumerate() {
+            let Some(k) = s.as_ref().and_then(|s| s.keep.as_ref()) else { continue };
+            for &(i, st) in k.iter() {
+                let i = i as i32;
+                out.push((self.x * 16 + (i & 15), sy as i32 * 16 + (i >> 8), self.z * 16 + ((i >> 4) & 15), st as u32));
+            }
+        }
+        out
     }
 
     /// 새 단면: 하늘빛은 지금 보이는 대로 (높이 위면 15) — 빈 단면이 보여 주던 값과 같게
@@ -245,6 +297,10 @@ impl Chunk {
     /// [`from_nbt_keep`] + 옛 v5 블록 번호 옮기기 (`moved` = level.dat Gesshoku.Moved, v5/table.rs — 1.12 정품 아이템 번호에 붙었던 모드 블록)
     pub fn from_nbt_v5(root: &Compound, sky: bool, keep_v5: bool, moved: Option<&std::collections::BTreeMap<u16, u16>>) -> Option<Chunk> {
         let level = root.compound("Level")?;
+        // ---- isflat ---- 1.13+ 형식(섹션 Palette·BlockStates) 이면 1.16 읽기 (1.16.5 모드 세계)
+        if root.int("DataVersion") >= 1451 || level.list("Sections").iter().any(|t| t.compound().is_some_and(|c| c.has("Palette"))) {
+            return crate::flat::anvil::read(root, sky);
+        }
         let x = level.opt_int("xPos")? as i32;
         let z = level.opt_int("zPos")? as i32;
         let mut c = Chunk::empty(x, z, sky);
@@ -314,11 +370,23 @@ impl Chunk {
                 }
             }
         }
-        c.dirty = remapped;
+        // ---- itemalias ---- 타일 엔티티는 열 때까지 NBT 그대로 들고 있으므로(container/tiles.rs 가 늦게 해석) 읽는 이 자리에서
+        // 아이템 칸의 옛 이름을 바꾼다. 바꾼 게 있으면 다음 저장에 새 이름으로 남게 dirty
+        let aliased = match c.extra.get_mut("TileEntities") {
+            Some(crate::nbt::Tag::List(_, v)) => v.iter_mut().filter_map(|t| if let Tag::Compound(tc) = t { Some(crate::v5::item::alias_nbt(tc)) } else { None }).sum::<u32>(),
+            _ => 0,
+        };
+        c.dirty = remapped || aliased > 0;
+        // ---- isflat ---- 1.16.5 모드면 다음 저장부터 1.16 형식 (옛 세계를 그 모드로 열면 옮겨 담음)
+        c.flat = crate::flat::on();
         Some(c)
     }
 
     pub fn to_nbt(&self, world_time: i64) -> Compound {
+        // ---- isflat ---- 1.16.5 모드 청크는 1.16 Anvil 형식으로
+        if self.flat {
+            return crate::flat::anvil::write(self, world_time);
+        }
         let mut level = Compound::new();
         level.set("V", Tag::Byte(1));
         level.set("xPos", Tag::Int(self.x));

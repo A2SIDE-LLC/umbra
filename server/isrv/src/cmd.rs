@@ -60,6 +60,14 @@ pub const COMMANDS: &[(&str, i32, &str)] = &[
     ("locate", 2, "/locate <feature>"),
     // ---- isrv12b ---- 1.12.2 br CommandAdvancement
     ("advancement", 2, "/advancement <grant|revoke|test> <player> ..."),
+    ("recipe", 2, "/recipe <give|take> [player] <name|*>"),
+    // ---- isrv12c ---- 1.12.2 ci·da·dr·dt
+    ("function", 2, "/function <name> [if <selector>|unless <selector>]"),
+    ("reload", 3, "/reload"),
+    // ---- isdpack ---- 1.13+ wn DataPackCommand (권한 2) — 1.13 디스패처(iscmd)가 붙기 전 임시 (ver::COMMANDS_113_ONLY)
+    ("datapack", 2, "/datapack <list|enable|disable> ..."),
+    ("stopsound", 2, "/stopsound <player> [source] [sound]"),
+    ("teleport", 2, "/teleport <target> <x> <y> <z> [<y-rot> <x-rot>]"),
     ("op", 3, "/op <player>"),
     ("deop", 3, "/deop <player>"),
     ("stop", 4, "/stop"),
@@ -306,9 +314,25 @@ pub const NOTIFY: &[&str] = &[
 ];
 
 /// 채팅 한 줄을 원문 JSON 으로 한 사람에게 (색·기울임이 붙은 translate)
+/// ---- iscmd2 ---- i.b(m, String[], int, boolean) getChatComponentFromNthArg 의 꼴: 빈 글 성분에 낱말과 " " 를 형제로
+/// (정품 1.8.9 서버 /say hi → {"extra":["hi"],"text":""}). 선택자를 이름으로 바꾸는 갈래는 미확인(글자 그대로)
+pub fn nth_arg_comp(words: &[&str]) -> serde_json::Value {
+    let mut extra = Vec::new();
+    for (k, w) in words.iter().enumerate() {
+        if k > 0 {
+            extra.push(serde_json::Value::String(" ".into()));
+        }
+        extra.push(serde_json::Value::String((*w).to_string()));
+    }
+    serde_json::json!({"text": "", "extra": extra})
+}
+
 pub fn send_json(srv: &Server, i: usize, json: &str) {
     let mut o = Out::id(0x02);
-    o.string(json).i8(0);
+    // ---- iscmd ---- 1.16 ServerPlayerEntity.sendMessage(c, uuid) = ChatType.SYSTEM(1).
+    // ---- iscmd2 ---- 1.8 lf.a(eu)·lf.b(eu) addChatMessage → new fy(eu) = fy(eu, 1) (S02 위치 1)·1.12 SPacketChat(itc) 도 1 — 정품 1.8.9·1.12.2 서버 봇 대조로 확인
+    let _ = srv;
+    o.string(json).i8(1);
     srv.players[i].conn.send(o);
 }
 
@@ -355,13 +379,20 @@ pub(crate) fn notify_ops_send(srv: &mut Server, from: Option<usize>, label: &str
             serde_json::Value::String(p.to_string())
         }
     };
-    let json = serde_json::json!({"translate": "chat.type.admin", "with": [label, inner], "color": "gray", "italic": true}).to_string();
+    // ---- iscmd ---- 1.16 db.a broadcastToAdmins: 보낸 이 이름은 getDisplayName() 성분, 받는 이는 op 면 누구나 (명령 권한 안 봄)
+    let v16 = srv.props.ver.brigadier();
+    let label_c = match from {
+        Some(i) if v16 && i < srv.players.len() => crate::cmd13::name_comp(srv, crate::cmd_sel::Target::Player(i)),
+        _ if v16 => serde_json::json!({"text": label}),
+        _ => serde_json::Value::String(label.clone()),
+    };
+    let json = serde_json::json!({"translate": "chat.type.admin", "with": [label_c, inner], "color": "gray", "italic": true}).to_string();
     for j in 0..srv.players.len() {
         if !send {
             break;
         }
         // bd.java:83: 보낸 사람이 아니고, op 이고, 그 명령을 쓸 수 있는 사람(k.a(m))
-        if Some(j) == from || !srv.players[j].joined || !srv.is_op(j) || !can_use(srv, j, cmd) {
+        if Some(j) == from || !srv.players[j].joined || !srv.is_op(j) || (!v16 && !can_use(srv, j, cmd)) {
             continue;
         }
         send_json(srv, j, &json);
@@ -374,6 +405,10 @@ pub(crate) fn notify_ops_send(srv: &mut Server, from: Option<usize>, label: &str
 
 /// 명령 이름 자리 완성 (정품 j.a(sender, text, pos))
 pub fn complete(srv: &Server, i: usize, text: &str) -> Vec<String> {
+    // ---- isdpack2 ---- 1.13+ 데이터팩: /function 함수·태그 이름, /datapack 팩 이름 (S11 ask_server)
+    if let Some(v) = crate::datapack::cmd16::complete(srv, i, text) {
+        return v;
+    }
     let Some(rest) = text.strip_prefix('/') else {
         let last = text.rsplit(' ').next().unwrap_or("");
         return srv.players.iter().map(|p| p.name.clone()).filter(|n| n.to_lowercase().starts_with(&last.to_lowercase())).collect();
@@ -456,7 +491,7 @@ pub fn complete(srv: &Server, i: usize, text: &str) -> Vec<String> {
         }
         "effect" => {
             if idx == 2 {
-                out.extend(crate::cmd_item::EFFECTS.iter().map(|e| e.1.to_string()));
+                out.extend(crate::cmd_item::effects().iter().map(|e| e.1.to_string()));
             } else if idx == 5 {
                 out.extend(["true", "false"].iter().map(|s| s.to_string()));
             }
@@ -496,7 +531,13 @@ pub fn complete(srv: &Server, i: usize, text: &str) -> Vec<String> {
                 1 => out.extend(["objectives", "players", "teams"].iter().map(|s| s.to_string())),
                 2 => match sub {
                     "objectives" => out.extend(["list", "add", "remove", "setdisplay"].iter().map(|s| s.to_string())),
-                    "players" => out.extend(["set", "add", "remove", "reset", "list", "enable", "test", "operation"].iter().map(|s| s.to_string())),
+                    "players" => {
+                        out.extend(["set", "add", "remove", "reset", "list", "enable", "test", "operation"].iter().map(|s| s.to_string()));
+                        // ---- iscmd ---- 1.12.2 dg.a 탭 완성에 tag
+                        if srv.props.ver >= crate::ver::SrvVer::V1_12_2 {
+                            out.push("tag".into());
+                        }
+                    }
                     "teams" => out.extend(["add", "remove", "join", "leave", "empty", "list", "option"].iter().map(|s| s.to_string())),
                     _ => {}
                 },
@@ -504,7 +545,13 @@ pub fn complete(srv: &Server, i: usize, text: &str) -> Vec<String> {
                 3 if sub == "objectives" && prev == "setdisplay" => out.extend(crate::scoreboard::SLOTS.iter().map(|s| s.to_string())),
                 3 if sub == "players" => out.extend(srv.players.iter().map(|p| p.name.clone())),
                 4 if sub == "players" && prev == "operation" => out.extend(["+=", "-=", "*=", "/=", "%=", "=", "<", ">", "><"].iter().map(|s| s.to_string())),
-                4 if sub == "teams" && prev == "option" => out.extend(["color", "friendlyfire", "seeFriendlyInvisibles", "nametagVisibility", "deathMessageVisibility"].iter().map(|s| s.to_string())),
+                4 if sub == "teams" && prev == "option" => {
+                    out.extend(["color", "friendlyfire", "seeFriendlyInvisibles", "nametagVisibility", "deathMessageVisibility"].iter().map(|s| s.to_string()));
+                    // ---- isrv12c ---- 1.12 dg
+                    if srv.props.ver >= crate::ver::SrvVer::V1_12_2 {
+                        out.push("collisionRule".into());
+                    }
+                }
                 _ => {}
             }
         }
@@ -661,6 +708,10 @@ fn dispatch(srv: &mut Server, me: Option<usize>, perm: Option<usize>, line: &str
     let args: Vec<&str> = line.split_whitespace().collect();
     let Some(&cmd) = args.first() else { return vec![] };
     let cmd = cmd.to_ascii_lowercase();
+    // ---- iscmd ---- 1.13 이상 서버: brigadier 나무에 있는 명령은 1.16.5 문법으로 (없는 것은 아직 옛 몸통 — docs/lanes/iscmd.md 미확인)
+    if crate::cmd13::on(srv) && !crate::ver::in_internal() && crate::cmd13::cmds::tree().command(&cmd).is_some() {
+        return crate::cmd13::run(srv, me, line, src);
+    }
     // ---- 버전 사슬 ---- 그 버전 서버에 없는 명령 (1.7.10 bl 에 없는 title·fill·execute …) = 모르는 명령
     if !srv.props.ver.has_command(&cmd) && !crate::ver::in_internal() {
         return vec![crate::cmd_tr::err("commands.generic.notFound", &[])];
@@ -722,7 +773,7 @@ fn dispatch_body(srv: &mut Server, me: Option<usize>, line: &str, src: Src) -> V
                 v => v["text"].as_str().unwrap_or("").to_string(),
             };
             eprintln!("[isrv] [{plain_who}] {}", a.join(" "));
-            srv.chat_all_json(&serde_json::json!({"translate": "chat.type.announcement", "with": [who, a.join(" ")]}).to_string());
+            srv.chat_all_json(&serde_json::json!({"translate": "chat.type.announcement", "with": [who, nth_arg_comp(a)]}).to_string());
             vec![]
         }
         "save-all" => {
@@ -864,6 +915,15 @@ fn help(srv: &Server, me: Option<usize>, a: &[&str]) -> Vec<String> {
 /// ah.h(m, s): 이름·한 글자, 아니면 a(s, 0, values.length-2) = 0..3 (3 = 관전, adp.a(int))
 pub fn mode_arg(v: &str) -> Result<i32, String> {
     let l = v.to_ascii_lowercase();
+    // ---- iscmd (audit712 #8) ---- 1.7.10 ah.h: 관전자 없음 — 이름은 s/c/a 뿐, 숫자는 0..values().length-2 = 0..2 (sp → num.invalid)
+    if crate::ver::current() == crate::ver::SrvVer::V1_7_10 {
+        return Ok(match l.as_str() {
+            "survival" | "s" => 0,
+            "creative" | "c" => 1,
+            "adventure" | "a" => 2,
+            _ => crate::cmd_tr::int_in(v, 0, 2)?,
+        });
+    }
     Ok(match l.as_str() {
         "survival" | "s" => 0,
         "creative" | "c" => 1,
@@ -892,7 +952,7 @@ fn gamemode(srv: &mut Server, me: Option<usize>, src: Src, a: &[&str]) -> Vec<St
     let t = match a.get(1) {
         Some(n) => match find(srv, me, src, n) {
             Some(t) => t,
-            None => return vec![player_not_found()],
+            None => return vec![crate::cmd_tr::player_not_found_named(n)],
         },
         None => match need_player(me) {
             Ok(t) => t,
@@ -901,10 +961,12 @@ fn gamemode(srv: &mut Server, me: Option<usize>, src: Src, a: &[&str]) -> Vec<St
     };
     srv.set_mode(t, m);
     srv.players[t].fall = 0.0;
-    if srv.level.rule_bool("sendCommandFeedback") {
-        send_json(srv, t, &tr("gameMode.changed", &[]).to_string());
-    }
     let mode = tr(&format!("gameMode.{}", ["survival", "creative", "adventure", "spectator"][m as usize]), &[]);
+    if srv.level.rule_bool("sendCommandFeedback") {
+        // ---- iscmd ---- 1.12.2 ck: hp("gameMode.changed", hp("gameMode.<이름>")) — 1.12 는 모드 성분이 인자로 붙는다 (1.8 ah 는 인자 없음)
+        let args = if crate::ver::current() >= crate::ver::SrvVer::V1_12_2 { vec![mode.clone()] } else { vec![] };
+        send_json(srv, t, &tr("gameMode.changed", &args).to_string());
+    }
     // flag 1: 보낸 사람 자신은 성공 줄을 못 받는다 (S8)
     if Some(t) != me {
         vec![ok1("commands.gamemode.success.other", &[crate::cmd_tr::s(&srv.players[t].name), mode])]
@@ -1001,6 +1063,47 @@ fn tp(srv: &mut Server, me: Option<usize>, src: Src, a: &[&str]) -> Vec<String> 
     tp_move(srv, t, x, y, z, yaw, pitch);
     // commands.tp.success.coordinates [이름, x, y, z] — Double 그대로 (String.valueOf)
     vec![ok("commands.tp.success.coordinates", &[js(&t.name(srv)), js(jnum(x)), js(jnum(y)), js(jnum(z))])]
+}
+
+/// ---- isrv12c ---- 1.12 dt CommandTeleport: teleport <대상> <x> <y> <z> [yaw] [pitch] — 좌표 기준은 **보낸 사람 자리**(bn.d()),
+/// y 는 ±4096 (bi.a(double, String, int, int, boolean)), 회전 기준은 보낸 사람 엔티티(없으면 대상).
+/// 플레이어: 상대 회전은 jq 상대 깃발 (isrv 는 1.8.9 S08 절대값 — 서버가 아는 회전 + 차이로 근사), 절대면 rk.g 감기.
+/// 그 밖: rk.g(결과), pitch 는 −90..90 자르기.
+pub fn teleport(srv: &mut Server, me: Option<usize>, src: Src, a: &[&str]) -> Vec<String> {
+    use crate::cmd_tr::{entity_err, err, num_invalid, ok, s as js, usage};
+    if a.len() < 4 {
+        return vec![usage("commands.teleport.usage")];
+    }
+    let Some(t) = tp_entity(srv, me, src, a[0]) else { return vec![entity_err(a[0])] };
+    let (sx, sy, sz) = src;
+    let Some(x) = coord(sx, a[1], true) else { return vec![num_invalid(a[1].trim_start_matches('~'))] };
+    let Some(y) = coord(sy, a[2], false) else { return vec![num_invalid(a[2].trim_start_matches('~'))] };
+    if y < -4096.0 {
+        return vec![err("commands.generic.double.tooSmall", &[js(jnum(y)), js("-4096")])];
+    }
+    if y > 4096.0 {
+        return vec![err("commands.generic.double.tooBig", &[js(jnum(y)), js("4096")])];
+    }
+    let Some(z) = coord(sz, a[3], true) else { return vec![num_invalid(a[3].trim_start_matches('~'))] };
+    let base = me.map(crate::cmd_sel::Target::Player).unwrap_or(t);
+    let (byaw, bpitch) = tp_rot(srv, base);
+    let yaw_s = a.get(4).copied().unwrap_or("~");
+    let pitch_s = a.get(5).copied().unwrap_or("~");
+    let by = if a.len() > 4 { byaw } else { tp_rot(srv, t).0 };
+    let bp = if a.len() > 5 { bpitch } else { tp_rot(srv, t).1 };
+    let Some(yaw_v) = coord(by as f64, yaw_s, false) else { return vec![num_invalid(yaw_s.trim_start_matches('~'))] };
+    let Some(pitch_v) = coord(bp as f64, pitch_s, false) else { return vec![num_invalid(pitch_s.trim_start_matches('~'))] };
+    let (yaw, pitch) = if t.is_player() {
+        // 상대: 클라 회전 + 차이 (서버가 아는 대상 회전으로), 절대: rk.g(차이 = 값)
+        let (ty, tpi) = tp_rot(srv, t);
+        let dy = yaw_s.strip_prefix('~').map(|r| r.parse::<f64>().unwrap_or(0.0));
+        let dp = pitch_s.strip_prefix('~').map(|r| r.parse::<f64>().unwrap_or(0.0));
+        (dy.map_or(wrap_deg(yaw_v as f32), |d| ty + d as f32), dp.map_or(wrap_deg(pitch_v as f32), |d| tpi + d as f32))
+    } else {
+        (wrap_deg(yaw_v as f32), wrap_deg(pitch_v as f32).clamp(-90.0, 90.0))
+    };
+    tp_move(srv, t, x, y, z, yaw, pitch);
+    vec![ok("commands.teleport.success.coordinates", &[js(&t.name(srv)), js(jnum(x)), js(jnum(y)), js(jnum(z))])]
 }
 
 /// 1.7.10 y.a(ac, double, String, int min, int max): `~` 상대, 절대 정수면 +0.5 (y 축도), 범위는 min/max 가 둘 다 0 이 아닐 때만.
@@ -1290,7 +1393,7 @@ fn clear(srv: &mut Server, me: Option<usize>, src: Src, a: &[&str]) -> Vec<Strin
     let t = match a.first() {
         Some(n) => match find(srv, me, src, n) {
             Some(t) => t,
-            None => return vec![crate::cmd_tr::player_not_found()],
+            None => return vec![crate::cmd_tr::player_not_found_named(n)],
         },
         None => match need_player(me) {
             Ok(t) => t,
@@ -1389,8 +1492,11 @@ fn clear(srv: &mut Server, me: Option<usize>, src: Src, a: &[&str]) -> Vec<Strin
 }
 
 fn gamerule(srv: &mut Server, a: &[&str]) -> Vec<String> {
-    let known = |k: &str| crate::level::DEFAULT_RULES.iter().any(|(n, _)| *n == k);
-    let is_bool = |k: &str| crate::level::DEFAULT_RULES.iter().any(|(n, v)| *n == k && (*v == "true" || *v == "false"));
+    // ---- isrv12c ---- 1.12 에만 있는 규칙은 1.12 일 때만 안다 (1.7.10·1.8.9 목록은 그대로)
+    let ver = srv.props.ver;
+    let has = move |k: &str| !crate::ver::RULES_112_ONLY.contains(&k) || ver >= crate::ver::SrvVer::V1_12_2;
+    let known = |k: &str| has(k) && crate::level::DEFAULT_RULES.iter().any(|(n, _)| *n == k);
+    let is_bool = |k: &str| has(k) && crate::level::DEFAULT_RULES.iter().any(|(n, v)| *n == k && (*v == "true" || *v == "false"));
     match (a.first(), a.get(1)) {
         (Some(k), Some(_)) => {
             // ai.java default: 없는 규칙도 그대로 만든다(norule 검사는 1개일 때만)
@@ -1409,6 +1515,10 @@ fn gamerule(srv: &mut Server, a: &[&str]) -> Vec<String> {
                     o.i32(p.eid).i8(if v == "true" { 22 } else { 23 });
                     p.conn.send_raw(o.0.clone());
                 }
+            }
+            // ---- isrv12c ---- 1.12 cl: new Object[]{k, v} (1.8.9 는 인자 없음)
+            if ver >= crate::ver::SrvVer::V1_12_2 {
+                return vec![crate::cmd_tr::ok("commands.gamerule.success", &[crate::cmd_tr::s(k), crate::cmd_tr::s(&v)])];
             }
             vec![crate::cmd_tr::ok("commands.gamerule.success", &[])]
         }
@@ -1431,7 +1541,7 @@ fn gamerule(srv: &mut Server, a: &[&str]) -> Vec<String> {
         }
         // 규칙 이름 목록: i.a(Object[]) joinNiceString ("a, b and c"), adk.b() = TreeMap 키 순(이름순)
         _ => {
-            let mut names: Vec<&str> = crate::level::DEFAULT_RULES.iter().map(|(k, _)| *k).collect();
+            let mut names: Vec<&str> = crate::level::DEFAULT_RULES.iter().map(|(k, _)| *k).filter(|k| has(k)).collect();
             names.sort();
             vec![crate::cmd_tr::direct(serde_json::json!({"text": nice_join(&names)}))]
         }
@@ -1509,7 +1619,7 @@ fn spawnpoint(srv: &mut Server, me: Option<usize>, src: Src, a: &[&str]) -> Vec<
     } else {
         match find(srv, me, src, a[0]) {
             Some(t) => t,
-            None => return vec![crate::cmd_tr::player_not_found()],
+            None => return vec![crate::cmd_tr::player_not_found_named(a[0])],
         }
     };
     let base = block_base(src);
@@ -1595,7 +1705,7 @@ fn xp(srv: &mut Server, me: Option<usize>, src: Src, a: &[&str]) -> Vec<String> 
     let t = match a.get(1) {
         Some(name) => match find(srv, me, src, name) {
             Some(t) => t,
-            None => return vec![crate::cmd_tr::player_not_found()],
+            None => return vec![crate::cmd_tr::player_not_found_named(name)],
         },
         None => match need_player(me) {
             Ok(t) => t,
@@ -1606,18 +1716,13 @@ fn xp(srv: &mut Server, me: Option<usize>, src: Src, a: &[&str]) -> Vec<String> 
     // 정품 ae.java: 바꾸기 전 값 — 레벨 모드면 bB(경험 레벨), 아니면 bC(총 경험치)
     set_query(srv, if levels { srv.players[t].xp_level } else { srv.players[t].xp_total });
     if levels {
+        // ---- iscmd (audit712 #10) ---- 정품 ae: wn.a(int) addExperienceLevel (5 레벨마다 소리, 0 아래면 모두 0)
         if negative {
-            let p = &mut srv.players[t];
-            p.xp_level -= n;
-            if p.xp_level < 0 {
-                p.xp_level = 0;
-                p.xp_bar = 0.0;
-                p.xp_total = 0;
-            }
+            crate::xp::add_levels(srv, t, -n);
             srv.send_xp(t);
             return vec![crate::cmd_tr::ok("commands.xp.success.negative.levels", &[crate::cmd_tr::s(n), crate::cmd_tr::s(&name)])];
         }
-        srv.players[t].xp_level += n;
+        crate::xp::add_levels(srv, t, n);
         srv.send_xp(t);
         return vec![crate::cmd_tr::ok("commands.xp.success.levels", &[crate::cmd_tr::s(n), crate::cmd_tr::s(&name)])];
     }
@@ -1625,10 +1730,8 @@ fn xp(srv: &mut Server, me: Option<usize>, src: Src, a: &[&str]) -> Vec<String> 
         // 정품 키 철자 그대로 (widthdraw)
         return vec![crate::cmd_tr::err("commands.xp.failure.widthdrawXp", &[])];
     }
-    let p = &mut srv.players[t];
-    let room = i32::MAX - p.xp_total;
-    p.xp_total += n.min(room);
-    srv.send_xp(t);
+    // ---- iscmd (audit712 #10) ---- 정품 ae.java:53 → wn.u(int) addExperience: 막대·레벨까지 올린다 (점수 s(int) 는 isrv 에 칸이 없음 — 미확인)
+    crate::xp::add_xp(srv, t, n);
     vec![crate::cmd_tr::ok("commands.xp.success", &[crate::cmd_tr::s(n), crate::cmd_tr::s(&name)])]
 }
 

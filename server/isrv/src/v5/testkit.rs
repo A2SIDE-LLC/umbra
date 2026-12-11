@@ -88,3 +88,13 @@ pub fn example_wasm(name: &str) -> Vec<u8> {
     assert!(st.success(), "예제 {name} 빌드 실패");
     std::fs::read(tdir.join("wasm32-unknown-unknown/release").join(format!("{name}.wasm"))).expect("예제 wasm")
 }
+
+/// 동작(블록·아이템 규칙)을 보는 시험용 서버 설정 — 모드 틱 예산 50 ms (epoch 마감 150 ms).
+/// 기본 2 ms 예산은 훅이 쓴 **스레드 CPU 시간**으로 잰다. 시험 수백 개가 한 프로세스에서 같이 돌고 기계도 바쁘면
+/// 갓 올린 wasm 의 첫 호출(쪽 폴트·커널 시간 포함)만으로 2 ms 창을 넘겨, 그 뒤 훅이 조용히 건너뛰어지거나(6 ms 넘으면)
+/// 모드가 「너무 오래 걸려」 로 내려가 시험이 부하에 따라 깨졌다. 예산·마감 자체는 v6/tests.rs·logic_tests 트랩 시험이 본다
+pub fn roomy_props() -> crate::props::Props {
+    let mut p = crate::props::Props::default();
+    p.raw.insert("v5.tick_budget_ms".into(), "50".into());
+    p
+}

@@ -145,6 +145,90 @@ fn broadcast_paddles(srv: &Server, eid: i32, l: bool, r: bool) {
     srv.broadcast(m);
 }
 
+/// ---- fix12s-content ---- ahd ItemBoat.a(amu, aed, ub) onItemRightClick: 눈에서 5칸 (액체 원천도 맞힘),
+/// 맞은 점에 보트 (물·얼음 물이면 y −0.12), 방향 = 플레이어 yaw, 상자(−0.1)가 막히면 안 놓음. 6종 모두
+pub fn use_item(srv: &mut Server, i: usize, item_id: i16) -> bool {
+    let Some(kind) = crate::boat::item_kind(item_id) else { return false };
+    let p = &srv.players[i];
+    let (ex, ey, ez) = p.eye();
+    let (yaw, pitch) = (p.yaw, p.pitch);
+    // ahd: f3 = cos(-yaw·π/180 − π) …  (rk.b = cos, rk.a = sin)
+    let r = std::f32::consts::PI / 180.0;
+    let f5 = (-yaw * r - std::f32::consts::PI).cos();
+    let f6 = (-yaw * r - std::f32::consts::PI).sin();
+    let f7 = -(-pitch * r).cos();
+    let f8 = (-pitch * r).sin();
+    let (dx, dy, dz) = ((f6 * f7) as f64, f8 as f64, (f5 * f7) as f64);
+    let to = (ex + dx * 5.0, ey + dy * 5.0, ez + dz * 5.0);
+    let solid = crate::bow::ray_blocks_face(srv, (ex, ey, ez), to, false).map(|(b, q, _)| (b, q));
+    // amu.a(vec, vec, true) stopOnLiquid: 액체 원천(메타 0)은 온 칸 상자로 맞는다
+    let liquid = liquid_hit(srv, (ex, ey, ez), (dx, dy, dz));
+    let hit = match (solid, liquid) {
+        (Some(s), Some(l)) => {
+            let ds = (s.1 .0 - ex).powi(2) + (s.1 .1 - ey).powi(2) + (s.1 .2 - ez).powi(2);
+            let dl = (l.1 .0 - ex).powi(2) + (l.1 .1 - ey).powi(2) + (l.1 .2 - ez).powi(2);
+            if dl <= ds { l } else { s }
+        }
+        (s, l) => match s.or(l) {
+            Some(h) => h,
+            None => return false,
+        },
+    };
+    let (b, q) = hit;
+    let id = srv.world.get(b.0, b.1, b.2) >> 4;
+    let y = if matches!(id, 8 | 9) { q.1 - 0.12 } else { q.1 };
+    let shrunk = Aabb::new(q.0 - HALF_W + 0.1, y + 0.1, q.2 - HALF_W + 0.1, q.0 + HALF_W - 0.1, y + HEIGHT - 0.1, q.2 + HALF_W - 0.1);
+    let mut v = Vec::new();
+    crate::mob::blocks::colliding_boxes(&srv.world, &shrunk, &mut v);
+    if !v.is_empty() {
+        return false;
+    }
+    crate::boat::spawn_kind_yaw(srv, q.0, y, q.2, kind, yaw);
+    if !srv.players[i].creative() {
+        let slot = srv.players[i].inv.held;
+        if let Some(h) = &mut srv.players[i].inv.main[slot] {
+            h.count -= 1;
+            if h.count <= 0 {
+                srv.players[i].inv.main[slot] = None;
+            }
+        }
+        srv.send_slot(i, 36 + slot as i16);
+    }
+    true
+}
+
+/// 반직선이 처음 드는 액체 원천 칸과 들어간 점 (5칸 안)
+fn liquid_hit(srv: &Server, e: (f64, f64, f64), d: (f64, f64, f64)) -> Option<((i32, i32, i32), (f64, f64, f64))> {
+    let mut t = 0.0;
+    let mut last = (i32::MIN, 0, 0);
+    while t <= 5.0 {
+        let p = (e.0 + d.0 * t, e.1 + d.1 * t, e.2 + d.2 * t);
+        let c = (p.0.floor() as i32, p.1.floor() as i32, p.2.floor() as i32);
+        if c != last {
+            last = c;
+            let s = srv.world.get(c.0, c.1, c.2);
+            if matches!(s >> 4, 8 | 9 | 10 | 11) && s & 15 == 0 {
+                // 칸 상자에 들어간 점 (판 방법)
+                let mut tin = 0.0f64;
+                for k in 0..3 {
+                    let (o, dd, lo) = match k {
+                        0 => (e.0, d.0, c.0 as f64),
+                        1 => (e.1, d.1, c.1 as f64),
+                        _ => (e.2, d.2, c.2 as f64),
+                    };
+                    if dd.abs() > 1e-9 {
+                        let (a, b) = ((lo - o) / dd, (lo + 1.0 - o) / dd);
+                        tin = tin.max(a.min(b));
+                    }
+                }
+                return Some((c, (e.0 + d.0 * tin, e.1 + d.1 * tin, e.2 + d.2 * tin)));
+            }
+        }
+        t += 0.01;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,5 +283,42 @@ mod tests {
         assert_eq!(client_driven(&srv, Some(100)), crate::v1122::combat::on(&srv));
         assert!(!client_driven(&srv, None));
         cleanup("boat-cd");
+    }
+
+    /// ---- fix12s-content ---- ahd 보트 6종: 물 위에 놓기·종류 메타·NBT Type·부수면 그 보트
+    #[test]
+    fn boat_kinds_place_and_save() {
+        crate::ver::set_current(crate::ver::SrvVer::V1_12_2);
+        let mut srv = crate::server::test_server("boat-kind", 1);
+        let (conn, _rx) = crate::conn::Conn::test();
+        let mut p = crate::player::Player::new(100, "b".into(), 100, conn);
+        p.joined = true;
+        p.mode = 0;
+        srv.players.push(p);
+        for x in -3..=3 {
+            for z in -3..=3 {
+                srv.world.set(x, 99, z, 9 << 4);
+            }
+        }
+        srv.players[0].x = 0.5;
+        srv.players[0].y = 100.0;
+        srv.players[0].z = 0.5;
+        srv.players[0].pitch = 90.0;
+        srv.players[0].yaw = 30.0;
+        srv.players[0].inv.main[0] = Some(crate::proto::Item::new(445, 1, 0));
+        srv.players[0].inv.held = 0;
+        assert!(use_item(&mut srv, 0, 445));
+        let (eid, kind, y, yaw) = crate::vehicle::with(|s| s.boats.last().map(|b| (b.eid, b.kind, b.y, b.yaw)).unwrap());
+        assert_eq!(kind, 2, "자작나무");
+        assert!((y - (100.0 - 0.12)).abs() < 1e-9, "물이면 −0.12: {y}");
+        assert_eq!(yaw, 30.0);
+        assert!(srv.players[0].inv.main[0].is_none());
+        let t = crate::vehicle::with(|s| crate::boat::write_tag(s.boats.iter().find(|b| b.eid == eid).unwrap()));
+        assert_eq!(t.str("Type"), "birch");
+        assert_eq!(crate::boat::kind_item(2), 445);
+        assert_eq!(crate::boat::item_kind(448), Some(5));
+        crate::ver::set_current(crate::ver::SrvVer::V1_8_9);
+        assert_eq!(crate::boat::item_kind(448), None, "1.8.9 엔 없음");
+        cleanup("boat-kind");
     }
 }

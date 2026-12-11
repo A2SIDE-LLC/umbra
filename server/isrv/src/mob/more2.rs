@@ -958,6 +958,24 @@ pub fn jump_power(srv: &mut Server, i: usize, power: i32) {
     }
 }
 
+/// 1.12.2 0x15 동작 6 (STOP_JUMP_WITH_HORSE): 말 점프 충전/일어서기 해제
+pub fn stop_jump(srv: &mut Server, i: usize) {
+    let Some(v) = srv.players[i].vehicle else { return };
+    let Some(mi) = srv.mobs.list.iter().position(|m| m.eid == v && m.kind == Kind::Horse) else { return };
+    let mut changed = false;
+    if let Some(a) = horse_mut(&mut srv.mobs.list[mi]) {
+        if a.jump_charge != 0 || a.jump_power != 0.0 || a.rear_timer != 0 {
+            a.jump_charge = 0;
+            a.jump_power = 0.0;
+            a.rear_timer = 0;
+            changed = true;
+        }
+    }
+    if changed {
+        srv.mobs.list[mi].meta_dirty = true;
+    }
+}
+
 /// 아기 말은 부모의 종류·변종을 물려받는다 (tp.a(ph): 9/10 확률로 색, 5/5 확률로 무늬)
 pub fn horse_child(parent: &Mob, baby: &mut Mob) {
     if parent.kind != Kind::Horse {

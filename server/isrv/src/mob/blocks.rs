@@ -238,6 +238,19 @@ pub fn add_boxes<B: BlockAccess + ?Sized>(w: &B, t: &PhysTable, x: i32, y: i32, 
         return;
     }
     let raw = w.raw(x, y, z);
+    // ---- isflat ---- 1.16.5 모드 확장 블록: 정품 1.16 getCollisionShape 상자 (상태마다)
+    if raw >= crate::flat::EXT_RAW_FIRST && crate::flat::on() {
+        if let Some(bx) = crate::flat::boxes(raw) {
+            let (fx, fy, fz) = (x as f64, y as f64, z as f64);
+            for b in bx {
+                let bb = Aabb::new(fx + b[0], fy + b[1], fz + b[2], fx + b[3], fy + b[4], fz + b[5]);
+                if mask.intersects(&bb) {
+                    out.push(bb);
+                }
+            }
+            return;
+        }
+    }
     // ---- mods v5 2단계 ---- v5 블록(256..4095)은 등록 데이터의 상태별 상자를 그 순서 그대로 (클라 src/physics 와 isrv mob/blocks.rs 가 같은 코드).
     // 이 스레드에 v5 묶음이 없으면(v5 없는 세계) 예전처럼 통과 — 정품 표에 없는 raw 라 아래 t.state 도 None
     if raw >> 4 >= crate::v5::block::BLOCK_FIRST {

@@ -19,6 +19,10 @@ pub enum Special {
     MapClone,
     MapExtend,
     Repair,
+    // ---- isrv12c ---- 1.12.2 에만 있는 특수 조합 (ala·aky.a·akz.a)
+    TippedArrow,
+    ShieldDecoration,
+    ShulkerColoring,
 }
 
 pub enum Recipe {
@@ -26,6 +30,10 @@ pub enum Recipe {
     Shaped { w: usize, h: usize, input: Vec<Option<(i16, i16)>>, out: Item, copy_nbt: bool },
     Shapeless { input: Vec<(i16, i16)>, out: Item },
     Special(Special),
+    /// ---- isrv12c ---- 1.12.2 akw ShapedRecipes: 칸마다 akq Ingredient (후보 (id, 메타) 목록, 메타 32767 = 아무거나 · None = 빈 칸 akq.a)
+    Shaped12 { w: usize, h: usize, input: Vec<Option<Vec<(i16, i16)>>>, out: Item },
+    /// ---- isrv12c ---- 1.12.2 akx ShapelessRecipes
+    Shapeless12 { input: Vec<Vec<(i16, i16)>>, out: Item },
     /// ---- RTM-B ---- 모드 repair 조합 (RTM RepairRecipe.getCraftingResult): 첫 tool(손상 > 0) 복사본의 손상 −1
     ModRepair { tool: i16, mat: (i16, i16) },
 }
@@ -53,6 +61,15 @@ pub struct Tables {
     pub items: std::collections::HashMap<i16, ItemInfo>,
     pub fleece_rgb: [[f32; 3]; 16],
     pub firework_rgb: [i32; 16],
+    /// ---- isrv12c ---- 1.12.2 조합법 등록 이름·숨김(akt.c) — 번호 = crafting 칸 번호 = aku.a 레지스트리 번호 (1.8.9·1.7.10 표는 비어 있음)
+    pub book: Vec<BookEntry>,
+}
+
+/// ---- isrv12c ---- 조합법 책에 쓰는 것 (aku.a 의 nf 이름 · akt.c() 숨김 · 무리)
+pub struct BookEntry {
+    pub name: String,
+    pub hidden: bool,
+    pub group: String,
 }
 
 fn hex_nbt(s: &str) -> Option<Compound> {
@@ -78,8 +95,13 @@ pub fn tables() -> &'static Tables {
     static T: OnceLock<Tables> = OnceLock::new();
     // ---- 버전 사슬 ---- 1.7.10: 정품 1.7.10 server.jar 에서 뽑은 표 (tools/dump/RecipeDump1710.java — afe CraftingManager·afa FurnaceRecipes·adb Item)
     static T1710: OnceLock<Tables> = OnceLock::new();
+    // ---- isrv12c ---- 1.12.2: 정품 1.12.2 server.jar 를 돌려 뽑은 표 (tools/dump/RecipeDump1122.java — aku 등록 순서 = 조합법 번호)
+    static T1122: OnceLock<Tables> = OnceLock::new();
     if crate::ver::current() == crate::ver::SrvVer::V1_7_10 {
         return T1710.get_or_init(|| parse(include_str!("../../../data/recipes1710.json")));
+    }
+    if crate::ver::current().v19() {
+        return T1122.get_or_init(|| parse(include_str!("../../../data/recipes1122.json")));
     }
     T.get_or_init(|| parse(include_str!("../../../data/recipes189.json")))
 }
@@ -88,7 +110,30 @@ fn parse(src: &str) -> Tables {
     {
         let j: serde_json::Value = serde_json::from_str(src).expect("recipes json");
         let mut crafting = Vec::new();
+        let mut book = Vec::new();
+        // ---- isrv12c ---- 1.12.2 표: 줄마다 id·name, 재료 칸은 후보 목록
+        let alts = |v: &serde_json::Value| -> Option<Vec<(i16, i16)>> { v.as_array().map(|a| a.iter().filter_map(parse_ing).collect()) };
         for r in j["crafting"].as_array().unwrap() {
+            if let Some(name) = r.get("name").and_then(|n| n.as_str()) {
+                book.push(BookEntry {
+                    name: name.to_string(),
+                    hidden: r.get("hidden").and_then(|h| h.as_bool()).unwrap_or(false),
+                    group: r.get("group").and_then(|g| g.as_str()).unwrap_or("").to_string(),
+                });
+                if r.get("special").is_none() {
+                    if let Some(sl) = r.get("shapeless") {
+                        crafting.push(Recipe::Shapeless12 { input: sl.as_array().unwrap().iter().filter_map(alts).collect(), out: parse_out(&r["out"]) });
+                    } else {
+                        crafting.push(Recipe::Shaped12 {
+                            w: r["w"].as_u64().unwrap() as usize,
+                            h: r["h"].as_u64().unwrap() as usize,
+                            input: r["in"].as_array().unwrap().iter().map(alts).collect(),
+                            out: parse_out(&r["out"]),
+                        });
+                    }
+                    continue;
+                }
+            }
             if let Some(s) = r.get("special").and_then(|s| s.as_str()) {
                 crafting.push(Recipe::Special(match s {
                     "armor_dye" => Special::ArmorDye,
@@ -99,6 +144,9 @@ fn parse(src: &str) -> Tables {
                     "map_clone" => Special::MapClone,
                     "map_extend" => Special::MapExtend,
                     "repair" => Special::Repair,
+                    "tipped_arrow" => Special::TippedArrow,
+                    "shield_decoration" => Special::ShieldDecoration,
+                    "shulker_coloring" => Special::ShulkerColoring,
                     o => panic!("모르는 특수 조합법 {o}"),
                 }));
             } else if let Some(sl) = r.get("shapeless") {
@@ -138,15 +186,16 @@ fn parse(src: &str) -> Tables {
         for (k, c) in j["firework_rgb"].as_array().unwrap().iter().enumerate() {
             firework_rgb[k] = c.as_i64().unwrap() as i32;
         }
-        Tables { crafting, smelting, items, fleece_rgb, firework_rgb }
+        Tables { crafting, smelting, items, fleece_rgb, firework_rgb, book }
     }
 }
 
 pub fn info(id: i16) -> ItemInfo {
     // ---- mods v5 4단계 ---- v5 아이템: 땔감(alh.b 는 모드 칸)·닳는가·고칠 수 있나(zw.r = canRepair && isDamageable). 마법부여 수치는 0 (아직 안 함, §13)
     if let Some(d) = crate::v5::item::def(id as i32) {
-        let dmg = d.durability > 0 && !d.missing;
-        return ItemInfo { burn: if d.missing { 0 } else { d.fuel as i32 }, container: 0, repairable: dmg, damageable: dmg, sub: false, ench: 0 };
+        // ---- eng4 ---- 하위 종류 (zw.k getHasSubtypes) — 정의 `"subtypes"`. 닳는가는 zw.m = maxDamage > 0 && !hasSubtypes
+        let dmg = d.damageable();
+        return ItemInfo { burn: if d.missing { 0 } else { d.fuel as i32 }, container: 0, repairable: dmg, damageable: dmg, sub: d.subtypes && !d.missing, ench: 0 };
     }
     tables().items.get(&id).copied().unwrap_or_default()
 }
@@ -164,6 +213,15 @@ pub fn container_item(id: i16) -> Option<Item> {
 
 /// abo.a(zx) getSmeltingResult (+ b(zx) 경험치)
 pub fn smelt(it: &Item) -> Option<&'static Smelt> {
+    // ---- isdpack ---- 1.13+ 데이터팩 화로 조합법이 먼저 (vanilla 팩을 끄면 내장 표는 없음)
+    if let Some(a) = crate::datapack::active() {
+        if let Some(s) = a.recipes.smelting.iter().find(|s| s.input.0 == it.id && (s.input.1 == ANY || s.input.1 == it.damage)) {
+            return Some(s);
+        }
+        if !a.vanilla {
+            return None;
+        }
+    }
     tables().smelting.iter().find(|s| s.input.0 == it.id && (s.input.1 == ANY || s.input.1 == it.damage))
         // ---- mods v5 4단계 ---- 모드 화로 조합법 (정품 뒤 — 같은 재료면 정품이 이긴다)
         .or_else(|| crate::v5::item::with(|s| s.recipes.smelting.iter().copied().find(|s| s.input.0 == it.id && (s.input.1 == ANY || s.input.1 == it.damage))))
@@ -195,8 +253,19 @@ pub type MapScale<'a> = &'a dyn Fn(i16) -> Option<i32>;
 
 /// abt.a(xp, adm) findMatchingRecipe: (결과, 맞은 조합법 번호)
 pub fn find(g: &Grid, maps: MapScale) -> Option<(Item, usize)> {
+    // ---- isdpack ---- 1.13+ 데이터팩 조합법 (번호 = PACK_BASE + 순번). 같은 이름 내장 조합법·vanilla 팩 끔은 builtin_on 이 거른다
+    if let Some(a) = crate::datapack::active() {
+        for (k, (_, r)) in a.recipes.crafting.iter().enumerate() {
+            if let Some(o) = result(r, g, maps) {
+                return Some((o, crate::datapack::recipe::PACK_BASE + k));
+            }
+        }
+    }
     // 1.7.10 은 표 자체가 정품 1.7.10 것 (afe.a(aae, ahb): 수리 분기가 목록보다 먼저 → 표 맨 앞 "repair")
     for (k, r) in tables().crafting.iter().enumerate() {
+        if !crate::datapack::recipe::builtin_on(k) {
+            continue;
+        }
         if let Some(o) = result(r, g, maps) {
             return Some((o, k));
         }
@@ -228,6 +297,9 @@ fn result(r: &Recipe, g: &Grid, maps: MapScale) -> Option<Item> {
             o
         }),
         Recipe::Shapeless { input, out } => shapeless_match(input, g).then(|| out.clone()),
+        // ---- isrv12c ---- akw.a(afy) = b().l() · akx.a(afy) = a.l() (복사)
+        Recipe::Shaped12 { w, h, input, out } => shaped12_match(*w, *h, input, g).then(|| out.clone()),
+        Recipe::Shapeless12 { input, out } => shapeless12_match(input, g).then(|| out.clone()),
         Recipe::Special(s) => special(*s, g, maps),
         Recipe::ModRepair { tool, mat } => {
             // getToolAndMaterial: 칸 순서대로 첫 tool(손상 > 0)·첫 재료(id·meta 같음). 다른 것이 더 있어도 맞는다
@@ -280,6 +352,66 @@ fn shaped_at(w: usize, h: usize, input: &[Option<(i16, i16)>], g: &Grid, ox: usi
         }
     }
     true
+}
+
+/// ---- isrv12c ---- akq.a(aip): 같은 아이템이고 후보 메타가 32767 이거나 같으면
+fn ing_ok(cands: &[(i16, i16)], it: &Item) -> bool {
+    cands.iter().any(|&(id, m)| id == it.id && (m == ANY || m == it.damage))
+}
+
+/// ---- isrv12c ---- akw.a(afy, amu): 0..=3-w × 0..=3-h, 거울(참) 먼저
+fn shaped12_match(w: usize, h: usize, input: &[Option<Vec<(i16, i16)>>], g: &Grid) -> bool {
+    for i in 0..=3usize.saturating_sub(w) {
+        for j in 0..=3usize.saturating_sub(h) {
+            if shaped12_at(w, h, input, g, i, j, true) || shaped12_at(w, h, input, g, i, j, false) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// akw.a(afy, int, int, boolean): 칸 밖은 akq.a (빈 칸만 맞음)
+fn shaped12_at(w: usize, h: usize, input: &[Option<Vec<(i16, i16)>>], g: &Grid, ox: usize, oy: usize, mirror: bool) -> bool {
+    for k in 0..3 {
+        for l in 0..3 {
+            let (dx, dy) = (k as i32 - ox as i32, l as i32 - oy as i32);
+            let want = if dx >= 0 && dy >= 0 && (dx as usize) < w && (dy as usize) < h {
+                let (dx, dy) = (dx as usize, dy as usize);
+                if mirror {
+                    input[w - dx - 1 + dy * w].as_deref()
+                } else {
+                    input[dx + dy * w].as_deref()
+                }
+            } else {
+                None
+            };
+            match (g.at(k, l), want) {
+                (None, None) => {}
+                (Some(hv), Some(c)) if ing_ok(c, hv) => {}
+                _ => return false,
+            }
+        }
+    }
+    true
+}
+
+/// ---- isrv12c ---- akx.a(afy, amu): 칸 순서대로 처음 맞는 재료 하나를 지운다, 남으면 거짓
+fn shapeless12_match(input: &[Vec<(i16, i16)>], g: &Grid) -> bool {
+    let mut left: Vec<&Vec<(i16, i16)>> = input.iter().collect();
+    for row in 0..g.h {
+        for col in 0..g.w {
+            if let Some(it) = g.at(col, row) {
+                match left.iter().position(|c| ing_ok(c, it)) {
+                    Some(p) => {
+                        left.remove(p);
+                    }
+                    None => return false,
+                }
+            }
+        }
+    }
+    left.is_empty()
 }
 
 /// abw.a(xp, adm)
@@ -729,6 +861,92 @@ fn special(s: Special, g: &Grid, maps: MapScale) -> Option<Item> {
             o.tag.get_or_insert_with(Compound::new).set("map_is_scaling", Tag::Byte(1));
             Some(o)
         }
+        // ---- isrv12c ---- ala RecipeTippedArrow: 3×3 꽉 차고 가운데 잔류 물약(441), 나머지 화살(262) → 묻은 화살(440) 8
+        // aki.a(aip, aki.d(가운데)) Potion · aki.a(aip, aki.b(가운데)) CustomPotionEffects 를 옮긴다
+        Special::TippedArrow => {
+            if g.w != 3 || g.h != 3 {
+                return None;
+            }
+            for row in 0..3 {
+                for col in 0..3 {
+                    let it = g.at(col, row)?;
+                    let want = if row == 1 && col == 1 { 441 } else { 262 };
+                    if it.id != want {
+                        return None;
+                    }
+                }
+            }
+            let mid = g.at(1, 1)?;
+            let mut o = Item::new(440, 8, 0);
+            if let Some(t) = &mid.tag {
+                // aki.a(aip, akg): akg.a(빈 것) 이면 태그를 안 씀 (모르는 이름도 aki.d 가 빈 것으로 읽음 — 이름 검사는 미확인)
+                if let Some(Tag::Str(p)) = t.get("Potion") {
+                    if !p.is_empty() && p != "minecraft:empty" && p != "empty" {
+                        o.tag.get_or_insert_with(Compound::new).set("Potion", Tag::Str(p.clone()));
+                    }
+                }
+                if let Some(Tag::List(10, v)) = t.get("CustomPotionEffects") {
+                    if !v.is_empty() {
+                        o.tag.get_or_insert_with(Compound::new).set("CustomPotionEffects", Tag::List(10, v.clone()));
+                    }
+                }
+            }
+            Some(o)
+        }
+        // ---- isrv12c ---- aky.a ShieldRecipes.Decoration: 방패(442, BlockEntityTag 없는 것) 하나 + 깃발(425) 하나 →
+        // 방패 복사 + BlockEntityTag = 깃발 BlockEntityTag 복사 + Base = 깃발 메타 & 15
+        Special::ShieldDecoration => {
+            let (mut shield, mut banner): (Option<&Item>, Option<&Item>) = (None, None);
+            for it in g.items() {
+                if it.id == BANNER_ID {
+                    if banner.is_some() {
+                        return None;
+                    }
+                    banner = Some(it);
+                } else {
+                    if it.id != 442 || shield.is_some() || it.tag.as_ref().is_some_and(|t| t.compound("BlockEntityTag").is_some()) {
+                        return None;
+                    }
+                    shield = Some(it);
+                }
+            }
+            let (s, b) = (shield?, banner?);
+            let mut o = s.clone();
+            let mut bet = b.tag.as_ref().and_then(|t| t.compound("BlockEntityTag")).cloned().unwrap_or_default();
+            bet.set("Base", Tag::Int((b.damage & 15) as i32));
+            o.tag.get_or_insert_with(Compound::new).set("BlockEntityTag", Tag::Compound(bet));
+            Some(o)
+        }
+        // ---- isrv12c ---- akz.a ShulkerBoxRecipes.ShulkerBoxColoring: 셜커 상자(219..=234) 하나 + 염료 하나 →
+        // atr.b(ahs.a(염료 손상값)) = 그 색 상자 1개 (색 메타 = 15 - 손상값), 태그 복사
+        Special::ShulkerColoring => {
+            let (mut boxes, mut dyes) = (0, 0);
+            let (mut bx, mut dy): (Option<&Item>, Option<&Item>) = (None, None);
+            for it in g.items() {
+                if (219..=234).contains(&it.id) {
+                    boxes += 1;
+                    bx = Some(it);
+                } else {
+                    if it.id != DYE {
+                        return None;
+                    }
+                    dyes += 1;
+                    dy = Some(it);
+                }
+                if dyes > 1 || boxes > 1 {
+                    return None;
+                }
+            }
+            if boxes != 1 || dyes != 1 {
+                return None;
+            }
+            let (b, d) = (bx?, dy?);
+            // ahs.a(int): 범위 밖이면 0 (흰 염료 아님 — 손상값 0 = 먹물 = 검정)
+            let dmg = if (0..16).contains(&d.damage) { d.damage } else { 0 };
+            let mut o = Item::new(219 + (15 - dmg), 1, 0);
+            o.tag = b.tag.clone();
+            Some(o)
+        }
         // abu RecipeRepairItem: 같은 수리 가능 아이템 2개 → 남은 내구 합 + 최대의 5%
         Special::Repair => {
             let list: Vec<&Item> = g.items().collect();
@@ -754,6 +972,10 @@ pub fn remaining(recipe: Option<usize>, g: &Grid) -> Vec<Option<Item>> {
         _ => None,
     });
     let mut out: Vec<Option<Item>> = vec![None; g.slots.len()];
+    // ---- isrv12c ---- ala.b(afy): 묻은 화살은 아무것도 안 남긴다 (용기 아이템도)
+    if sp == Some(Special::TippedArrow) {
+        return out;
+    }
     if sp == Some(Special::BookClone) {
         for (k, s) in g.slots.iter().enumerate() {
             if let Some(it) = s {

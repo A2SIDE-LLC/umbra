@@ -476,6 +476,18 @@ pub fn write_tag(out: &mut String, t: &Tag) {
             }
             out.push(']');
         }
+        // ---- isflat ---- 1.12 SNBT 에 long 배열 글꼴이 없다 — 1.13 꼴 [L;…]
+        Tag::Longs(v) => {
+            out.push_str("[L;");
+            for (i, n) in v.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&n.to_string());
+                out.push('L');
+            }
+            out.push(']');
+        }
     }
 }
 

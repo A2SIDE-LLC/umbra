@@ -253,6 +253,22 @@ fn step(srv: &mut Server, p: &mut Potion) {
     let hit = (block.is_some() && !portal) || hit_entity.is_some();
     if hit {
         p.hit = hit_entity;
+        // ---- fix12s-content ---- aez.a(bhc): 잔류면 구름 (aez.a(aip, akg)), 아니면 터짐 — 이벤트 2007(즉시 종류)/2002 + aki.c 색
+        if let Some(it) = p.item.clone().filter(|it| it.id == crate::brewing::LINGERING && crate::v1122::item::on()) {
+            crate::v1122::cloud::lingering(srv, p.x, p.y, p.z, p.shooter, &it);
+            let ev = if crate::v1122::cloud::type_instant(&it) { 2007 } else { 2002 };
+            let (bx, by, bz) = (p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
+            let mut o = Out::id(0x28);
+            o.i32(ev).pos(bx, by, bz).i32(crate::v1122::cloud::item_color(&it)).bool(false);
+            for pl in srv.players.iter().filter(|pl| pl.joined) {
+                let (dx, dy, dz) = (bx as f64 - pl.x, by as f64 - pl.y, bz as f64 - pl.z);
+                if dx * dx + dy * dy + dz * dz < 64.0 * 64.0 {
+                    pl.conn.send_raw(o.0.clone());
+                }
+            }
+            p.dead = true;
+            return;
+        }
         splash(srv, p);
         p.dead = true;
         return;
@@ -293,6 +309,12 @@ fn step(srv: &mut Server, p: &mut Potion) {
         if vis && !p.watchers.contains(&pl.eid) {
             p.watchers.insert(pl.eid);
             pl.conn.send(spawn_packet(p));
+            // ---- fix12s-content ---- 1.12 잔류 물약: 메타 6 아이템을 441 로 (v1122::meta (73, 10))
+            if let Some(it) = p.item.as_ref().filter(|it| it.id == crate::brewing::LINGERING) {
+                let mut m = Out::id(0x1C);
+                m.varint(p.eid).u8((5 << 5) | 10).slot(Some(it)).u8(0x7F);
+                pl.conn.send(m);
+            }
             // lp.b(lf) EntityTrackerEntry: 속도 갱신 추적(xc 는 true)이면 생성 직후 S12 — 정품 클라(bcy)는 73 의 S0E 속도를 버린다
             let mut v = Out::id(0x12);
             v.varint(p.eid).i16((p.vx.clamp(-3.9, 3.9) * 8000.0) as i16).i16((p.vy.clamp(-3.9, 3.9) * 8000.0) as i16).i16((p.vz.clamp(-3.9, 3.9) * 8000.0) as i16);
@@ -433,6 +455,19 @@ pub fn harm_amount(amp: i32, factor: f64) -> f32 {
     (factor * (6 << amp) as f64 + 0.5) as i32 as f32
 }
 
+/// 투척 물약 깨짐 S28 의 (이벤트, data). 1.8.9 xc: 2002 + 물약 데미지 (클라가 데미지로 색을 찾음).
+/// 1.9+ (1.12.2 afh EntityPotion.a / 1.16.5 bgw): 종류에 즉시 효과가 있으면 2007, 아니면 2002, data = aki.c(stack)
+/// PotionUtils.getColor RGB. isrv 속 투척 물약은 1.8 꼴(373 + 데미지)이라 1.12 꼴(438 + Potion 태그)로 바꿔 색을 낸다
+fn break_event(p: &Potion) -> (i32, i32) {
+    if !crate::ver::current().v19() {
+        return (2002, p.meta);
+    }
+    let it = p.item.clone().unwrap_or_else(|| crate::proto::Item::new(373, 1, p.meta as i16));
+    let it = if it.id == 373 { crate::v1122::item::to_1122(&it) } else { it };
+    let ev = if crate::v1122::cloud::type_instant(&it) { 2007 } else { 2002 };
+    (ev, crate::v1122::cloud::item_color(&it))
+}
+
 /// xc.a(auh): grow(4,2,4), 거리 < 16, factor = 1 − √d/4 (auh.d entityHit — 직접 맞은 엔티티만 1.0)
 fn splash(srv: &mut Server, p: &Potion) {
     // zy.bz.h(this.c) getEffects(stack): NBT CustomPotionEffects 목록이 있으면 그것(비어 있으면 효과 없음), 없으면 meta 표 (PVP-DIFF 12).
@@ -528,8 +563,9 @@ fn splash(srv: &mut Server, p: &Potion) {
     // adm.b(2002, new cj(this), meta) playAuxSFX → lb.a → lx.a(null, x, y, z, 64.0, 차원, S28): 같은 차원(srv.players)
     // 블록 자리(정수 좌표)에서 거리² < 64² 인 플레이어에게만 (PVP-DIFF 16)
     let (bx, by, bz) = (p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
+    let (ev, data) = break_event(p);
     let mut o = Out::id(0x28);
-    o.i32(2002).pos(bx, by, bz).i32(p.meta).bool(false);
+    o.i32(ev).pos(bx, by, bz).i32(data).bool(false);
     for pl in srv.players.iter().filter(|pl| pl.joined) {
         let (dx, dy, dz) = (bx as f64 - pl.x, by as f64 - pl.y, bz as f64 - pl.z);
         if dx * dx + dy * dy + dz * dz < 64.0 * 64.0 {
@@ -732,6 +768,54 @@ mod tests {
         splash(&mut srv, &pot(16396, 0, 0.5, 4.0, 0.5, None));
         assert_eq!(s28_count(&rn), 1);
         assert_eq!(s28_count(&rf), 0);
+    }
+
+    /// 1.12.2 서버: 투척 물약 깨짐은 1.8 데미지가 아니라 정품 색 — 치유(즉시) = 2007, 독 = 2002, data = aki.c 색.
+    /// 1.8.9 서버는 그대로 2002 + 데미지
+    #[test]
+    fn splash_break_event_is_color_on_1122() {
+        fn s28(rx: &std::sync::mpsc::Receiver<crate::conn::Msg>) -> Vec<(i32, i32)> {
+            let mut v = Vec::new();
+            while let Ok(m) = rx.try_recv() {
+                if let crate::conn::Msg::Packet(b) = m {
+                    if b[0] == 0x28 {
+                        v.push((i32::from_be_bytes([b[1], b[2], b[3], b[4]]), i32::from_be_bytes([b[13], b[14], b[15], b[16]])));
+                    }
+                }
+            }
+            v
+        }
+        let col12 = |name: &str| {
+            let mut tag = crate::nbt::Compound::default();
+            tag.set("Potion", crate::nbt::Tag::Str(format!("minecraft:{name}")));
+            let mut it = crate::proto::Item::new(438, 1, 0);
+            it.tag = Some(tag);
+            crate::v1122::cloud::item_color(&it)
+        };
+        let (heal, poison) = (col12("healing"), col12("poison"));
+        // 효과 색 (uz 치유 16262179 · 독 5149489) 하나뿐이라 그 색이어야
+        let one = |id| crate::v1122::cloud::potion_color(&[crate::potion::Effect { id, amp: 0, dur: 1, ambient: false, particles: true }]);
+        assert_eq!((heal, poison), (one(6), one(19)));
+        assert!(heal != 0 && poison != 0 && heal != poison);
+
+        crate::ver::set_current(crate::ver::SrvVer::V1_12_2);
+        let mut srv = crate::server::test_server("pot-2007", 2);
+        let (_n, rn) = add(&mut srv, 30.0, 0.5);
+        splash(&mut srv, &pot(16389, 0, 0.5, 4.0, 0.5, None)); // 투척 치유
+        let got_heal = s28(&rn);
+        // 손에서 던진 것처럼 아이템(1.8 꼴)을 든 투척 독
+        let mut p = pot(16388, 0, 0.5, 4.0, 0.5, None);
+        p.item = Some(crate::proto::Item::new(373, 1, 16388));
+        splash(&mut srv, &p);
+        let got_poison = s28(&rn);
+        crate::ver::set_current(crate::ver::SrvVer::V1_8_9);
+        assert_eq!(got_heal, vec![(2007, heal)]);
+        assert_eq!(got_poison, vec![(2002, poison)]);
+
+        let mut srv = crate::server::test_server("pot-2002-189", 2);
+        let (_n, rn) = add(&mut srv, 30.0, 0.5);
+        splash(&mut srv, &pot(16389, 0, 0.5, 4.0, 0.5, None));
+        assert_eq!(s28(&rn), vec![(2002, 16389)]);
     }
 
     /// PVP-DIFF 12: CustomPotionEffects 가 있으면 그것 (meta 0 이어도), 빈 목록이면 효과 없음

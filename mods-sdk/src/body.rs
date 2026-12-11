@@ -18,6 +18,8 @@ extern "C" {
     fn b_dismount(rider: i32) -> i32;
     #[link_name = "rider"]
     fn b_rider(vehicle: i32) -> i32;
+    #[link_name = "vehicle"]
+    fn b_vehicle(eid: i32) -> i32;
     #[link_name = "seat"]
     fn b_seat(vehicle: i32, x: f32, y: f32, z: f32, flags: i32) -> i32;
     #[link_name = "input"]
@@ -87,6 +89,13 @@ pub fn dismount(rider: i32) -> bool {
 }
 pub fn rider(vehicle: i32) -> Option<i32> {
     let r = unsafe { b_rider(vehicle) };
+    (r >= 0).then_some(r)
+}
+/// 이 엔티티(플레이어·몹·정품 엔티티)가 탄 탈것 eid. 안 탔거나 없는 eid 면 `None`. 어느 엔티티든 읽을 수 있다 (EK-01)
+///
+/// 호스트 0.46.17 까지는 이 import 가 없다 — 이 함수를 부르는 모드는 옛 호스트에서 링크되지 않는다.
+pub fn vehicle(eid: i32) -> Option<i32> {
+    let r = unsafe { b_vehicle(eid) };
     (r >= 0).then_some(r)
 }
 /// 좌석 자리 (탈것 기준, RTM playerPos 와 같은 뜻 — +z 가 탈것 앞)

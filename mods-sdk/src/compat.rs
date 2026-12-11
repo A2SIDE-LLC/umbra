@@ -29,9 +29,9 @@ pub const TABLE: [Abi; 6] = [
     Abi { abi: 1, since_sdk: "0.1.0", macro_form: "mc189_mod!(T, …)", what: "HUD·키·채팅·설정·틱" },
     Abi { abi: 2, since_sdk: "0.2.0", macro_form: "mc189_mod!(T, abi = 2, …)", what: "+ 인벤토리·엔티티·월드 그리기·모드 화면·채널" },
     Abi { abi: 3, since_sdk: "0.3.0", macro_form: "mc189_mod!(T, abi = 3, …)", what: "+ 자세·모델·카메라·콘텐츠 채널·모드끼리 부르기" },
-    Abi { abi: 4, since_sdk: "0.4.0", macro_form: "mc189_mod!(T, abi = 4, …, groups = [..])", what: "+ fx·render·anim·ui2·caps, groups·depends" },
+    Abi { abi: 4, since_sdk: "0.4.0", macro_form: "mc189_mod!(T, abi = 4, …, groups = [..])", what: "+ fx·render·anim·ui2·draw3·caps, groups·depends" },
     Abi { abi: 5, since_sdk: "0.5.0", macro_form: "mc189_mod_v5!(…, common = f)", what: "클라+서버 한 wasm: 블록·아이템·몹·조합법·서버 훅" },
-    Abi { abi: 7, since_sdk: "0.5.0", macro_form: "mc189_mod_v5!(abi = 7, …)", what: "v5 + 몸(mc_srv_body)·모드 소리(mc_sound)·draw3" },
+    Abi { abi: 7, since_sdk: "0.5.0", macro_form: "mc189_mod_v5!(abi = 7, …)", what: "v5 + 몸(mc_srv_body)·모드 소리(mc_sound)·서버 팩(mc_srv_pack)" },
 ];
 
 /// `abi` 를 이 SDK 가 아나

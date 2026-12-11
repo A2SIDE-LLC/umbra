@@ -1,0 +1,9 @@
+{"meta":{"format_version":"4.10","model_format":"free","box_uv":false},
+ "resolution":{"width":48,"height":16},
+ "elements":[
+  {"name":"panel","type":"cube","uuid":"p1","from":[-8,0,-8],"to":[8,16,8],"origin":[0,0,0],
+   "faces":{"north":{"uv":[0,0,16,16],"texture":0},"south":{"uv":[0,0,16,16],"texture":0},"east":{"uv":[0,0,16,16],"texture":0},
+            "west":{"uv":[0,0,16,16],"texture":0},"up":{"uv":[16,0,32,16],"texture":0},"down":{"uv":[32,0,48,16],"texture":0}}}
+ ],
+ "outliner":["p1"]
+}

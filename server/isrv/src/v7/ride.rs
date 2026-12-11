@@ -6,23 +6,35 @@ use crate::proto::Out;
 use crate::server::Server;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+/// ---- sbwengine ---- 스레드 CPU 시계 (`mods` 기능이 꺼진 빌드엔 pack 이 없어 벽시계)
+#[cfg(feature = "mods")]
+fn cpu_ns() -> u64 {
+    super::pack::thread_cpu_ns()
+}
+#[cfg(not(feature = "mods"))]
+fn cpu_ns() -> u64 {
+    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    T0.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64
+}
 
 /// 호출 하나의 남은 예산 (Runner 가 호출 앞에 [`CallBudget::arm`])
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CallBudget {
-    t0: Option<Instant>,
+    /// ---- sbwengine ---- 시작 스레드 CPU ns (벽시계 대신 — 서버 스레드가 밖에서 밀려난 시간은 예산에서 안 뺀다)
+    t0: Option<u64>,
     left: Duration,
 }
 
 impl CallBudget {
     pub fn arm(&mut self, left: Duration) {
-        self.t0 = Some(Instant::now());
+        self.t0 = Some(cpu_ns());
         self.left = left;
     }
     pub fn left_us(&self) -> i32 {
         let Some(t0) = self.t0 else { return 0 };
-        let el = t0.elapsed();
+        let el = Duration::from_nanos(cpu_ns().saturating_sub(t0));
         if el >= self.left {
             return 0;
         }
@@ -250,6 +262,17 @@ pub(super) fn dismount_player(srv: &mut Server, pi: usize) -> bool {
     o.i32(peid).i32(-1).u8(0);
     crate::mob::broadcast_near(srv, vx, vz, &o);
     true
+}
+
+/// 이 엔티티가 탄 탈것 eid — 플레이어 `vehicle`, 몹 `riding`, 그 밖(정품 일반 엔티티·수레·갑옷 거치대)은 `ride::riding_of` (pk.m)
+pub(super) fn vehicle_of(srv: &Server, eid: i32) -> Option<i32> {
+    if let Some(p) = srv.players.iter().find(|p| p.joined && p.eid == eid) {
+        return p.vehicle;
+    }
+    if let Some(m) = srv.mobs.list.iter().find(|m| !m.removed && m.eid == eid) {
+        return m.riding;
+    }
+    crate::ride::riding_of(srv, eid)
 }
 
 /// 탄 사람 eid (플레이어 먼저, 그다음 몹)

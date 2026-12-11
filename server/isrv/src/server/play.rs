@@ -142,7 +142,7 @@ impl Server {
                 // isrvsec lm.a(iw) 767: `zx.i() >= 0` (손상값) 도 본다 — 예전엔 빠져 있었다
                 let valid = item.as_ref().is_none_or(|it| it.id > 0 && it.damage >= 0 && it.count > 0 && it.count <= 64 && crate::block::item(it.id as i32).is_some() && ver.has_item(it.id as i32, it.damage as i32));
                 // ---- isrv12 ---- 1.12 pa.a(lw): 칸 1..=45 (45 = 왼손), 손상값 ≥ 0 && 개수 ≤ 64
-                let top = if ver == crate::ver::SrvVer::V1_12_2 { 46 } else { 45 };
+                let top = if ver.v19() { 46 } else { 45 };
                 if (1..top).contains(&slot) && valid && self.players[i].inv.slot_mut(slot as usize).is_some() {
                     *self.players[i].inv.slot_mut(slot as usize).unwrap() = item;
                 } else if slot < 0 && valid && self.players[i].drop_spam < 200 {
@@ -158,7 +158,7 @@ impl Server {
                 let window = b.u8()?;
                 let ench = b.i8()?;
                 // ---- rtmb 버튼 ---- 모드 창 단추 (C11 를 같은 길로)
-                if !crate::container::v5_button(self, i, window, ench) {
+                if !crate::container::v5_button(self, i, window, ench) && !crate::container::flat::cutter_button(self, i, window, ench) && !crate::container::flat::lectern_button(self, i, window, ench) && !crate::container::flat::loom_button(self, i, window, ench) {
                     crate::container::enchant::on_enchant(self, i, window, ench);
                 }
             }
@@ -176,8 +176,14 @@ impl Server {
                     crate::commandblock::on_plugin(self, i, &channel, &data);
                 } else if channel == "MC|TrSel" {
                     crate::trade::on_plugin(self, i, &channel, &data);
+                } else if channel == "MC|Struct" && crate::v1122::blocks::on() {
+                    // ---- fix12s-struct ---- 1.12 구조물 블록 창 (pa "MC|Struct")
+                    crate::v1122::structblock::on_plugin(self, i, &data);
                 } else if channel == "MC|Beacon" {
                     crate::beacon::on_plugin(self, i, &data);
+                } else if channel == crate::v1165::rbook::CHANNEL {
+                    // ---- sp1165b ---- 1.16.5 tc·td (조합법 책 설정·본 조합법)
+                    crate::v1165::rbook::on_plugin(self, i, &data);
                 } else {
                     crate::container::anvil::on_plugin(self, i, &channel, &data);
                 }
@@ -224,11 +230,30 @@ impl Server {
                     m.varint(self.players[i].eid).u8(10).i8(parts as i8).u8(0x7F);
                     self.broadcast(m);
                 }
+                if self.props.ver == crate::ver::SrvVer::V1_16_5 {
+                    // ---- s1165b ---- 1.16.5 전용 서버는 클라 시야를 안 본다 (aah.a(sg) updateOptions 에 시야 없음, ChunkMap 은 서버 시야만).
+                    // 통합 서버는 IntegratedServer.b(): max(2, 클라 renderDistance − 1) 로 PlayerList.a(int) → ClientboundSetChunkCacheRadius
+                    if !self.props.dedicated {
+                        let nv = (vd - 1).max(2).min(32);
+                        if self.players[i].view != nv {
+                            self.players[i].view = nv;
+                            let mut o = Out::id(0x41);
+                            o.varint(nv);
+                            self.players[i].conn.send(crate::v1165::wire::raw16(o));
+                        }
+                    }
+                    return Ok(());
+                }
                 // 통합 서버는 클라 시야 거리를 따른다 (bpo: renderDistanceChunks)
                 self.players[i].view = vd.clamp(2, 32).min(self.view.max(vd.clamp(2, 32)));
             }
             0x16 => {
                 let action = b.varint()?;
+                // ---- s1165b ---- 1.16.5 sf REQUEST_STATS → acu.a(aah) sendStats: ot AwardStats (1.16 번호)
+                if action == 1 && self.props.ver == crate::ver::SrvVer::V1_16_5 {
+                    let o = crate::v1165::stats::packet(&self.players[i].stats);
+                    self.players[i].conn.send(crate::v1165::wire::raw16(o));
+                }
                 if action == 0 && self.players[i].dead && !crate::dim::on_client_respawn(self, i) {
                     crate::tick::respawn(self, i);
                 }
@@ -268,6 +293,15 @@ impl Server {
                 let tab = if act == 0 { Some(b.string(32767)?) } else { None };
                 crate::v1122::advance::seen(self, i, act, tab)
             }
+            crate::v1122::wire::ext::USE_OFFHAND_BLOCK if crate::v1122::combat::on(self) => crate::v1122::hand::use_offhand_block(self, i, b.rest()),
+            crate::v1122::wire::ext::PLACE_RECIPE if crate::v1122::combat::on(self) => crate::container::recipe12::place(self, i, b.rest()),
+            crate::v1122::wire::ext::RECIPE_INFO if crate::v1122::combat::on(self) => crate::v1122::recipe::info(self, i, b.rest()),
+            crate::v1122::wire::ext::USE_OFFHAND_ENTITY if crate::v1122::combat::on(self) => crate::v1122::hand::use_offhand_entity(self, i, b.rest()),
+            crate::v1122::wire::ext::CONFIRM_TELEPORT if crate::v1122::combat::on(self) => {
+                let tp_id = b.varint()?;
+                crate::v1122::combat::confirm_teleport(self, i, tp_id);
+            }
+            crate::v1122::wire::ext::STOP_HORSE_JUMP if crate::v1122::combat::on(self) => crate::mob::more2::stop_jump(self, i),
             _ => {}
         }
         Ok(())
@@ -354,6 +388,8 @@ impl Server {
         let t = crate::mob::blocks::table();
         let near = self.props.allow_flight
             || p.may_fly()
+            // ---- s1122 ---- pa.a(lk) 1.12: 공중부양(vb.y) 중·겉날개 활공(cP) 이면 떠 있음 세지 않음. 1.8.9 서버엔 둘 다 없다
+            || (crate::ver::current().v19() && (p.v12.fall_flying || crate::potion::amplifier(p.eid, 25).is_some()))
             || (x0..=x1).any(|x| (y0..=y1).any(|y| (z0..=z1).any(|z| (0..256).contains(&y) && t.info(self.world.get(x, y, z)).mat != crate::mob::blocks::MAT_AIR)));
         let p = &mut self.players[i];
         if near {
@@ -458,10 +494,12 @@ impl Server {
         };
         // 215: `d2 − 속도² > 100 && (!T() || !S().equals(이름))` — 비켜 가는 것은 통합 서버 주인뿐 (예전엔 크리에이티브·관전이면
         // 검사가 없어 한 패킷에 수백만 칸을 옮겨 청크 생성·충돌 계산 폭탄을 만들 수 있었다)
-        // ---- s1122 ---- 1.12.2 pa.a(lk) 326-327: 겉날개로 나는 중(cP)이면 한계 300 (gamerule disableElytraMovementCheck 는 미구현)
+        // ---- s1122 ---- 1.12.2 pa.a(lk) 326-327: 겉날개로 나는 중(cP)이면 한계 300
         let limit = if p.v12.fall_flying { 300.0 } else { 100.0 };
+        // ---- fix12s-core ---- 326줄 `!규칙 disableElytraMovementCheck || !cP()` — 규칙이 켜졌고 활공 중이면 검사 없음 (audit712 #32)
+        let skip = crate::ver::current().v19() && p.v12.fall_flying && self.level.rule_bool("disableElytraMovementCheck");
         let host = self.integrated_host().is_some_and(|h| h == self.players[i].name);
-        let moved = crate::player_phys::on_move_checked(self, i, delta, (pos.is_some() && !host).then_some(limit));
+        let moved = crate::player_phys::on_move_checked(self, i, delta, (pos.is_some() && !host && !skip).then_some(limit));
         if let crate::player_phys::Moved::TooQuick(dx, dy, dz) = moved {
             eprintln!("[isrv] {} moved too quickly! {},{},{} ({}, {}, {})", self.players[i].name, crate::cmd::jnum(dx), crate::cmd::jnum(dy), crate::cmd::jnum(dz), crate::cmd::jnum(dx), crate::cmd::jnum(dy), crate::cmd::jnum(dz));
             self.teleport(i, None);

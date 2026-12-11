@@ -112,6 +112,9 @@ pub struct V5 {
     pub v6: super::event::Bus,
     // ---- ctab ---- 크리에이티브 탭 표 (gesshoku:content TabDefs 메시지들, v5/ctab.rs). 접속 확인 직후 보낸다
     pub tabs: Vec<Vec<u8>>,
+    /// ---- isplug ---- 서버 플러그인 (플러그인 폴더를 준 서버만 — src/plugin). 실행기는 위 `runner` 를 같이 쓴다
+    #[cfg(feature = "mods")]
+    pub plugins: Option<crate::plugin::State>,
 }
 
 impl V5 {
@@ -128,11 +131,46 @@ impl V5 {
 /// 세계를 열 때. 번호표를 읽고(없으면 빈 표), 모드 폴더가 있으면 v5 모드를 올려 번호를 붙이고 level.dat 에 적는다.
 /// v5 모드도 번호표도 없으면 None (서버 동작 그대로)
 pub fn open(mods_dir: Option<&Path>, world_dir: &Path, level_data: &mut crate::nbt::Compound, props: &crate::props::Props) -> Option<V5> {
+    open_with(mods_dir, None, world_dir, level_data, props)
+}
+
+/// ---- isplug ---- 모드 폴더 + 서버 플러그인 폴더 (`plugins/`). 플러그인 폴더를 주면 플러그인이 0 개여도 실행기를 둔다
+/// (`/plugin enable` 로 나중에 올릴 수 있게). 플러그인은 클라에 안 보낸다 — 접속 절차·modfetch 에 안 들어간다
+pub fn open_with(mods_dir: Option<&Path>, plugins_dir: Option<&Path>, world_dir: &Path, level_data: &mut crate::nbt::Compound, props: &crate::props::Props) -> Option<V5> {
     let mut table = Table::from_level(level_data);
     let cfg = Cfg::from_props(props);
     #[cfg(feature = "mods")]
     #[allow(unused_mut)]
-    let mut runner = mods_dir.map(|d| super::run::Runner::open(d, world_dir, cfg.budget_ms)).filter(|r| !r.mods.is_empty());
+    let mut runner = match (mods_dir, plugins_dir) {
+        (Some(d), _) => Some(super::run::Runner::open(d, world_dir, cfg.budget_ms)),
+        (None, Some(_)) => Some(super::run::Runner::empty(None, cfg.budget_ms)),
+        (None, None) => None,
+    };
+    // `v5.content = off`: 콘텐츠 모드(블록·아이템·엔티티·조합법·탭을 등록한 모드)와 그것을 requires 하는 모드를 이 세계에서 올리지 않는다 (관리자 선택).
+    // 세계 번호표는 그대로 두므로 저장된 모드 블록은 「없는 블록」 자리표시로 남는다. ---- content1165 ---- 1.16.5 도 콘텐츠 모드를 옮기므로
+    // 싱글 1.16.5 가 이것을 켜던 것(v1165fix)과 전용 1.16.5 서버 경고는 걷어냈다
+    let content_off = props.str("v5.content").map(str::trim) == Some("off");
+    #[cfg(feature = "mods")]
+    if let Some(r) = runner.as_mut() {
+        if content_off {
+            let off = r.drop_content();
+            if !off.is_empty() {
+                eprintln!("[isrv] v5 콘텐츠 모드 {} 개 끔 (v5.content = off): {}", off.len(), off.join(", "));
+            }
+        }
+    }
+    #[cfg(not(feature = "mods"))]
+    let _ = content_off;
+    #[cfg(feature = "mods")]
+    let plugins = match (plugins_dir, runner.as_mut()) {
+        (Some(d), Some(r)) => Some(crate::plugin::load_all(r, d, world_dir)),
+        _ => None,
+    };
+    #[cfg(not(feature = "mods"))]
+    let _ = plugins_dir;
+    #[cfg(feature = "mods")]
+    #[allow(unused_mut)]
+    let mut runner = runner.filter(|r| !r.mods.is_empty() || plugins.is_some());
     // ---- mods v6 정책 ---- 서버 주인이 정한 모드별 틱 예산 (`v6.tick_budget_ms.<id>`, 기본은 v5.tick_budget_ms 그대로)
     #[cfg(feature = "mods")]
     if let Some(r) = runner.as_mut() {
@@ -152,10 +190,16 @@ pub fn open(mods_dir: Option<&Path>, world_dir: &Path, level_data: &mut crate::n
     #[cfg(feature = "mods")]
     if let Some(r) = &runner {
         let regs: Vec<_> = r.mods.iter().map(|m| (&m.reg, &m.manifest.id_hint)).collect();
-        match table.assign(regs) {
-            Ok(fresh) if !fresh.is_empty() => eprintln!("[isrv] v5 새 번호 {} 개: {}", fresh.len(), fresh.iter().map(|n| format!("{n}={}", table.map[n])).collect::<Vec<_>>().join(", ")),
-            Ok(_) => {}
-            Err(e) => eprintln!("[isrv] v5 번호 붙이기 실패: {e} — 새 이름은 번호 없이 둔다"),
+        // 한 이름의 문제(종류 충돌·번호 모자람)는 그 이름에서 끝난다 — 나머지는 계속 번호를 받는다 (table.rs assign)
+        let asg = table.assign(regs);
+        for l in &asg.stashed {
+            eprintln!("[isrv] v5 종류가 바뀐 이름: {l}");
+        }
+        for e in &asg.errors {
+            eprintln!("[isrv] v5 번호 못 붙임 (이 이름만): {e}");
+        }
+        if !asg.fresh.is_empty() {
+            eprintln!("[isrv] v5 새 번호 {} 개: {}", asg.fresh.len(), asg.fresh.iter().map(|n| format!("{n}={}", table.map[n])).collect::<Vec<_>>().join(", "));
         }
         for m in r.mods.iter().filter(|m| m.manifest.side.on_client()) {
             expect.push((m.manifest.id.clone(), m.reg.hash()));
@@ -228,7 +272,10 @@ pub fn open(mods_dir: Option<&Path>, world_dir: &Path, level_data: &mut crate::n
     let vanilla = |n: &str| crate::block::item_by_name(n).map(|r| (r.id as i16, r.block >= 0));
     let items = super::item::ItemSet::from_table(table.map.iter(), regs4.iter().copied(), &vanilla, &|n: &str| blocks.num(n));
     for e in &items.bad {
-        eprintln!("[isrv] v5 조합법을 못 씀: {e}");
+        eprintln!("[isrv] v5 조합법·별칭을 못 씀: {e}");
+    }
+    for (f, t, d) in &items.alias_list {
+        eprintln!("[isrv] v5 아이템 별칭 {f} → {t}{}", d.map(|d| format!(":{d}")).unwrap_or_default());
     }
     if !items.is_empty() {
         let live = items.iter().filter(|(_, d)| !d.missing).count();
@@ -275,6 +322,8 @@ pub fn open(mods_dir: Option<&Path>, world_dir: &Path, level_data: &mut crate::n
         item_owner,
         v6: Default::default(),
         tabs,
+        #[cfg(feature = "mods")]
+        plugins,
     })
 }
 
@@ -384,8 +433,28 @@ pub fn players_tick(srv: &mut Server) {
     }
 }
 
+/// ---- itemalias ---- 별칭 바꾼 수 로그 주기 (틱). 저장 때(server/save.rs save_here)도 한 번
+pub const ALIAS_LOG_TICKS: u64 = 1200;
+
+/// ---- itemalias ---- 지난 로그 뒤 별칭이 바꾼 아이템 수를 꺼내 0 으로 (0 이면 아무것도 안 쓴다). 꺼낸 수를 돌려준다
+pub fn alias_log(srv: &Server) -> u64 {
+    let Some(v) = srv.v5.as_ref() else { return 0 };
+    let n = v.items.alias_hits.swap(0, std::sync::atomic::Ordering::Relaxed);
+    if n > 0 {
+        eprintln!("[isrv] v5 아이템 별칭: 옛 이름 아이템 {n} 개를 새 이름으로 바꿔 읽음");
+    }
+    n
+}
+
 /// 서버 틱 (모드 `mc_server_tick`)
 pub fn tick(srv: &mut Server) {
+    // ---- itemalias ---- 별칭이 바꾼 수를 1분(1200틱)마다 한 줄 (청크마다가 아니라 그동안의 합 — 적재 스레드에서 바꾼 것도 같은 묶음에 쌓인다)
+    if srv.tick % ALIAS_LOG_TICKS == 0 {
+        alias_log(srv);
+    }
+    // 모드 호출 중엔 runner 가 빠져 있어 클립 묶음을 못 읽는다 — 부르기 전에 미리
+    #[cfg(feature = "mods")]
+    crate::animlib::srv::prescan(srv);
     #[cfg(feature = "mods")]
     super::logic::server_tick(srv);
     #[cfg(not(feature = "mods"))]

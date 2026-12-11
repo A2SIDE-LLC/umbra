@@ -1,3 +1,5 @@
+//! [예제 · 판 5 · 어려움] 레드스톤 램프·타일 엔티티 블록 동작. 전체 표: mods-examples/README.md
+//!
 //! v5 3단계 예제 — 블록 동작·타일 엔티티·레드스톤 (docs/lanes/mods-v5.md §7 3단계·§12).
 //! - `lamp`/`lamp_lit`: 레드스톤을 받으면 켜지는 램프. 정품 레드스톤 램프(ajr BlockRedstoneLight)와 같은 규칙 —
 //!   켜기는 바로, 끄기는 예약 틱 4 뒤 (그 사이 전원이 돌아오면 안 꺼짐), 바꿀 때 setBlockState(…, 2).

@@ -157,7 +157,9 @@ pub fn damage_shield(srv: &mut Server, i: usize, dmg: f32) {
         return;
     }
     let n = 1 + dmg.floor() as i32;
+    let before = it.clone();
     let broken = crate::enchant::with_rng(|r| crate::enchant::damage_item(it, n, false, r));
+    let after_dmg = it.damage;
     let win = if off { 45 } else { 36 + held as i16 };
     if broken {
         *slot = None;
@@ -170,6 +172,7 @@ pub fn damage_shield(srv: &mut Server, i: usize, dmg: f32) {
         let r2 = crate::tick::rand_f32(srv);
         crate::mob::sound_except(srv, Some(eid), "item.shield.break", x, y, z, 0.8, 0.8 + r2 * 0.4);
     }
+    super::advance::on_item_damaged(srv, i, &before, after_dmg);
     srv.send_slot(i, win);
 }
 

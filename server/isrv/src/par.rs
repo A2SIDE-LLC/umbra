@@ -31,6 +31,7 @@ pub fn build(gen: &dyn ChunkGen, cx: i32, cz: i32, sky: bool) -> PreChunk {
         }
     }
     c.biomes = g.biomes;
+    crate::gen116::apply_extra(&mut c, &g);
     c.recalc_height();
     let seeds = c.seed_light();
     PreChunk { chunk: c, seeds }

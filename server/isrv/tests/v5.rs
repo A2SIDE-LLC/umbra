@@ -1,4 +1,4 @@
-//! mods v5 1단계 접속 절차·번호표 저장 왕복·샌드박스 (docs/lanes/mods-v5.md §8). 127.0.0.1, 포트 25989~25995.
+//! mods v5 1단계 접속 절차·번호표 저장 왕복·샌드박스 (docs/lanes/mods-v5.md §8). 127.0.0.1, 포트 0 (OS 가 고름 — isplug2).
 mod common;
 
 use common::Bot;
@@ -21,7 +21,7 @@ fn ex() -> T<'static> {
 fn server(world: &Path, mods: Option<&Path>, port: u16) -> mc189_isrv::Handle {
     let mut o = mc189_isrv::Options::new(world);
     o.create = Some(mc189_isrv::NewWorld { name: "v5".into(), seed: 5, game_mode: 1, hardcore: false, cheats: true, generator: "flat".into(), generator_options: String::new(), map_features: false, difficulty: 1 });
-    o.port = port;
+    o.port = port; // ---- isplug2 ---- 부르는 쪽이 0 (빈 포트를 OS 가 고른다 — 고정 포트 충돌)
     o.view_distance = 2;
     o.work_threads = 1;
     o.login_ticks = 200;
@@ -79,7 +79,7 @@ fn 빈_등록_모드로_멀티_접속하면_등록표가_청크보다_먼저() {
     let d = base("join");
     let mods = d.join("mods");
     put(&mods, "ex.wasm", &ex());
-    let h = server(&d.join("w"), Some(&mods), 25990);
+    let h = server(&d.join("w"), Some(&mods), 0);
     let mut b = Bot::join(h.port, "tester");
     assert!(b.until(5.0, |b| hello(b).is_some()), "Hello 가 안 왔다");
     let hl = hello(&b).unwrap();
@@ -110,7 +110,7 @@ fn 등록_해시가_다르면_끊는다() {
     let d = base("mismatch");
     let mods = d.join("mods");
     put(&mods, "ex.wasm", &ex());
-    let h = server(&d.join("w"), Some(&mods), 25991);
+    let h = server(&d.join("w"), Some(&mods), 0);
     let mut b = Bot::join(h.port, "tester");
     assert!(b.until(5.0, |b| hello(b).is_some()));
     register(&mut b);
@@ -129,7 +129,7 @@ fn 바닐라_클라는_refuse_로_끊고_v5_없는_서버는_그대로() {
     let d = base("vanilla");
     let mods = d.join("mods");
     put(&mods, "ex.wasm", &ex());
-    let h = server(&d.join("w"), Some(&mods), 25992);
+    let h = server(&d.join("w"), Some(&mods), 0);
     // 바닐라 클라: MC|Brand vanilla 만 보내고 REGISTER 을 모른다
     let mut b = Bot::join(h.port, "vanilla");
     let mut brand = Out::id(0x17);
@@ -144,7 +144,7 @@ fn 바닐라_클라는_refuse_로_끊고_v5_없는_서버는_그대로() {
     let mods2 = d.join("mods2");
     std::fs::create_dir_all(&mods2).unwrap();
     std::fs::write(mods2.join("old.wasm"), wat::parse_str(r#"(module (memory (export "memory") 1) (func (export "mc_abi") (result i32) i32.const 1) (func (export "mc_alloc") (param i32) (result i32) i32.const 0) (func (export "mc_init")) (@custom "mc189-mod" "{\"id\":\"old\"}"))"#).unwrap()).unwrap();
-    let h = server(&d.join("w2"), Some(&mods2), 25992);
+    let h = server(&d.join("w2"), Some(&mods2), 0);
     let mut b = Bot::join(h.port, "vanilla");
     assert!(b.until(8.0, |b| chunks(b) > 0));
     assert!(hello(&b).is_none() && kicked(&b).is_none());
@@ -161,7 +161,7 @@ fn 서명_없는_모드_받기와_거절() {
     let d = base("fetch");
     let mods = d.join("mods");
     let bytes = put(&mods, "ex.wasm", &ex());
-    let h = server(&d.join("w"), Some(&mods), 25993);
+    let h = server(&d.join("w"), Some(&mods), 0);
     let mut b = Bot::join(h.port, "tester");
     assert!(b.until(5.0, |b| hello(b).is_some()));
     let hl = hello(&b).unwrap();
@@ -221,12 +221,12 @@ fn 모드를_빼고_다시_넣어도_번호와_블록이_남는다() {
     std::fs::create_dir_all(&empty).unwrap();
     put(&other, "zz.wasm", &T { id: "zz", blocks: &["x"], ..Default::default() });
     // 1) 모드 있음: 번호 붙이기
-    server(&world, Some(&mods), 25994).stop();
+    server(&world, Some(&mods), 0).stop();
     assert_eq!(registry(&world), vec![("ex:ore".to_string(), 512), ("ex:gem".to_string(), 4096)]);
     // 세계에 ex:ore(512) 블록 하나 (meta 3)
     assert_eq!(poke(&world, true, Some(512 << 4 | 3)), 512 << 4 | 3);
     // 2) 모드 빠짐: 번호표는 그대로(자리표시), 청크의 칸도 그대로 (예전처럼 공기로 지우지 않는다)
-    let h = server(&world, Some(&empty), 25994);
+    let h = server(&world, Some(&empty), 0);
     let mut b = Bot::join(h.port, "tester");
     // 클라에 보일 v5 모드가 없으니 접속 절차 없이 청크가 온다 — 칸은 번호 그대로
     assert!(b.until(8.0, |b| b.block(1, 100, 1).is_some()));
@@ -236,11 +236,11 @@ fn 모드를_빼고_다시_넣어도_번호와_블록이_남는다() {
     assert_eq!(registry(&world), vec![("ex:ore".to_string(), 512), ("ex:gem".to_string(), 4096)]);
     assert_eq!(poke(&world, true, None), 512 << 4 | 3);
     // 3) 다른 모드만: 새 이름은 빈 번호 257, ex 번호는 지켜진다
-    server(&world, Some(&other), 25994).stop();
+    server(&world, Some(&other), 0).stop();
     assert_eq!(registry(&world), vec![("ex:ore".to_string(), 512), ("zz:x".to_string(), 513), ("ex:gem".to_string(), 4096)]);
     assert_eq!(poke(&world, true, None), 512 << 4 | 3);
     // 4) ex 를 다시 넣으면 같은 번호로 살아난다 (Hello 에 missing 아님)
-    let h = server(&world, Some(&mods), 25994);
+    let h = server(&world, Some(&mods), 0);
     let mut b = Bot::join(h.port, "tester");
     assert!(b.until(5.0, |b| hello(b).is_some()));
     let hl = hello(&b).unwrap();
@@ -267,7 +267,7 @@ fn 트랩과_무한루프_모드가_서버를_안_멈춘다() {
     put(&mods, "a_trap.wasm", &T { id: "a_trap", blocks: &["t"], server_tick: Some("unreachable"), ..Default::default() });
     put(&mods, "b_loop.wasm", &T { id: "b_loop", blocks: &["l"], server_tick: Some("(loop $l (br $l))"), ..Default::default() });
     put(&mods, "c_ok.wasm", &ex());
-    let h = server(&d.join("w"), Some(&mods), 25995);
+    let h = server(&d.join("w"), Some(&mods), 0);
     let t0 = h.ticks();
     std::thread::sleep(std::time::Duration::from_millis(1500));
     let n = h.ticks() - t0;
@@ -293,7 +293,7 @@ fn 옛_규칙_세계의_432번_블록은_512로_옮겨진다() {
     let d = base("moved");
     let (mods, world) = (d.join("mods"), d.join("w"));
     put(&mods, "ex.wasm", &ex());
-    server(&world, Some(&mods), 25989).stop();
+    server(&world, Some(&mods), 0).stop();
     // 옛 세계 흉내: 번호표를 432 로 되돌리고 청크에 432 칸
     let mut l = mc189_isrv::level::Level::load(&world).unwrap();
     let mut g = l.data.compound("Gesshoku").cloned().unwrap();
@@ -305,7 +305,7 @@ fn 옛_규칙_세계의_432번_블록은_512로_옮겨진다() {
     assert_eq!(registry(&world), vec![("ex:ore".to_string(), 432), ("ex:gem".to_string(), 4096)]);
     assert_eq!(poke(&world, true, Some(432 << 4 | 3)), 432 << 4 | 3);
     // 새 서버로 열기: 접속한 클라는 512 를 받는다
-    let h = server(&world, Some(&mods), 25989);
+    let h = server(&world, Some(&mods), 0);
     let mut b = Bot::join(h.port, "tester");
     assert!(b.until(5.0, |b| hello(b).is_some()));
     let hl = hello(&b).unwrap();
@@ -324,7 +324,7 @@ fn 옛_규칙_세계의_432번_블록은_512로_옮겨진다() {
     // 저장된 청크는 이제 512 (옮김 표 없이 읽어도)
     assert_eq!(poke(&world, true, None), 512 << 4 | 3);
     // 한 번 더 열어도 번호·칸 그대로
-    server(&world, Some(&mods), 25989).stop();
+    server(&world, Some(&mods), 0).stop();
     assert_eq!(registry(&world), vec![("ex:ore".to_string(), 512), ("ex:gem".to_string(), 4096)]);
     assert_eq!(poke(&world, true, None), 512 << 4 | 3);
     let _ = std::fs::remove_dir_all(&d);

@@ -43,7 +43,16 @@ pub mod kind {
     pub const CMD_RUN: i32 = 23;
     pub const CMD_COMPLETE: i32 = 24;
     pub const NET_RECV: i32 = 25;
-    pub const MAX: i32 = 25;
+    /// ---- animlib ---- 대상 하나에게만: 내가 튼 클립의 키프레임 사건 시각이 지남 [eid, 칸, 재생 시각, 종류(0 timeline·1 sound·2 particle)] data=사건 이름
+    pub const ANIM_EVENT: i32 = 26;
+    /// ---- isplug ---- 대상 하나에게만 (서버 플러그인): 스케줄러 작업 때가 됨 [작업 번호, 꼬리표] (src/plugin)
+    pub const TASK: i32 = 27;
+    /// ---- isplug2 ---- 대상 하나에게만 (서버 플러그인): 쓰는 서비스가 생김·사라짐·바뀜 [상태 1·0·2] data=서비스 이름 (src/plugin/svc.rs)
+    pub const SERVICE: i32 = 28;
+    /// ---- EK-08 ---- 세계 저장 직전 [flush 0·1] (POST 만, 구독). 여기서 `mc_store` 에 쓴 값은 이 저장에 같이 들어간다
+    pub const WORLD_SAVE: i32 = 29;
+    /// 구독 마스크가 보는 가장 큰 번호 (23..=28 은 대상 하나에게만 가는 종류라 구독되지 않는다)
+    pub const MAX: i32 = 29;
 }
 
 /// 단계 (subscribe 의 phases 는 비트 합)
@@ -67,7 +76,7 @@ pub fn kind_cap_us(k: i32) -> u64 {
 
 /// 이 종류에 PRE 단계가 있나 (막을 수 있나)
 pub fn has_pre(k: i32) -> bool {
-    !matches!(k, kind::JOIN | kind::QUIT | kind::ENTITY_DEATH | kind::CHUNK_LOAD | kind::CHUNK_POPULATE | kind::TICK_START | kind::TICK_END | kind::NET_RECV)
+    !matches!(k, kind::JOIN | kind::QUIT | kind::ENTITY_DEATH | kind::CHUNK_LOAD | kind::CHUNK_POPULATE | kind::TICK_START | kind::TICK_END | kind::NET_RECV | kind::ANIM_EVENT | kind::WORLD_SAVE)
 }
 
 /// 사건 하나
@@ -91,6 +100,8 @@ pub struct Event {
     pub suggest: Vec<String>,
     /// 대상 하나 (실행기 모드 순번) — CMD_RUN 등
     pub target: Option<usize>,
+    /// ---- isplug2 ---- 서버 플러그인 구독자에게만 (콘솔 COMMAND — 모드는 eid 를 플레이어로 믿는다)
+    pub plugins_only: bool,
 }
 
 impl Event {
@@ -205,6 +216,10 @@ pub struct ModCmd {
     pub local: i32,
     /// 필요한 op 단계 (0 = 누구나)
     pub perm: i32,
+    /// ---- isplug ---- 플러그인 명령의 권한 노드 (src/plugin/perms.rs) · 거절 글 · 플러그인 명령인가 (콘솔에서도 부름)
+    pub node: Option<String>,
+    pub deny: Option<String>,
+    pub plugin: bool,
 }
 
 /// 서버 쪽 버스 상태 (`V5.v6`)
@@ -287,16 +302,27 @@ fn deliver(srv: &mut Server, mut ev: Event) -> Event {
     v.busy = true;
     let order: Vec<usize> = match ev.target {
         Some(mi) => vec![mi],
-        None => runner.subscribers(ev.kind, ev.phase),
+        None => runner.subscribers(ev.kind, ev.phase).into_iter().filter(|&mi| !ev.plugins_only || runner.mods[mi].plugin.is_some()).collect(),
     };
     let ptr = srv as *mut Server as usize;
     for mi in order {
         let k = ev.kind;
         let ph = ev.phase;
+        // ---- isplug ---- 플러그인 MONITOR 구독자는 보기만 (막기·고치기 잠금, 끝나면 그대로 돌려놓음)
+        let lock = ev.target.is_none() && runner.monitor(mi, k);
+        let saved = (ev.cancellable, ev.cancelled, ev.num_mut, ev.data_mut, ev.list_mut);
+        if lock {
+            ev.cancellable = false;
+            ev.num_mut = 0;
+            ev.data_mut = false;
+            ev.list_mut = false;
+        }
         CUR.with(|c| *c.borrow_mut() = Some(std::mem::take(&mut ev)));
         let r = runner.call_event(ptr, mi, k, ph);
         ev = CUR.with(|c| c.borrow_mut().take()).unwrap_or_default();
-        if r == 1 && ev.cancellable {
+        if lock {
+            (ev.cancellable, ev.cancelled, ev.num_mut, ev.data_mut, ev.list_mut) = saved;
+        } else if r == 1 && ev.cancellable {
             ev.cancelled = true;
         }
     }
@@ -329,7 +355,7 @@ pub fn drain(srv: &mut Server) {
             eprintln!("[isrv] v6 사건 사슬이 {PENDING_MAX} 개를 넘음 — 남은 {left} 개를 버림");
             return;
         }
-        if v.v6.wants(ev.kind, ev.phase) {
+        if ev.target.is_some() || v.v6.wants(ev.kind, ev.phase) {
             deliver(srv, ev);
         }
     }
@@ -366,6 +392,13 @@ pub fn tick_start(srv: &mut Server) {
     if wants(srv, kind::TICK_START, POST) {
         let t = srv.tick as f64;
         fire(srv, Event::post(kind::TICK_START, vec![t]));
+    }
+}
+
+/// 세계 저장 직전 (Server::save_all_inner 맨 앞 — 모드 저장소를 쓰기 전)
+pub fn world_save(srv: &mut Server, flush: bool) {
+    if wants(srv, kind::WORLD_SAVE, POST) {
+        fire(srv, Event::post(kind::WORLD_SAVE, vec![flush as u8 as f64]));
     }
 }
 
@@ -617,11 +650,27 @@ pub fn on_command(srv: &mut Server, i: usize, line: &str) -> bool {
         }
     }
     let name = line.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+    // ---- isplug ---- /plugins · /plugin (플러그인 폴더를 준 서버만, src/plugin)
+    #[cfg(feature = "mods")]
+    if crate::plugin::builtin(srv, Some(i), line) {
+        return true;
+    }
     let Some(c) = srv.v5.as_ref().and_then(|v| v.v6.cmds.iter().find(|c| c.name == name).cloned()) else { return false };
     // 정품 j.a: 권한이 모자라면 commands.generic.permission (빨강)
     if c.perm > 0 && crate::cmd_perm::op_level(srv, i) < c.perm {
         crate::cmd::send_json(srv, i, r#"{"translate":"commands.generic.permission","color":"red"}"#);
         return true;
+    }
+    // ---- isplug ---- 플러그인 명령의 권한 노드
+    #[cfg(feature = "mods")]
+    if let Some(n) = &c.node {
+        if !crate::plugin::has_perm(srv, Some(i), n) {
+            match &c.deny {
+                Some(d) => crate::cmd::send_json(srv, i, &serde_json::json!({"text": d, "color": "red"}).to_string()),
+                None => crate::cmd::send_json(srv, i, r#"{"translate":"commands.generic.permission","color":"red"}"#),
+            }
+            return true;
+        }
     }
     let args = line.split_once(' ').map(|(_, r)| r.trim()).unwrap_or("").to_string();
     let mut ev = Event::new(kind::CMD_RUN, POST, vec![eid as f64, c.local as f64]).with_data(args);
@@ -636,6 +685,11 @@ pub fn on_command(srv: &mut Server, i: usize, line: &str) -> bool {
 /// C14 탭 완성: 첫 낱말이면 모드 명령 이름을 더하고, 모드 명령의 인수면 그 모드의 답으로
 pub fn complete(srv: &mut Server, i: usize, text: &str, list: &mut Vec<String>) {
     let Some(rest) = text.strip_prefix('/') else { return };
+    // ---- isplug ---- /plugins · /plugin 이름·하위 명령·플러그인 이름
+    #[cfg(feature = "mods")]
+    if crate::plugin::complete(srv, i, rest, list) {
+        return;
+    }
     let cmds = match srv.v5.as_ref() {
         Some(v) if !v.v6.cmds.is_empty() => v.v6.cmds.clone(),
         _ => return,
@@ -644,14 +698,14 @@ pub fn complete(srv: &mut Server, i: usize, text: &str, list: &mut Vec<String>) 
     match rest.split_once(' ') {
         None => {
             let low = rest.to_ascii_lowercase();
-            for c in cmds.iter().filter(|c| c.name.starts_with(&low) && (c.perm <= 0 || lvl >= c.perm)) {
+            for c in cmds.iter().filter(|c| c.name.starts_with(&low) && (c.perm <= 0 || lvl >= c.perm) && node_ok(srv, i, c)) {
                 list.push(format!("/{}", c.name));
             }
             list.sort();
         }
         Some((name, _)) => {
             let Some(c) = cmds.iter().find(|c| c.name == name.to_ascii_lowercase()) else { return };
-            if c.perm > 0 && lvl < c.perm {
+            if (c.perm > 0 && lvl < c.perm) || !node_ok(srv, i, c) {
                 return;
             }
             let eid = srv.players[i].eid;
@@ -661,6 +715,16 @@ pub fn complete(srv: &mut Server, i: usize, text: &str, list: &mut Vec<String>) 
             *list = ev.suggest;
         }
     }
+}
+
+/// ---- isplug ---- 탭 완성에서 권한 노드가 모자란 플러그인 명령은 안 보인다
+fn node_ok(srv: &Server, i: usize, c: &ModCmd) -> bool {
+    #[cfg(feature = "mods")]
+    if let Some(n) = &c.node {
+        return crate::plugin::has_perm(srv, Some(i), n);
+    }
+    let _ = (srv, i, c);
+    true
 }
 
 // ------------------------------------------------------------------ mc_net (gesshoku:net)

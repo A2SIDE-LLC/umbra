@@ -340,12 +340,30 @@ pub fn retrieve(srv: &mut Server, i: usize) -> i32 {
         let dy = py - h.y;
         let dz = pz - h.z;
         let d = (dx * dx + dy * dy + dz * dz).sqrt();
+        if crate::ver::current().v19() {
+            // ---- fix12s-mob ---- 1.12 acf.j(): 전리품 표 gameplay/fishing (행운 = 바다의 행운 + generic.luck), 아이템마다
+            // 속도 y = dy×0.1 + sqrt(거리)×0.08 (rk.a(float) 를 거리에 한 번 더) → 경험치 구슬 rand(6)+1 → 물고기면 stat.fishCaught
+            let held = srv.players[i].inv.held_item().cloned();
+            let luck = enchant::level(held.as_ref(), LUCK_OF_THE_SEA) as f32 + crate::v1122::fish12::player_luck(srv, i);
+            for item in crate::v1122::fish12::loot(&mut h.rng, luck) {
+                let fish = matches!(item.id, 349 | 350);
+                let dist = (d as f32).sqrt() as f64;
+                entity::spawn_item_motion(srv, h.x, h.y, h.z, item, dx * 0.1, dy * 0.1 + dist * 0.08, dz * 0.1);
+                let xp = h.rng.next_int_n(6) + 1;
+                crate::xp::spawn_orb(srv, px, py + 0.5, pz + 0.5, xp);
+                if fish {
+                    srv.add_stat(i, "stat.fishCaught", 1);
+                }
+            }
+            ret = 1;
+        } else {
         let item = result(srv, &mut h.rng, i);
         entity::spawn_item_motion(srv, h.x, h.y, h.z, item, dx * 0.1, dy * 0.1 + d * 0.08, dz * 0.1);
         // pp EntityXPOrb(플레이어 자리, rand(6)+1)
         let xp = h.rng.next_int_n(6) + 1;
         crate::xp::spawn_orb(srv, px, py + 0.5, pz + 0.5, xp);
         ret = 1;
+        }
     } else if h.in_ground {
         ret = 2;
     }

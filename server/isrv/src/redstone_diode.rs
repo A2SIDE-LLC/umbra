@@ -52,7 +52,10 @@ pub fn side_signal(srv: &Server, x: i32, y: i32, z: i32, m: u16) -> i32 {
             continue;
         }
         // 옆 블록이 이 다이오드 쪽(반대 방향)으로 내는 전력 (agd.c: 가루는 세기, 나머지는 strong)
-        let v = if s >> 4 == 55 {
+        // ---- bug1165 ---- 1.16 bvy DiodeBlock.getAlternateSignal: 레드스톤 블록은 15 (1.8 agd.c 는 strong 0 이라 0)
+        let v = if s >> 4 == 152 && crate::flat::on() {
+            15
+        } else if s >> 4 == 55 {
             (s & 15) as i32
         } else {
             rp::strong_power_from(srv, nx, ny, nz, s, rp::opposite(side))
@@ -330,6 +333,10 @@ pub fn notify_comparators(srv: &mut Server, p: (i32, i32, i32)) {
 
 /// 비교기 값을 내는 블록 (afh.O hasComparatorInputOverride)
 pub fn has_override(id: u16) -> bool {
+    // ---- bug1165 ---- 1.16.5 모드 확장 블록 (퇴비통·벌집·리스폰 정박기·훈연기·용광로)
+    if id >= crate::flat::EXT_FIRST && crate::flat::on() {
+        return crate::flat::redstone::has_analog(id);
+    }
     // ---- mods v5 3단계 ---- 정의 comparator
     if id >= crate::v5::block::BLOCK_FIRST {
         return crate::v5::logic::comparator_source(id);
@@ -340,6 +347,10 @@ pub fn has_override(id: u16) -> bool {
 /// afh.l getComparatorInputOverride
 pub fn override_value(srv: &Server, x: i32, y: i32, z: i32) -> i32 {
     let id = state_at(srv, x, y, z) >> 4;
+    // ---- bug1165 ----
+    if id >= crate::flat::EXT_FIRST && crate::flat::on() {
+        return crate::flat::redstone::analog(srv, x, y, z);
+    }
     match id {
         // afw BlockCommandBlock: SuccessCount
         137 | 210 | 211 => crate::commandblock::comparator(srv, x, y, z),

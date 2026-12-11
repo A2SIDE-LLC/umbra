@@ -20,6 +20,10 @@ pub struct Target {
 pub fn inventory_at(srv: &mut Server, x: i32, y: i32, z: i32) -> Option<Target> {
     let p = (x, y, z);
     let kind = tiles::ensure(srv, p)?;
+    // ---- blk1165 ---- 독서대 cdb·모닥불 ccm 은 Container 가 아님 (Clearable 만) — 호퍼가 못 봄
+    if matches!(kind, TKind::Lectern | TKind::Campfire) {
+        return None;
+    }
     if kind == TKind::Chest {
         let parts = crate::container::chest_parts(srv, p)?;
         let slots = parts.iter().flat_map(|q| (0..27).map(move |k| (*q, k))).collect();
@@ -34,7 +38,10 @@ pub(crate) fn face_slots(t: &Target, side: Side) -> Vec<usize> {
         (TKind::Furnace, Some(0)) => vec![2, 1],
         (TKind::Furnace, Some(1)) => vec![0],
         (TKind::Furnace, Some(_)) => vec![1],
+        // ---- fix12s-core ---- 1.12 avk.a(fa): 위 {3} · 아래 {0,1,2,3} · 옆 {0,1,2,4}
         (TKind::Brewing, Some(1)) => vec![3],
+        (TKind::Brewing, Some(0)) if crate::ver::current().v19() => vec![0, 1, 2, 3],
+        (TKind::Brewing, Some(_)) if crate::ver::current().v19() => vec![0, 1, 2, 4],
         (TKind::Brewing, Some(_)) => vec![0, 1, 2],
         // ---- mods v6 컨테이너 ---- 정의 faces (ISidedInventory.getSlotsForFace), 없으면 모든 칸
         (TKind::V5(_), _) => match t.kind.v5_inv() {
@@ -53,6 +60,8 @@ fn valid_for(t: &Target, k: usize, it: &Item) -> bool {
             1 => craft::burn_time(Some(it)) > 0 || it.id == 325,
             _ => true,
         },
+        // ---- fix12s-core ---- 1.12 avk.b(int, aip): 병 칸은 비었을 때만
+        TKind::Brewing if crate::ver::current().v19() => crate::brewing::valid12(k, it, tget(t, k).is_none()),
         TKind::Brewing => {
             if k == 3 {
                 crate::potion::ingredient(it).is_some()
@@ -79,6 +88,10 @@ pub(crate) fn can_extract(t: &Target, k: usize, it: &Item, side: Side) -> bool {
     // ---- mods v6 컨테이너 ---- 칸 규칙 extract
     if let TKind::V5(_) = t.kind {
         return t.kind.v5_inv().is_some_and(|d| d.inventory.as_ref().is_some_and(|i| i.rules.get(k).is_some_and(|r| r.extract)));
+    }
+    // ---- fix12s-core ---- 1.12 avk.b(int, aip, fa): 재료 칸(3)에선 유리병만 뺀다 (드래곤 숨의 남은 병)
+    if t.kind == TKind::Brewing && k == 3 && crate::ver::current().v19() {
+        return it.id == crate::brewing::GLASS_BOTTLE;
     }
     if t.kind == TKind::Furnace && side == Some(0) && k == 1 {
         return it.id == 326 || it.id == 325;

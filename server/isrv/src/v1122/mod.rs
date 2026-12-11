@@ -8,6 +8,7 @@
 //! 모드 v5/v6 서버 쪽은 1.8.9 번호·이름을 그대로 본다 (와이어 바깥에서만 바뀜).
 
 pub mod adv_table;
+pub mod arrow12;
 pub mod advance;
 pub mod block_tick;
 pub mod blocks;
@@ -16,14 +17,28 @@ mod blocks_tests;
 pub mod chunk;
 pub mod combat;
 pub mod elytra;
+pub mod endfight;
+pub mod fish12;
 pub mod boat;
 pub mod bossbar;
 pub mod hand;
 pub mod item;
 pub mod meta;
 pub mod names;
+pub mod function;
+#[cfg(test)]
+mod misc12_tests;
+#[cfg(test)]
+mod fix12s_tests;
 pub mod proj;
+pub mod cloud;
+pub mod dragon12;
+pub mod recipe;
 pub mod shield;
+pub mod spawn12;
+pub mod loot12;
+pub mod structblock;
+pub mod structgen;
 pub mod sound;
 pub mod tables;
 pub mod wire;

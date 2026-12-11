@@ -40,7 +40,8 @@ fn name_ok(n: &[u8]) -> bool {
 }
 
 pub fn link(l: &mut Linker<SState>) {
-    l.func_wrap(M, "get", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32| -> i32 {
+    use crate::v5::hosttrace::HostLink;
+    l.host(M, "get", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         if !loaded(srv, x, y, z) {
             return -1;
@@ -48,7 +49,7 @@ pub fn link(l: &mut Linker<SState>) {
         srv.world.get(x, y, z) as i32
     })
     .unwrap();
-    l.func_wrap(M, "set", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, state: i32| -> i32 {
+    l.host(M, "set", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, state: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         if !loaded(srv, x, y, z) || !(0..65536).contains(&state) || !valid_state(state as u16) {
             return -1;
@@ -58,7 +59,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // setBlockState(…, 2): 클라에는 보내고 이웃에는 안 알림 (breakBlock·onBlockAdded 는 부름 — 정품 Chunk.setBlockState)
-    l.func_wrap(M, "set_quiet", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, state: i32| -> i32 {
+    l.host(M, "set_quiet", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, state: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         if !loaded(srv, x, y, z) || !(0..65536).contains(&state) || !valid_state(state as u16) {
             return -1;
@@ -68,7 +69,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // adm.a(cj, afh, int, int) updateBlockTick: 그 칸 지금 블록으로 (때 = 지금 + delay, 우선순위 작을수록 먼저)
-    l.func_wrap(M, "schedule", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, delay: i32, prio: i32| -> i32 {
+    l.host(M, "schedule", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, delay: i32, prio: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         if !loaded(srv, x, y, z) || !(0..=1_000_000).contains(&delay) {
             return -1;
@@ -82,13 +83,13 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // adm.z(cj) isBlockPowered
-    l.func_wrap(M, "powered", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32| -> i32 {
+    l.host(M, "powered", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         crate::redstone_power::is_block_powered(srv, x, y, z) as i32
     })
     .unwrap();
     // adm.A(cj) isBlockIndirectlyGettingPowered: 여섯 면 getRedstonePower 의 최대 (15 면 바로)
-    l.func_wrap(M, "power_in", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32| -> i32 {
+    l.host(M, "power_in", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         let mut best = 0;
         for (k, (dx, dy, dz)) in crate::redstone_power::F6.iter().enumerate() {
@@ -101,7 +102,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // adm.c(pos.offset(side), side) getRedstonePower — side = 이 칸 → 내는 칸 방향 (정품 cq)
-    l.func_wrap(M, "side_power", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, side: i32| -> i32 {
+    l.host(M, "side_power", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, side: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         if !(0..6).contains(&side) {
             return -1;
@@ -110,7 +111,7 @@ pub fn link(l: &mut Linker<SState>) {
         crate::redstone_power::redstone_power(srv, x + dx, y + dy, z + dz, crate::redstone_power::opposite(side as u8))
     })
     .unwrap();
-    l.func_wrap(M, "power_out", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, weak: i32, strong: i32, mask: i32| -> i32 {
+    l.host(M, "power_out", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, weak: i32, strong: i32, mask: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         if !loaded(srv, x, y, z) {
             return -1;
@@ -118,7 +119,7 @@ pub fn link(l: &mut Linker<SState>) {
         if super::logic::power_out(srv, x, y, z, weak.clamp(0, 15) as u8, strong.clamp(0, 15) as u8, (mask & 0x3F) as u8) { 0 } else { -1 }
     })
     .unwrap();
-    l.func_wrap(M, "comparator_out", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, v: i32| -> i32 {
+    l.host(M, "comparator_out", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, v: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         if !loaded(srv, x, y, z) {
             return -1;
@@ -127,7 +128,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // 타일 엔티티 모드 바이트: 돌려주는 값 = 전체 길이 (모자라면 앞부분만), 없으면 -1
-    l.func_wrap(M, "te_get", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, p: i32, cap: i32| -> i32 {
+    l.host(M, "te_get", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, p: i32, cap: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         let Some(d) = super::logic::te_data(srv, x, y, z) else { return -1 };
         let Some((mem, _)) = mem_of(&mut c) else { return -1 };
@@ -138,7 +139,7 @@ pub fn link(l: &mut Linker<SState>) {
         d.len() as i32
     })
     .unwrap();
-    l.func_wrap(M, "te_set", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, p: i32, n: i32| -> i32 {
+    l.host(M, "te_set", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, p: i32, n: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         let Some((mem, _)) = mem_of(&mut c) else { return -1 };
         let Some(d) = slice(mem, p, n).filter(|d| d.len() <= super::logic::TE_DATA_MAX).map(|d| d.to_vec()) else { return -1 };
@@ -154,7 +155,7 @@ pub fn link(l: &mut Linker<SState>) {
         }
     })
     .unwrap();
-    l.func_wrap(M, "te_sync", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, p: i32, n: i32| -> i32 {
+    l.host(M, "te_sync", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, p: i32, n: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         let Some((mem, _)) = mem_of(&mut c) else { return -1 };
         let Some(d) = slice(mem, p, n).filter(|d| d.len() <= super::logic::TE_CLIENT_MAX).map(|d| d.to_vec()) else { return -1 };
@@ -165,7 +166,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // adm.a(x,y,z, 이름, vol, pitch) playSoundEffect → S29 (mob::sound)
-    l.func_wrap(M, "sound", |mut c: Caller<'_, SState>, x: f32, y: f32, z: f32, np: i32, nl: i32, vol: f32, pitch: f32| -> i32 {
+    l.host(M, "sound", |mut c: Caller<'_, SState>, x: f32, y: f32, z: f32, np: i32, nl: i32, vol: f32, pitch: f32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         let Some((mem, _)) = mem_of(&mut c) else { return -1 };
         let Some(name) = slice(mem, np, nl).filter(|n| name_ok(n)).map(|n| String::from_utf8_lossy(n).into_owned()) else { return -1 };
@@ -177,7 +178,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // le.a(cy, …) spawnParticle → S2A (덧붙는 자료가 있는 iconcrack·blockcrack·blockdust(36..38)는 안 받음). 256 거리² 안 플레이어
-    l.func_wrap(M, "particle", |mut c: Caller<'_, SState>, id: i32, x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32, speed: f32, count: i32| -> i32 {
+    l.host(M, "particle", |mut c: Caller<'_, SState>, id: i32, x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32, speed: f32, count: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         if !(0..=41).contains(&id) || (36..=38).contains(&id) || !(0..=1000).contains(&count) || ![x, y, z, dx, dy, dz, speed].iter().all(|v| v.is_finite()) {
             return -1;
@@ -194,7 +195,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // afh.a(adm, cj, zx) spawnAsEntity
-    l.func_wrap(M, "drop_item", |mut c: Caller<'_, SState>, x: f32, y: f32, z: f32, item: i32, count: i32, meta: i32| -> i32 {
+    l.host(M, "drop_item", |mut c: Caller<'_, SState>, x: f32, y: f32, z: f32, item: i32, count: i32, meta: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         if !(1..=64).contains(&count) || !(0..=32767).contains(&meta) || crate::block::item(item).is_none() || ![x, y, z].iter().all(|v| v.is_finite()) {
             return -1;
@@ -207,7 +208,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // adm.b(cj, true) destroyBlock — 2001 효과 + 떨굼 (못 부수는 블록은 -1)
-    l.func_wrap(M, "break_block", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, drop: i32| -> i32 {
+    l.host(M, "break_block", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, drop: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         if !loaded(srv, x, y, z) {
             return -1;
@@ -224,7 +225,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // 엔티티 정보 (제한적): ptr 에 32바이트 LE = 종류 i32 (1 플레이어 2 몹 3 아이템·떨어지는 블록), 0, x·y·z f64
-    l.func_wrap(M, "entity", |mut c: Caller<'_, SState>, eid: i32, p: i32| -> i32 {
+    l.host(M, "entity", |mut c: Caller<'_, SState>, eid: i32, p: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         let found = srv
             .players
@@ -246,7 +247,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // 세계 난수 (정품 블록이 쓰는 World.rand 자리 — isrv 무작위 틱과 같은 난수)
-    l.func_wrap(M, "rand", |mut c: Caller<'_, SState>, n: i32| -> i32 {
+    l.host(M, "rand", |mut c: Caller<'_, SState>, n: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         if n <= 0 {
             return -1;
@@ -255,14 +256,14 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // 이 모드 블록 이름 → 이 세계 번호 (상태 raw = 번호 << 4 | meta). 훅 밖(mc_server_init 등)에서도 된다
-    l.func_wrap(M, "num", |mut c: Caller<'_, SState>, p: i32, n: i32| -> i32 {
+    l.host(M, "num", |mut c: Caller<'_, SState>, p: i32, n: i32| -> i32 {
         let Some((mem, st)) = mem_of(&mut c) else { return -1 };
         let Some(name) = slice(mem, p, n).and_then(|b| std::str::from_utf8(b).ok()) else { return -1 };
         let full = format!("{}:{name}", st.id);
         super::block::with(|s| s.num(&full)).map(|n| n as i32).unwrap_or(-1)
     })
     .unwrap();
-    l.func_wrap(M, "time", |mut c: Caller<'_, SState>| -> i64 {
+    l.host(M, "time", |mut c: Caller<'_, SState>| -> i64 {
         let Some(srv) = server(&mut c) else { return -1 };
         srv.world.time as i64
     })

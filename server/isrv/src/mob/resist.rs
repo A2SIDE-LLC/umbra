@@ -35,3 +35,15 @@ pub const RESIST: [f32; 256] = [
     0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
     0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
 ];
+
+/// ---- engfix ---- afh.a(pk) getExplosionResistance 를 블록 번호로: 정품 0..255 는 [`RESIST`], 번호 256 이상 v5 모드 블록은
+/// 정의 `resistance`(정품 afh.x blockResistance 와 같은 값 — 돌 30, 기본 hardness×5) / 5.
+/// 예전 `RESIST[id & 255]` 는 모드 블록마다 엉뚱한 정품 줄을 읽었다 (sandbag 526 → 14 금광석 3.0).
+/// v5 묶음이 없거나 없는 번호면 0 (block::row 의 UNKNOWN 처럼 공기 취급)
+#[inline]
+pub fn explosion_resist(id: u16) -> f32 {
+    if (id as usize) < RESIST.len() {
+        return RESIST[id as usize];
+    }
+    crate::v5::block::def(id).map(|d| d.resistance / 5.0).unwrap_or(0.0)
+}

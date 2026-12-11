@@ -1,6 +1,6 @@
 [package]
 name = "mc189-mod-sdk"
-version = "0.5.0"
+version = "0.5.2"
 edition = "2021"
 rust-version = "1.83"
 description = "月蝕(mc189rs) 모드 SDK — wasm32 모드의 Mod 트레이트·매크로·import 묶음 (ABI v1~v5·v7)"

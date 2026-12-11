@@ -39,6 +39,23 @@ pub(super) fn mix(srv: &mut Server, x: i32, y: i32, z: i32, state: u16) -> bool 
 
 /// ahv.e(adm, cj) triggerLavaMixEffects: random.fizz 0.5, 2.6 + (r−r)·0.8. 연기 8개는 World.spawnParticle 이라 서버에선 아무도 못 받는다
 pub(super) fn mix_effects(srv: &mut Server, x: i32, y: i32, z: i32) {
+    // ---- rest165 ---- 1.16 byb.a / cuz.a(LiquidBlock·LavaFluid fizz): level.levelEvent(1501, 자리, 0) — 클라 1501 이 block.lava.extinguish
+    // (0.5, 2.6 + (r−r)·0.8) 와 large_smoke 8 개를 낸다. 1.8 random.fizz 는 1.16 으로 block.fire.extinguish(1009) 가 돼 이름이 달랐다.
+    // levelEvent 는 64 칸 안 플레이어에게 (PlayerList.broadcast(null, x, y, z, 64, 차원, …))
+    if crate::flat::on() {
+        let mut o = crate::proto::Out::id(0x28);
+        o.i32(1501).pos(x, y, z).i32(0).bool(false);
+        let (cx, cy, cz) = (x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5);
+        for p in &srv.players {
+            if p.joined {
+                let (dx, dy, dz) = (p.x - cx, p.y - cy, p.z - cz);
+                if dx * dx + dy * dy + dz * dz < 64.0 * 64.0 {
+                    p.conn.send_raw(o.0.clone());
+                }
+            }
+        }
+        return;
+    }
     let pitch = crate::enchant::with_rng(|r| 2.6 + (r.next_float() - r.next_float()) * 0.8);
     crate::mob::sound(srv, "random.fizz", x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5, 0.5, pitch);
 }

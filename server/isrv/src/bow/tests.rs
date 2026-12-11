@@ -421,3 +421,176 @@ fn pickup_rules_and_nbt_roundtrip() {
     assert!(ARROWS.with(|v| v.borrow()[0].in_ground));
     let _ = arrow_ids();
 }
+
+// ───────── ---- fix12s-mob ---- 1.12.2 분광·묻은 화살 (ahg · afa · aeu · adk) ─────────
+
+fn srv12(tag: &str) -> Server {
+    let mut srv = test_server(tag, 2);
+    srv.props.ver = crate::ver::SrvVer::V1_12_2;
+    crate::ver::set_current(crate::ver::SrvVer::V1_12_2);
+    crate::mob::living::set_v12(true);
+    srv
+}
+
+fn tipped_item(potion: &str, n: i8) -> Item {
+    let mut it = Item::new(440, n, 0);
+    let mut t = crate::nbt::Compound::new();
+    t.set("Potion", crate::nbt::Tag::Str(potion.into()));
+    it.tag = Some(t);
+    it
+}
+
+/// 1.12 쏘기: 활은 주손 0, 탄약은 호출 쪽이 넣는다
+fn shoot12(srv: &mut Server, i: usize, yaw: f32, pitch: f32, drawn: u64, bow: Item) {
+    srv.players[i].yaw = yaw;
+    srv.players[i].pitch = pitch;
+    srv.players[i].inv.main[0] = Some(bow);
+    srv.players[i].inv.held = 0;
+    srv.tick += drawn + 1;
+    srv.players[i].using = Some(srv.tick - drawn);
+    release(srv, i);
+    srv.players[i].using = None;
+}
+
+fn fly_until_gone(srv: &mut Server) {
+    let mut t = 0;
+    while count() > 0 && t < 30 {
+        tick(srv);
+        t += 1;
+    }
+}
+
+#[test]
+fn v12_offhand_tipped_arrow_poisons_for_an_eighth() {
+    clear_arrows();
+    let mut srv = srv12("v12tip");
+    let k = add_player(&mut srv, "t", 0.5, 4.0, 0.5);
+    srv.players[k].inv.v12 = true;
+    // 보조손 독 화살이 본 칸 보통 화살보다 먼저 (ahg.a(aed))
+    srv.players[k].inv.offhand = Some(tipped_item("minecraft:poison", 2));
+    srv.players[k].inv.main[5] = Some(Item::new(262, 10, 0));
+    let pig = still_mob(&mut srv, Kind::Pig, 0.5, 4.0, 5.5);
+    shoot12(&mut srv, k, 0.0, 8.0, 25, Item::new(261, 1, 0));
+    assert_eq!(srv.players[k].inv.offhand.as_ref().map(|s| s.count), Some(1), "보조손에서 하나");
+    assert_eq!(srv.players[k].inv.main[5].as_ref().map(|s| s.count), Some(10));
+    let (potion, color, pickup) = ARROWS.with(|v| (v.borrow()[0].potion.clone(), v.borrow()[0].color, v.borrow()[0].pickup));
+    assert_eq!((potion.as_str(), pickup), ("poison", 1));
+    assert_ne!(color, -1);
+    fly_until_gone(&mut srv);
+    let m = mob_of(&srv, pig);
+    let e = m.effects.get(&19).expect("독");
+    // 독 900 /8 = 112 (맞은 틱 뒤 몹 틱이 몇 번 줄였을 수 있음)
+    assert!((100..=112).contains(&e.dur) && e.amp == 0, "독 {:?}", e);
+}
+
+#[test]
+fn v12_spectral_glows_and_infinity_does_not_save_it() {
+    clear_arrows();
+    let mut srv = srv12("v12spec");
+    let k = add_player(&mut srv, "t", 0.5, 4.0, 0.5);
+    srv.players[k].inv.v12 = true;
+    srv.players[k].inv.main[3] = Some(Item::new(439, 3, 0));
+    let pig = still_mob(&mut srv, Kind::Pig, 0.5, 4.0, 5.5);
+    let mut bow = Item::new(261, 1, 0);
+    enchant::add(&mut bow, INFINITY, 1);
+    shoot12(&mut srv, k, 0.0, 8.0, 25, bow);
+    assert_eq!(srv.players[k].inv.main[3].as_ref().map(|s| s.count), Some(2), "무한은 분광 화살을 아끼지 않는다");
+    assert!(ARROWS.with(|v| v.borrow()[0].spectral && v.borrow()[0].pickup == 1));
+    fly_until_gone(&mut srv);
+    let m = mob_of(&srv, pig);
+    assert!(m.effects.get(&24).is_some_and(|e| e.dur > 190 && e.dur <= 200), "발광 200");
+    // 무한 + 보통 화살 = 공짜·크리에이티브만 주움
+    let mut bow = Item::new(261, 1, 0);
+    enchant::add(&mut bow, INFINITY, 1);
+    srv.players[k].inv.main[3] = None;
+    srv.players[k].inv.main[4] = Some(Item::new(262, 1, 0));
+    shoot12(&mut srv, k, 180.0, 0.0, 25, bow);
+    assert_eq!(srv.players[k].inv.main[4].as_ref().map(|s| s.count), Some(1));
+    assert!(ARROWS.with(|v| v.borrow().last().unwrap().pickup == 2));
+}
+
+#[test]
+fn v12_tipped_in_ground_clears_custom_and_picks_up_as_440() {
+    clear_arrows();
+    let mut srv = srv12("v12ground");
+    let k = add_player(&mut srv, "t", 30.5, 4.0, 30.5);
+    srv.players[k].inv.v12 = true;
+    let mut a = blank(0.5, 4.6, 0.5, 0.0, -90.0);
+    a.vy = -1.0;
+    a.pickup = 1;
+    crate::v1122::arrow12::add_effect(&mut a, crate::potion::Effect { id: 2, amp: 0, dur: 600, ambient: false, particles: true });
+    spawn(&mut srv, a);
+    for _ in 0..610 {
+        tick(&mut srv);
+    }
+    let (fx, color) = ARROWS.with(|v| (v.borrow()[0].effects.len(), v.borrow()[0].color));
+    assert_eq!((fx, color), (0, -1), "600 틱 뒤 지움");
+    // 효과가 남은 묻은 화살은 440 으로 줍는다
+    let mut b = blank(30.5, 4.6, 30.5, 0.0, -90.0);
+    b.vy = -1.0;
+    b.pickup = 1;
+    crate::v1122::arrow12::from_item(&mut b, &tipped_item("minecraft:swiftness", 1));
+    spawn(&mut srv, b);
+    for _ in 0..12 {
+        tick(&mut srv);
+    }
+    let got = srv.players[k].inv.main.iter().flatten().find(|s| s.id == 440).cloned().expect("440");
+    assert_eq!(got.tag.unwrap().str("Potion"), "minecraft:swiftness");
+}
+
+#[test]
+fn v12_skeleton_offhand_spectral_and_stray_color() {
+    clear_arrows();
+    let mut srv = srv12("v12skel");
+    let _k = add_player(&mut srv, "t", 0.5, 4.0, 8.5);
+    let skel = still_mob(&mut srv, Kind::Skeleton, 0.5, 4.0, 0.5);
+    srv.mobs.list.iter_mut().find(|m| m.eid == skel).unwrap().offhand = Some(Item::new(439, 1, 0));
+    let peid = srv.players[0].eid;
+    mob_shoot(&mut srv, skel, peid, 1.0);
+    assert!(ARROWS.with(|v| v.borrow()[0].spectral), "adk.a(float): 보조손 분광");
+    // S0E 물체 91
+    let pk = ARROWS.with(|v| spawn_packets(&v.borrow()[0]));
+    assert_eq!(pk[0].0[0], 0x0E);
+    assert!(pk[0].0.contains(&91));
+}
+
+#[test]
+fn v12_mob_totem_saves() {
+    let mut srv = srv12("v12mtotem");
+    let z = still_mob(&mut srv, Kind::Pig, 0.5, 4.0, 0.5);
+    srv.mobs.list.iter_mut().find(|m| m.eid == z).unwrap().offhand = Some(Item::new(449, 1, 0));
+    assert!(crate::mob::living::hurt_mob(&mut srv, z, 100.0, crate::mob::living::Source::Fall, None, None));
+    let m = mob_of(&srv, z);
+    assert_eq!(m.health, 1.0);
+    assert!(m.offhand.is_none());
+    assert!(m.effects.contains_key(&10) && m.effects.contains_key(&22));
+    // 공허는 못 막는다
+    {
+        let m = srv.mobs.list.iter_mut().find(|m| m.eid == z).unwrap();
+        m.equipment[0] = Some(Item::new(449, 1, 0));
+        m.hurt_resist = 0;
+    }
+    crate::mob::living::hurt_mob(&mut srv, z, 100.0, crate::mob::living::Source::OutOfWorld, None, None);
+    assert!(srv.mobs.list.iter().find(|m| m.eid == z).is_none_or(|m| m.health <= 0.0));
+}
+
+/// 1.12 db: slot.weapon.offhand 99 · slot.weapon(.mainhand) 98 — 1.8 은 slot.weapon 99 하나 (정품 대조에서 찾음)
+#[test]
+fn v12_replaceitem_offhand_slot() {
+    let mut srv = srv12("ri12");
+    let k = add_player(&mut srv, "t", 0.5, 4.0, 0.5);
+    srv.players[k].inv.v12 = true;
+    let out = crate::cmd::run_at_perm(&mut srv, Some(k), None, "replaceitem entity @p slot.weapon.offhand totem_of_undying", (0.5, 4.0, 0.5));
+    assert!(out[0].contains("commands.replaceitem.success") && out[0].contains("slot.weapon.offhand"), "{out:?}");
+    assert_eq!(srv.players[k].inv.offhand.as_ref().map(|i| i.id), Some(449));
+    srv.players[k].inv.held = 3;
+    let out = crate::cmd::run_at_perm(&mut srv, Some(k), None, "replaceitem entity @p slot.weapon stone", (0.5, 4.0, 0.5));
+    assert!(out[0].contains("commands.replaceitem.success"), "{out:?}");
+    assert_eq!(srv.players[k].inv.main[3].as_ref().map(|i| i.id), Some(1));
+    let z = crate::mob::summon(&mut srv, crate::mob::Kind::Zombie, 2.5, 4.0, 0.5);
+    let out = crate::cmd::run_at_perm(&mut srv, Some(k), None, "replaceitem entity @e[type=zombie] slot.weapon.offhand shield", (0.5, 4.0, 0.5));
+    assert!(out[0].contains("commands.replaceitem.success"), "{out:?}");
+    assert!(srv.mobs.list.iter().find(|m| m.eid == z).unwrap().offhand.as_ref().is_some_and(|i| i.id == 442));
+    crate::ver::set_current(crate::ver::SrvVer::V1_8_9);
+    crate::mob::living::set_v12(false);
+}

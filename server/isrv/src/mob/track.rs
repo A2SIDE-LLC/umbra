@@ -38,6 +38,8 @@ pub struct Tracker {
     pub air_borne: bool,
     /// 마지막으로 알린 효과 (번호 → 세기, 입자) — 정품에 없는 추가 (아래 update 참고)
     effects: std::collections::BTreeMap<i32, (i32, bool)>,
+    /// ---- raid1165 ---- 추적 갱신 횟수 (0 = 생긴 틱) — 1.16.5 속성 인스턴스가 생긴 때 (tables::attrs_created)
+    ticks16: u32,
 }
 
 fn fl(v: f64) -> i32 {
@@ -124,6 +126,18 @@ pub fn write_meta(o: &mut Out, m: &Mob) {
     if invisible {
         flags |= 32;
     }
+    // ---- s1122 ---- 발광(1.12 vb.x): 1.8.9 에 없는 비트 0x04 를 빌려 v1122::meta 가 1.12 비트 0x40 으로 옮긴다
+    if super::effects::has(m, 24) && crate::ver::current().v19() {
+        flags |= 4;
+    }
+    // ---- fix12s-mob ---- 1.12 vp 손 쓰기 (활 당기기 ye): 1.8 꼴 0x10 → v1122::meta 가 손 상태(vp 6 비트 1)로
+    if m.use_ticks.is_some() && crate::ver::current().v19() {
+        flags |= 0x10;
+    }
+    // ---- ai165 ---- 1.16 드라운드 헤엄(bde.aJ setSwimming = 물 길찾기 쓰는 동안): 1.8.9 에 없는 0x80 을 빌림 → v1165::meta 가 1.16 0x10 으로
+    if super::m16::swimming_flag(m) {
+        flags |= 0x80u8 as i8;
+    }
     b(o, 0, flags);
     s(o, 1, m.air as i16);
     st(o, 2, &m.custom_name);
@@ -136,6 +150,11 @@ pub fn write_meta(o: &mut Out, m: &Mob) {
     b(o, 9, m.arrows as i8);
     // ps: 15 NoAI
     b(o, 15, m.no_ai as i8);
+    // ---- rest165 ---- 1.16 월드: aqn.s setAggressive (좀비 갈래·드라운드 팔 들기 — axm ZombieAttackGoal). 1.8 에 없는 30 을 빌림
+    // (v1122::meta 54|57 → 1.12 14 · 200.. 은 그대로 30 → v1165::meta 가 깃발 14 의 0x04 로)
+    if crate::flat::on() && matches!(m.kind, Kind::Zombie | Kind::PigZombie | Kind::M16(super::m16::N16::Drowned)) {
+        b(o, 30, m.aggressive as i8);
+    }
     match &m.x {
         Extra::Zombie { child, kind, profession } => {
             b(o, 12, *child as i8);
@@ -163,6 +182,8 @@ pub fn write_meta(o: &mut Out, m: &Mob) {
             b(o, 18, *screaming as i8);
         }
         Extra::Animal(_) if m.kind.only_1122() => super::m12::write_meta(o, m),
+        // ---- mob1165 ---- 1.16 동물은 나이도 1.16 번호(+8)로 (m16::write_meta)
+        Extra::Animal(_) if matches!(m.kind, Kind::M16(_)) => super::m16::write_meta(o, m),
         Extra::Animal(a) => {
             // ph: 12 나이 (아기 -1, 어른 0/1 — ph.h: b(12, (byte) clamp(age, -1, 1)))
             b(o, 12, a.age.clamp(-1, 1) as i8);
@@ -186,6 +207,7 @@ pub fn write_meta(o: &mut Out, m: &Mob) {
         Extra::Guardian(_) => super::guardian::write_meta(o, m),
         Extra::Wither(_) => super::wither::write_meta(o, m),
         Extra::M12(_) => super::m12::write_meta(o, m),
+        Extra::M16(_) => super::m16::write_meta(o, m),
         // ---- mods v5 5단계 ---- meta_packet 이 carrier_meta 로 먼저 돌린다 (여기 안 옴)
         Extra::V5(_) => {}
     }
@@ -203,6 +225,28 @@ fn props_packet(m: &Mob) -> Out {
     o
 }
 
+/// ---- raid1165 ---- 1.16.5 서버: 속성 목록 → S20 (빈 목록이면 None — 정품은 안 보냄)
+fn props_list(m: &Mob, v: &[(&str, f64)]) -> Option<Out> {
+    if v.is_empty() {
+        return None;
+    }
+    let mut o = Out::id(0x20);
+    o.varint(m.eid).i32(v.len() as i32);
+    for (k, x) in v {
+        o.string(k).f64(*x).varint(0);
+    }
+    Some(o)
+}
+
+/// 1.16.5 짝짓기 때 속성: 생긴 틱이면 그때 있는 것만, 지난 몹이면 + 이동 속도 (첫 baseTick 이 만듦)
+fn props16_pair(m: &Mob, aged: bool) -> Option<Out> {
+    let mut v = crate::v1165::tables::attrs_created(m.kind.net_id() as i32, m.attrs.max_health, m.attrs.speed);
+    if aged && !v.iter().any(|a| a.0 == "generic.movementSpeed") {
+        v.push(("generic.movementSpeed", m.attrs.speed));
+    }
+    props_list(m, &v)
+}
+
 fn equip_packet(eid: i32, slot: i16, it: Option<&Item>) -> Out {
     let mut o = Out::id(0x04);
     o.varint(eid).i16(slot).slot(it);
@@ -216,6 +260,8 @@ pub fn tick(srv: &mut Server) {
     for m in list.iter_mut() {
         if m.removed {
             gone.push((m.eid, m.track.watchers.iter().copied().collect()));
+            // ---- ai165 ---- 물고기 무리 표(m16::school)에서도 지움
+            super::m16::school::forget(m.eid);
             continue;
         }
         update(srv, m);
@@ -289,7 +335,13 @@ fn update(srv: &Server, m: &mut Mob) {
                 p.conn.send(a);
             }
             p.conn.send(meta_packet(m));
-            p.conn.send(props_packet(m));
+            if crate::flat::on() && !matches!(m.x, Extra::V5(_)) {
+                if let Some(o) = props16_pair(m, t.ticks16 > 0) {
+                    p.conn.send(o);
+                }
+            } else {
+                p.conn.send(props_packet(m));
+            }
             let mut o = Out::id(0x12);
             o.varint(m.eid).i16(vel(m.b.vel.x)).i16(vel(m.b.vel.y)).i16(vel(m.b.vel.z));
             p.conn.send(o);
@@ -434,5 +486,19 @@ fn update(srv: &Server, m: &mut Mob) {
         send(&t, &o);
         t.velocity_changed = false;
     }
+    // ---- raid1165 ---- 1.16.5: 첫 틱 sendChanges — 생길 때 만든 인스턴스(dirty) 한 번 더 · 없던 이동 속도는 그것만 (attrs.sh 실측 차례)
+    if crate::flat::on() && t.ticks16 == 1 && !matches!(m.x, Extra::V5(_)) {
+        let v = crate::v1165::tables::attrs_created(m.kind.net_id() as i32, m.attrs.max_health, m.attrs.speed);
+        let mut outs: Vec<Out> = props_list(m, &v).into_iter().collect();
+        if !v.iter().any(|a| a.0 == "generic.movementSpeed") {
+            outs.extend(props_list(m, &[("generic.movementSpeed", m.attrs.speed)]));
+        }
+        for p in srv.players.iter().filter(|p| t.watchers.contains(&p.eid)) {
+            for o in &outs {
+                p.conn.send(Out(o.0.clone()));
+            }
+        }
+    }
+    t.ticks16 = t.ticks16.saturating_add(1);
     m.track = t;
 }

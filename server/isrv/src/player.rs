@@ -58,6 +58,8 @@ pub struct Player {
     /// S08 을 보내고 아직 확인(같은 위치 C06)이 안 옴 (NetHandlerPlayServer.hasMoved = false)
     pub teleport_pending: Option<(f64, f64, f64)>,
     pub keepalive: Option<(i32, u64)>,
+    /// ---- s1165b ---- 1.16.5 마지막 킵얼라이브 보낸 때 (ms, 0 = 아직)
+    pub ka16_ms: i64,
     pub last_recv_tick: u64,
     /// 부수기 시작 (블록 좌표, 틱)
     /// lg ItemInWorldManager 파기 상태 (dig.rs)
@@ -67,6 +69,8 @@ pub struct Player {
     pub spawn_point: Option<(i32, i32, i32)>,
     /// wn.d spawnForced (/spawnpoint 은 참, 침대는 거짓)
     pub spawn_forced: bool,
+    /// ---- isrv165 ---- 리스폰 차원 (0 = 겉세계, -1 = 네더 리스폰 정박기, 1 = 엔드)
+    pub spawn_dim: i32,
     /// wn.bw sleeping · wn.b sleepTimer · wn.bx 누운 침대(playerLocation) — sleep.rs
     pub sleeping: bool,
     /// ---- 1.7.10 ---- 이번 이동 패킷의 stance − minY (v1710::up 이 1.8 본문 뒤에 붙여 준 값). 1.8 은 늘 None
@@ -80,8 +84,13 @@ pub struct Player {
     pub using: Option<u64>,
     pub air: i32,
     pub fire: i32,
+    /// ---- sp18 ---- DataWatcher 0 의 불 비트 (pk.K 끝 `this.b(0, this.i > 0)` — K 때 값). 그 뒤 wn.t_ 의 크리에이티브 불 끄기(N())·
+    /// pr.K 의 젖음 끄기가 i 를 0 으로 해도 깃발은 다음 K 까지 그대로다
+    pub fire_flag: bool,
     /// 타고 있는 엔티티 eid (pr.l ridingEntity) — 말 (rs-dim 6번)
     pub vehicle: Option<i32>,
+    /// ---- postfx ---- 관전 중인 엔티티 eid (lf.bU spectatingEntity, S43 Camera)
+    pub spectating: Option<i32>,
     /// C0C SteerVehicle 입력 (sideways, forward, jumping)
     pub steer: (f32, f32, bool),
     /// 접속 IP (ban-ip·pardon-ip). 오프라인이면 빈 문자열
@@ -113,12 +122,20 @@ pub struct Player {
     pub explored: Vec<String>,
     /// pk.W ticksExisted (lf.l 의 20 틱 주기)
     pub ticks_existed: u64,
+    /// ---- fix12s-core ---- pr.bs / vp.ch CombatTracker (S42 전투 사건)
+    pub combat: crate::combat_track::Tracker,
+    /// ---- fix12s-core ---- vp.bV prevBlockpos (발 칸이 바뀌면 vp.b(et) — 1.12 서리 걷기)
+    pub block_pos: (i32, i32, i32),
     /// qi.e dirty 속성 (attr_sync::MAX_HEALTH·MOVE_SPEED) — 새 lf 는 wn.aX 의 movementSpeed 기본값 0.1 설정으로 dirty
     pub attr_dirty: u8,
     /// ---- s1122 ---- 1.12.2 서버일 때만 쓰는 상태 (공격 쿨다운·아이템 쿨다운·속성 동기화)
     pub v12: crate::v1122::combat::PlayerV12,
     /// ---- isrv12 ---- 1.12.2 발전 과제 (np). 1.8.9 서버면 on = false
     pub adv12: crate::v1122::advance::Progress,
+    /// ---- isrv12c ---- 1.12.2 조합법 책 (qm). 1.8.9 서버면 on = false
+    pub rbook: crate::v1122::recipe::Book,
+    /// ---- sp1165b ---- 1.16.5 조합법 책 (adv ServerRecipeBook). 1.16.5 서버가 아니면 on = false
+    pub rbook16: crate::v1165::rbook::Book16,
     /// lf.bQ 되살아남·접속 무적 (새 lf 마다 60, lf.t_ 마다 −1). Player::new 는 0 — 접속·리스폰이 60 을 넣는다
     pub spawn_invuln: i32,
     /// lm.g floatingTickCount (allow-flight 꺼짐에서 80 넘으면 킥)
@@ -180,11 +197,13 @@ impl Player {
             sent: HashSet::new(),
             teleport_pending: None,
             keepalive: None,
+            ka16_ms: 0,
             last_recv_tick: 0,
             dig: Default::default(),
             sent_health: None,
             spawn_point: None,
             spawn_forced: false,
+            spawn_dim: 0,
             sleeping: false,
             stance17: None,
             sleep_timer: 0,
@@ -194,7 +213,9 @@ impl Player {
             using: None,
             air: 300,
             fire: -20,
+            fire_flag: false,
             vehicle: None,
+            spectating: None,
             steer: (0.0, 0.0, false),
             ip: String::new(),
             stats: Default::default(),
@@ -211,9 +232,13 @@ impl Player {
             rail_start: None,
             explored: Vec::new(),
             ticks_existed: 0,
+            combat: Default::default(),
+            block_pos: (i32::MIN, i32::MIN, i32::MIN),
             attr_dirty: crate::attr_sync::MOVE_SPEED,
             v12: Default::default(),
             adv12: Default::default(),
+            rbook: Default::default(),
+            rbook16: Default::default(),
             spawn_invuln: 0,
             float_ticks: 0,
             chat_spam: 0,
@@ -231,6 +256,11 @@ impl Player {
     }
     pub fn spectator(&self) -> bool {
         self.mode == 3
+    }
+    /// pr.bu() getMaxHealth: 기본 20 + 체력 신장(21) 4 × (amp + 1)
+    pub fn max_health(&self) -> f32 {
+        let boost = crate::potion::amplifier(self.eid, 21).map(|amp| 4.0 * (amp + 1) as f32).unwrap_or(0.0);
+        (20.0 + boost).max(1.0)
     }
     /// pk.aR() 상자: wn 은 0.6 × 1.8 (웅크려도 1.8 그대로 — 1.8 에는 웅크린 키가 없다). 잠잘 때(wn.a(cj))·죽었을 때(wn.a(ow))는
     /// setSize(0.2, 0.2) 뒤 setPosition 이라 가운데 맞춘 0.2 상자
@@ -307,6 +337,11 @@ impl Player {
         if c.has("SpawnX") && c.has("SpawnY") && c.has("SpawnZ") {
             self.spawn_point = Some((c.int("SpawnX") as i32, c.int("SpawnY") as i32, c.int("SpawnZ") as i32));
             self.spawn_forced = c.boolean("SpawnForced");
+            self.spawn_dim = match c.str("SpawnDimension") {
+                "minecraft:the_nether" | "the_nether" => -1,
+                "minecraft:the_end" | "the_end" => 1,
+                _ => 0,
+            };
         }
         // wn.a(dn): Sleeping 이면 그 자리에서 곧 깨운다 (a(true, true, false)) — 침대 밖으로 나온 상태로 읽는다
         self.sleep_timer = c.opt_int("SleepTimer").map(|v| v as i32).unwrap_or(0);
@@ -314,11 +349,27 @@ impl Player {
         self.absorption = (c.float("AbsorptionAmount") as f32).max(0.0);
         self.dead = self.health <= 0.0;
         self.extra = c.clone();
+        // ---- itemalias ---- 엔더상자는 열 때까지 NBT 그대로 들고 있으므로(container/mod.rs) 읽는 이 자리에서 옛 이름을 바꾼다
+        if let Some(crate::nbt::Tag::List(_, l)) = self.extra.get_mut("EnderItems") {
+            for t in l.iter_mut() {
+                if let crate::nbt::Tag::Compound(ic) = t {
+                    crate::v5::item::alias_nbt(ic);
+                }
+            }
+        }
     }
 
     /// 저장 NBT (모르는 칸은 읽은 그대로 두고 덮어쓴다)
     pub fn save_nbt(&self, dim: i32) -> Compound {
         let mut c = self.extra.clone();
+        // ---- isrv12c ---- oq.b(fy): recipeBook (qm.c())
+        if self.rbook.on {
+            c.set("recipeBook", Tag::Compound(self.rbook.to_nbt()));
+        }
+        // ---- sp1165b ---- aah.b(md): recipeBook (adv.b())
+        if self.rbook16.on {
+            c.set("recipeBook", Tag::Compound(self.rbook16.to_nbt()));
+        }
         c.set("Pos", Tag::doubles(&[self.x, self.y, self.z]));
         if !c.has("Motion") {
             c.set("Motion", Tag::doubles(&[0.0, 0.0, 0.0]));
@@ -350,6 +401,14 @@ impl Player {
             c.set("SpawnY", Tag::Int(y));
             c.set("SpawnZ", Tag::Int(z));
             c.set("SpawnForced", Tag::Byte(self.spawn_forced as i8));
+            if self.spawn_dim != 0 {
+                let dname = match self.spawn_dim {
+                    -1 => "minecraft:the_nether",
+                    1 => "minecraft:the_end",
+                    _ => "minecraft:overworld",
+                };
+                c.set("SpawnDimension", Tag::Str(dname.into()));
+            }
         }
         c.set("Sleeping", Tag::Byte(self.sleeping as i8));
         c.set("SleepTimer", Tag::Short(self.sleep_timer as i16));

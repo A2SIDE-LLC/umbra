@@ -141,6 +141,8 @@ fn server_tick(srv: &mut Server, i: usize) -> Option<(Body, (f64, f64, f64), boo
     let (ax, az) = crate::minecart::player_push_carts(peid, b.pos.x, b.pos.y, b.pos.z);
     b.vel.x += ax;
     b.vel.z += az;
+    // ---- sp18 ---- wn.t_ 164: super.t_() 뒤 크리에이티브 불 끄기
+    crate::player_env::extinguish_if_god(srv, i);
     Some((b, (x, y, z), on_ground0))
 }
 
@@ -155,6 +157,8 @@ pub fn riding_tick(srv: &mut Server, i: usize) {
     b.on_ground = p.on_ground;
     srv.players[i].in_water = b.handle_water_movement(&srv.world);
     crate::player_env::base_tick(srv, i, &mut b);
+    // ---- sp18 ---- wn.t_ 164 (탄 채로도 l() → wn.t_)
+    crate::player_env::extinguish_if_god(srv, i);
     // pr.K: 눈이 물에 잠겼고 탄 것이 살아 있는 것(pr: 돼지·말)이면 내린다 (this.a(null))
     if srv.players[i].dead || !crate::player_env::eyes_in_water(srv, i) {
         return;
@@ -217,6 +221,47 @@ mod tests {
         on_move_packet(&mut srv, 0, (0.0, 0.0, 0.0));
         let v2 = srv.players[0].vel;
         assert!((v2.x - k.x * (0.6f32 * 0.91) as f64).abs() < 1e-9, "vx {}", v2.x);
+    }
+
+    /// ---- sp18 ---- 버그 #18: 크리에이티브로 용암에 들어갔다 나오면 불 깃발이 15초 남던 것.
+    /// 정품 wn.t_ 164 (`at() && bA.a → N()`) — 용암 안에서는 pk.K 끝 깃발이 참(K 때 i=300), 나온 첫 틱에 거짓.
+    /// 서바이벌은 그대로 탄다 (불 300 틱 남음)
+    #[test]
+    fn creative_fire_flag_clears_right_after_leaving_lava() {
+        let run = |tag: &str, mode: i32| {
+            let mut srv = crate::server::test_server(tag, 2);
+            let (conn, rx) = crate::conn::Conn::test();
+            std::mem::forget(rx);
+            let mut p = crate::player::Player::new(1, "a".into(), 1, conn);
+            p.joined = true;
+            p.mode = mode;
+            p.x = 0.5;
+            p.y = 4.0;
+            p.z = 0.5;
+            srv.players.push(p);
+            srv.world.set(0, 4, 0, 11 << 4);
+            let mut in_lava = vec![];
+            for _ in 0..3 {
+                on_move_packet(&mut srv, 0, (0.0, 0.0, 0.0));
+                in_lava.push(crate::player_env::flags(&srv.players[0]) & 1 != 0);
+            }
+            // 걸어 나옴 (용암 칸을 없애 같은 효과)
+            srv.world.set(0, 4, 0, 0);
+            let mut out = vec![];
+            for _ in 0..3 {
+                on_move_packet(&mut srv, 0, (0.0, 0.0, 0.0));
+                out.push(crate::player_env::flags(&srv.players[0]) & 1 != 0);
+            }
+            (in_lava, out, srv.players[0].fire)
+        };
+        let (in_lava, out, fire) = run("sp18-crea", 1);
+        assert_eq!(in_lava, [true, true, true], "크리에이티브도 용암 안에서는 깃발 참 (K 때 i=300, 끄기는 그 뒤)");
+        assert_eq!(out, [false, false, false], "나온 첫 틱부터 거짓");
+        assert!(fire <= 0, "불 {fire}");
+        let (in_lava, out, fire) = run("sp18-surv", 0);
+        assert_eq!(in_lava, [true, true, true]);
+        assert_eq!(out, [true, true, true], "서바이벌은 계속 탐");
+        assert!(fire > 290, "불 {fire}");
     }
 
     /// 탄 채로 (vehicle 있음) 머리가 물에 잠기면 이동 패킷마다 숨이 준다 — lm.a(ip) 탄 갈래의 this.b.l()

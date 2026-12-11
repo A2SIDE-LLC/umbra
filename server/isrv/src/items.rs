@@ -6,7 +6,7 @@ use crate::server::Server;
 use crate::tick;
 
 /// (회복, 포만감 배율, 항상 먹을 수 있음)
-fn food(id: i16) -> Option<(i32, f32, bool)> {
+pub(crate) fn food(id: i16) -> Option<(i32, f32, bool)> {
     // ---- mods v5 4단계 ---- v5 음식 (등록 데이터의 zs 회복·포만감 배율·늘 먹음)
     if let Some(f) = crate::v5::item::food(id as i32) {
         return Some(f);
@@ -39,6 +39,10 @@ fn food(id: i16) -> Option<(i32, f32, bool)> {
         413 => (10, 0.6, false),
         423 => (2, 0.3, false),
         424 => (6, 0.8, false),
+        // ---- isrv12c ---- 1.12 ain: 432 코러스 열매 ahk(4, 0.3F).h() 늘 먹음 · 434 비트 aij(1, 0.6F) · 436 비트 수프 ahh(6) (0.6F)
+        432 if crate::v1122::item::on() => (4, 0.3, true),
+        434 if crate::v1122::item::on() => (1, 0.6, false),
+        436 if crate::v1122::item::on() => (6, 0.6, false),
         _ => return None,
     })
 }
@@ -136,8 +140,6 @@ pub fn use_item(srv: &mut Server, i: usize) {
         if held.id == crate::v1122::shield::SHIELD {
             srv.players[i].using = Some(srv.tick);
             srv.players[i].v12.using_off = false;
-        srv.players[i].v12.using_off = false;
-            srv.players[i].v12.using_off = false;
             return;
         }
     }
@@ -149,6 +151,14 @@ pub fn use_item(srv: &mut Server, i: usize) {
         if crate::v5::srvitem::start_using(srv, i, &held) || handled {
             return;
         }
+    }
+    // ---- bug1165 ---- 1.16 쇠뇌(bkt.use)·삼지창(bnm.use) — bow/ranged16.rs
+    if crate::bow::ranged16::use_item(srv, i, &held) {
+        return;
+    }
+    // ---- ely165 ---- 1.16 blm.use / 1.12 aif.onItemRightClick: 활공 중 폭죽 = 붙은 로켓 (firework.rs)
+    if crate::firework::use_in_air(srv, i, &held) {
+        return;
     }
     // 물약·우유 마시기 / 활 당기기 (potion.rs, bow.rs)
     if crate::potion::drinkable(&held) || crate::bow::can_draw(srv, i, &held) {
@@ -163,23 +173,35 @@ pub fn use_item(srv: &mut Server, i: usize) {
         srv.players[i].v12.using_off = false;
         return;
     }
+    // ---- fix12s-content ---- 1.12 ahd 보트 6종: 손 쓰기로 놓음
+    if crate::v1122::item::on() && crate::boat::item_kind(held.id).is_some() {
+        crate::v1122::boat::use_item(srv, i, held.id);
+        return;
+    }
     // 낚싯대 (zq.a — rs-trade)
     if held.id == crate::fishing::ROD {
         crate::fishing::use_rod(srv, i);
         return;
     }
     if let Some((_, _, always)) = food(held.id) {
+        // ---- isrv12c ---- 1.12 or.a(aed, amu, aip, ub): 쿨다운 중인 아이템은 못 씀 (코러스 열매)
+        if crate::v1122::combat::on(srv) && crate::v1122::combat::cooling(srv, i, held.id) {
+            return;
+        }
         let p = &srv.players[i];
         if p.creative() || always || p.food < 20 {
             srv.players[i].using = Some(srv.tick);
             srv.players[i].v12.using_off = false;
-        srv.players[i].v12.using_off = false;
         }
         return;
     }
     match held.id {
         // 투척 물약 (aai.a: meta & 16384)
         373 if crate::potion::is_splash(held.damage as i32) => crate::potion_entity::throw_player(srv, i),
+        // ---- fix12s-content ---- 1.12 잔류 물약 (aiy ItemLingeringPotion: 던지기는 투척과 같음)
+        441 if crate::v1122::item::on() => crate::potion_entity::throw_player(srv, i),
+        // ---- fix12s-content ---- 1.12 ahf 유리병: 드래곤 숨 구름 먼저
+        374 if crate::v1122::item::on() && crate::v1122::cloud::try_bottle(srv, i) => {}
         // 엔더의 눈 던지기 (zj.a(zx, adm, wn) — end.rs)
         381 => crate::end::throw_eye(srv, i),
         // 던지는 것 (aaw 눈덩이 · zg 달걀 · zk 엔더 진주 · zl 경험치 병 — bow/snowball.rs)
@@ -284,8 +306,12 @@ pub fn try_place_liquid(srv: &mut Server, x: i32, y: i32, z: i32, fluid: u16) ->
         return false;
     }
     if srv.world.dim == -1 && fluid == 8 {
-        let pitch = 2.6 + (srv.randf() - srv.randf()) * 0.8;
-        crate::mob::sound(srv, "random.fizz", x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5, 0.5, pitch);
+        if crate::v1122::blocks::on() {
+            crate::v1122::block_tick::emit_sizzle(srv, x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5, 0.5, 0.5, 0.5, 8);
+        } else {
+            let pitch = 2.6 + (srv.randf() - srv.randf()) * 0.8;
+            crate::mob::sound(srv, "random.fizz", x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5, 0.5, pitch);
+        }
         return true;
     }
     if !solid && !crate::randtick::mat_liquid(m) && s >> 4 != 0 {
@@ -339,7 +365,8 @@ pub fn finish_eating(srv: &mut Server, i: usize) {
         it.count -= 1;
         if it.count <= 0 {
             // 버섯·토끼 스튜는 그릇을 돌려줌
-            p.inv.main[h] = if matches!(held.id, 282 | 413) { Some(Item::new(281, 1, 0)) } else { None };
+            // ---- isrv12c ---- 1.12 비트 수프(436, ahh) 도
+            p.inv.main[h] = if matches!(held.id, 282 | 413) || (held.id == 436 && crate::v1122::item::on()) { Some(Item::new(281, 1, 0)) } else { None };
         }
     }
     // S1A 9 = 먹기 끝 (클라 손 내림)
@@ -353,6 +380,65 @@ pub fn finish_eating(srv: &mut Server, i: usize) {
     }
     srv.send_slot(i, 36 + h as i16);
     srv.send_health(i);
+    // ---- isrv12c ---- ahk.a: 코러스 열매 순간이동 + 쿨다운 20
+    if held.id == 432 && crate::v1122::item::on() {
+        chorus_teleport(srv, i);
+        crate::v1122::combat::set_cooldown(srv, i, 432, 20);
+    }
+}
+
+/// ---- isrv12c ---- ahk.a(aip, amu, vp): 16번까지 x·z ±8 (nextDouble), y ±8 (nextInt(16)−8, 0..높이−1 자르기) 으로 vp.j 시도.
+/// vp.j: 그 칸에서 아래로 막는 블록(awt.a().c()) 을 찾아 내려가고, 몸 상자가 아무것과 안 부딪고 액체가 없으면 성공.
+/// 성공하면 옛 자리에 item.chorus_fruit.teleport (모두) + 새 자리 (본인 빼고 — aed.a(qe,f,f)), 입자는 서버가 안 보냄.
+/// 근사: 난수는 플레이어 bR() 대신 서버 난수 (미확인 — 비트 일치 아님), 소리 분류는 와이어 고르기(정품 qg.h player).
+pub fn chorus_teleport(srv: &mut Server, i: usize) {
+    use crate::mob::blocks::{colliding_boxes, floor, table};
+    use crate::mob::phys::{any_liquid, Aabb};
+    let (ox, oy, oz) = (srv.players[i].x, srv.players[i].y, srv.players[i].z);
+    let nd = |srv: &mut Server| (srv.rand() >> 11) as f64 / (1u64 << 53) as f64;
+    for _ in 0..16 {
+        let x = ox + (nd(srv) - 0.5) * 16.0;
+        let y = (oy + ((srv.rand() % 16) as i32 - 8) as f64).clamp(0.0, 255.0);
+        let z = oz + (nd(srv) - 0.5) * 16.0;
+        let (bx, bz) = (floor(x), floor(z));
+        if !srv.world.is_loaded(bx >> 4, bz >> 4) {
+            continue;
+        }
+        let mut ny = y;
+        let mut by = floor(y);
+        let mut found = false;
+        while !found && by > 0 {
+            if table().info(srv.world.get(bx, by - 1, bz)).mblocks {
+                found = true;
+            } else {
+                ny -= 1.0;
+                by -= 1;
+            }
+        }
+        if !found {
+            continue;
+        }
+        let bb = Aabb::new(x - 0.3, ny, z - 0.3, x + 0.3, ny + 1.8, z + 0.3);
+        let mut boxes = Vec::new();
+        colliding_boxes(&srv.world, &bb, &mut boxes);
+        if !boxes.is_empty() || any_liquid(&srv.world, &bb) {
+            continue;
+        }
+        let (yaw, pitch) = (srv.players[i].yaw, srv.players[i].pitch);
+        srv.teleport(i, Some((x, ny, z, yaw, pitch)));
+        let snd = |x: f64, y: f64, z: f64| {
+            let mut o = Out::id(0x29);
+            o.string("item.chorus_fruit.teleport").i32((x * 8.0) as i32).i32((y * 8.0) as i32).i32((z * 8.0) as i32).f32(1.0).u8(63);
+            o
+        };
+        srv.broadcast(snd(ox, oy, oz));
+        for (k, p) in srv.players.iter().enumerate() {
+            if k != i && p.joined {
+                p.conn.send(snd(x, ny, z));
+            }
+        }
+        break;
+    }
 }
 
 /// 블록에 쓰는 아이템 (true = 처리함, 블록 놓기로 가지 않음)
@@ -364,7 +450,8 @@ pub fn use_on_block(srv: &mut Server, i: usize, held: &Item, x: i32, y: i32, z: 
         return true;
     }
     // 스폰 에그 (aax ItemMonsterPlacer)
-    if held.id == 383 {
+    // ---- bug1165 ---- 1.16.5 새 몹 알 (확장 아이템) 도
+    if held.id == 383 || crate::spawn_egg::ext_egg(held.id).is_some() {
         return crate::spawn_egg::use_on_block(srv, i, held, x, y, z, face);
     }
     match held.id {
@@ -438,6 +525,8 @@ pub fn use_on_block(srv: &mut Server, i: usize, held: &Item, x: i32, y: i32, z: 
         }
         // 엔더의 눈: 엔드 포탈 틀에 끼우기 (zj.a onItemUse — end.rs)
         381 => crate::end::eye_on_block(srv, i, x, y, z),
+        // ---- fix12s-content ---- 1.12 엔드 수정 (ahz.a onItemUse)
+        426 if crate::v1122::item::on() => crate::v1122::endfight::use_crystal_item(srv, i, x, y, z),
         // 괭이: 흙·잔디 위(그 위가 공기) → 농지 (zl.a)
         290..=294 => {
             let b = srv.world.get(x, y, z) >> 4;
@@ -451,16 +540,25 @@ pub fn use_on_block(srv: &mut Server, i: usize, held: &Item, x: i32, y: i32, z: 
     }
 }
 
-fn wear(srv: &mut Server, i: usize) {
+pub(crate) fn wear(srv: &mut Server, i: usize) {
     if srv.players[i].creative() {
         return;
     }
     let p = &mut srv.players[i];
     let h = p.inv.held;
-    if let Some(it) = &mut p.inv.main[h] {
-        if crate::enchant::with_rng(|r| crate::enchant::damage_item(it, 1, false, r)) {
+    let damaged = if let Some(it) = &mut p.inv.main[h] {
+        let before = it.clone();
+        let broken = crate::enchant::with_rng(|r| crate::enchant::damage_item(it, 1, false, r));
+        let after_dmg = it.damage;
+        if broken {
             p.inv.main[h] = None;
         }
+        Some((before, after_dmg))
+    } else {
+        None
+    };
+    if let Some((before, after_dmg)) = damaged {
+        crate::v1122::advance::on_item_damaged(srv, i, &before, after_dmg);
     }
     srv.send_slot(i, 36 + h as i16);
 }

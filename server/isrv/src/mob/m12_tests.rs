@@ -191,3 +191,136 @@ fn shulker_meta_1122() {
     assert!(r.contains(&(14, V12::Byte(30))));
     assert!(r.contains(&(15, V12::Byte(10))));
 }
+
+/// ---- fix12s-mob ---- ye EntityAIAttackRangedBow: 보인 지 20틱 + 당기기 20틱 뒤 쏘고(힘 ahg.b(20) = 1), 가까우면 옆걸음
+#[test]
+fn v12_skeleton_bow_draws_and_strafes() {
+    let mut s = srv12("m12bow");
+    s.level.data.set("Difficulty", crate::nbt::Tag::Byte(3));
+    let y = ground(&s);
+    let k = add_player(&mut s, 0.5, y, 8.5);
+    let _ = k;
+    let eid = mobmod::summon(&mut s, Kind::Skeleton, 0.5, y, 0.5);
+    {
+        let m = s.mobs.list.iter_mut().find(|m| m.eid == eid).unwrap();
+        m.equipment[0] = Some(crate::proto::Item::new(261, 1, 0));
+        crate::mob::ai::combat_task(m);
+        assert!(m.tasks.entries.iter().any(|e| matches!(e.task, ai::Task::M12(M12Task::Bow12 { .. }))));
+    }
+    crate::bow::tests_clear();
+    let (mut first_shot, mut drawing, mut strafed) = (None, false, false);
+    for t in 0..200 {
+        tick(&mut s);
+        crate::bow::tick(&mut s);
+        let m = s.mobs.list.iter().find(|m| m.eid == eid).unwrap();
+        drawing |= m.use_ticks.is_some();
+        strafed |= m.move_strafe.abs() > 0.4;
+        if first_shot.is_none() && crate::bow::count() > 0 {
+            first_shot = Some(t);
+        }
+    }
+    eprintln!("[수치] 1.12 스켈레톤 첫 화살 {first_shot:?}틱, 당김 {drawing}, 옆걸음 {strafed}");
+    assert!(drawing, "손 쓰기");
+    assert!(strafed, "옆걸음 ±0.5");
+    let t = first_shot.expect("쐈다");
+    // ye.e 공격 틱(e)은 -1 로 시작 → 대상 잡자마자 당기기 시작, 20틱 당기면 쏨 (보기 20틱은 옆걸음 조건일 뿐)
+    assert!((20..=40).contains(&t), "대상 잡기 + 당기기 20 언저리: {t}");
+}
+
+#[test]
+fn parrot_spawn_sit_and_jukebox() {
+    let mut s = srv12("parrot_fix");
+    let y = ground(&s) as i32;
+    let pi = add_player(&mut s, 0.5, y as f64, 0.5);
+    let puuid = s.players[pi].uuid;
+
+    // 1) Natural spawn: grass/leaves/logs with air & light > 8 -> true; stone -> false
+    s.world.set(2, y - 1, 2, 2 << 4); // grass
+    s.world.set(2, y, 2, 0);
+    s.world.set(2, y + 1, 2, 0);
+    s.world.set(3, y, 2, 89 << 4); // glowstone so light > 8 in test_server (dim=1, sky=false)
+    let eid = mobmod::summon(&mut s, Kind::Parrot, 2.5, y as f64, 2.5);
+    {
+        let m_grass = s.mobs.list.iter_mut().find(|m| m.eid == eid).unwrap();
+        let ctx = Ctx { w: &s.world, ents: &[], tick: 0, day_time: 6000, raining: false, difficulty: 2, griefing: true, mob_loot: true, cramming: 0, sky_sub: 0 };
+        assert_eq!(can_spawn_here(m_grass, &ctx), Some(true), "parrot should spawn on grass in daylight");
+    }
+
+    s.world.set(2, y - 1, 2, 1 << 4); // stone
+    {
+        let m_grass = s.mobs.list.iter_mut().find(|m| m.eid == eid).unwrap();
+        let ctx2 = Ctx { w: &s.world, ents: &[], tick: 0, day_time: 6000, raining: false, difficulty: 2, griefing: true, mob_loot: true, cramming: 0, sky_sub: 0 };
+        assert_eq!(can_spawn_here(m_grass, &ctx2), Some(false), "parrot must not spawn on stone");
+    }
+
+    // 2) Sit toggle works with any non-taming/non-poison held item (e.g. diamond sword 276)
+    {
+        let m = s.mobs.list.iter_mut().find(|m| m.eid == eid).unwrap();
+        if let Extra::Animal(a) = &mut m.x {
+            a.tamed = true;
+            a.owner = Some(puuid);
+            a.sitting = false;
+        }
+    }
+    s.players[pi].inv.main[0] = Some(crate::proto::Item::new(276, 1, 0));
+    assert!(interact(&mut s, pi, eid));
+    assert!(matches!(&s.mobs.list.iter().find(|m| m.eid == eid).unwrap().x, Extra::Animal(a) if a.sitting));
+
+    // 3) Jukebox dancing near playing jukebox (84, meta 1)
+    s.world.set(3, y, 2, (84 << 4) | 1);
+    tick(&mut s);
+    let party = matches!(&s.mobs.list.iter().find(|m| m.eid == eid).unwrap().x, Extra::Animal(a) if a.m12.party);
+    assert!(party, "parrot should dance near playing jukebox");
+}
+
+#[test]
+fn llama_carpet_chest_drops_and_breed() {
+    let mut s = srv12("llama_fix");
+    let y = ground(&s);
+    let pi = add_player(&mut s, 0.5, y, 0.5);
+    let puuid = s.players[pi].uuid;
+    let eid = mobmod::summon(&mut s, Kind::Llama, 1.5, y, 0.5);
+    {
+        let m = s.mobs.list.iter_mut().find(|m| m.eid == eid).unwrap();
+        if let Extra::Animal(a) = &mut m.x {
+            a.tamed = true;
+            a.owner = Some(puuid);
+            a.age = 0;
+        }
+    }
+    // Equip chest (54)
+    s.players[pi].inv.main[0] = Some(crate::proto::Item::new(54, 1, 0));
+    assert!(interact(&mut s, pi, eid));
+    assert!(matches!(&s.mobs.list.iter().find(|m| m.eid == eid).unwrap().x, Extra::Animal(a) if a.chest));
+    // Equip blue carpet (171, dmg 11)
+    s.players[pi].inv.main[0] = Some(crate::proto::Item::new(171, 1, 11));
+    assert!(interact(&mut s, pi, eid));
+    assert!(matches!(&s.mobs.list.iter().find(|m| m.eid == eid).unwrap().x, Extra::Animal(a) if a.m12.decor == 11));
+    // Feed hay bale (170) -> enters love mode
+    s.players[pi].inv.main[0] = Some(crate::proto::Item::new(170, 1, 0));
+    assert!(interact(&mut s, pi, eid));
+    assert!(matches!(&s.mobs.list.iter().find(|m| m.eid == eid).unwrap().x, Extra::Animal(a) if a.in_love > 0));
+    // Drop on death includes chest + carpet
+    let mut fx = Vec::new();
+    let m = s.mobs.list.iter_mut().find(|m| m.eid == eid).unwrap();
+    drop_few(m, true, 0, &mut fx);
+    assert!(fx.iter().any(|f| matches!(f, Fx::Drop { item, .. } if item.id == 54)), "chest dropped");
+    assert!(fx.iter().any(|f| matches!(f, Fx::Drop { item, .. } if item.id == 171 && item.damage == 11)), "carpet dropped");
+}
+
+#[test]
+fn vindicator_axe_regional_enchant() {
+    let mut group = None;
+    let mut enchanted = false;
+    for seed in 1..40i64 {
+        let mut m = Mob::new(Kind::Vindicator, 0.5, 64.0, 0.5, seed);
+        initial_spawn(&mut m, 1.0, &mut group);
+        let axe = m.equipment[0].as_ref().expect("vindicator iron axe");
+        assert_eq!(axe.id, 258);
+        if crate::enchant::is_enchanted(axe) {
+            enchanted = true;
+            break;
+        }
+    }
+    assert!(enchanted, "vindicator iron axe should roll regional-difficulty enchantment");
+}

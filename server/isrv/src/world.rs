@@ -247,7 +247,10 @@ impl World {
             return; // 그 사이 이 스레드가 먼저 만들었다 (장식의 ensure)
         }
         self.gen.loaded(cx, cz);
-        self.chunks.insert((cx, cz), pre.chunk);
+        let mut chunk = pre.chunk;
+        // ---- isflat ---- 1.16.5 모드에서 만든 청크는 1.16 형식으로 저장
+        chunk.flat = crate::flat::on();
+        self.chunks.insert((cx, cz), chunk);
         self.v6_note(0, cx, cz, true);
         let t = crate::prof::Mark::new();
         self.finish_light(cx, cz, &pre.seeds);
@@ -277,6 +280,8 @@ impl World {
             match loaded {
                 Some(c) => {
                     let need_light = !c.light_populated;
+                    // ---- raid1165 ---- 벌집 타일 틱 등록
+                    crate::mob::hive::on_load(self.dim, &c.extra);
                     self.chunks.insert((cx, cz), c);
                     self.v6_note(0, cx, cz, false);
                     self.gen.loaded(cx, cz);
@@ -305,7 +310,9 @@ impl World {
             }
         }
         c.biomes = g.biomes;
+        crate::gen116::apply_extra(&mut c, &g);
         c.recalc_height();
+        c.flat = crate::flat::on(); // ---- isflat ----
         self.chunks.insert((cx, cz), c);
         self.v6_note(0, cx, cz, true);
         self.init_light(cx, cz);
@@ -370,6 +377,37 @@ impl World {
     /// adm.a(cj, alz, int flags) setBlockState 의 핵심: 칸 바꾸기 + 높이·빛 + 변경 기록. 이전 값
     pub fn set(&mut self, x: i32, y: i32, z: i32, state: u16) -> u16 {
         self.set_inner(x, y, z, state, true)
+    }
+
+    /// ---- isflat ---- 칸에 1.16 상태를 (1.16.5 모드): 서버 번호(flat::up) + 그 번호로 잃는 속성(물 잠김·모양 …)은 보존 칸. 이전 서버 번호
+    pub fn set16(&mut self, x: i32, y: i32, z: i32, s16: u32) -> u16 {
+        let raw = crate::flat::up(s16);
+        let old = self.set(x, y, z, raw);
+        if crate::flat::state16(raw) != s16 && (0..256).contains(&y) {
+            self.load_chunk(x >> 4, z >> 4).set_keep(x & 15, y, z & 15, s16);
+            self.changed.push((x, y, z));
+        }
+        old
+    }
+
+    /// ---- isflat ---- 칸의 1.16 상태 (보존 칸 먼저)
+    pub fn get16(&self, x: i32, y: i32, z: i32) -> u32 {
+        match self.chunks.get(&key(x, z)) {
+            Some(c) => c.keep_at(x & 15, y, z & 15).unwrap_or_else(|| crate::flat::state16(c.get(x & 15, y, z & 15))),
+            None => 0,
+        }
+    }
+
+    /// ---- isflat ---- 블록 바꿈 패킷(S23·S22)에 실을 값: 보존 칸이면 0x10000 + 1.16 상태 (v1165 와이어가 풂), 아니면 서버 번호.
+    /// 1.8.9·1.7·1.12 세계엔 보존 칸이 없어 늘 서버 번호 그대로
+    pub fn wire_state(&self, x: i32, y: i32, z: i32) -> i32 {
+        match self.chunks.get(&key(x, z)) {
+            Some(c) => match c.keep_at(x & 15, y, z & 15) {
+                Some(s) => 0x10000 + s as i32,
+                None => c.get(x & 15, y, z & 15) as i32,
+            },
+            None => 0,
+        }
     }
 
     /// flush = false 면 빛 갱신을 쌓아만 둔다 (장식 중 — 끝나고 한 번에)

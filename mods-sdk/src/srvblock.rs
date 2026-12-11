@@ -29,6 +29,8 @@ pub mod ev {
     pub const PLACED_BY: i32 = 8;
     /// onBlockHarvested (`harvested`) — a = eid
     pub const HARVESTED: i32 = 9;
+    /// (engfix) 불이 이 블록을 태워 없앰 (`caught_fire`, 정품 TNT 의 불 점화 자리 — 용암 불 포함). 칸은 이미 불·공기, 상태 = 옛 상태
+    pub const CAUGHT_FIRE: i32 = 10;
 }
 
 /// 면 번호 (정품 EnumFacing): 0 아래 1 위 2 북 3 남 4 서 5 동
@@ -182,7 +184,7 @@ pub fn entity(eid: i32) -> Option<(i32, f64, f64, f64)> {
 pub fn rand(n: i32) -> i32 {
     unsafe { sb_rand(n) }
 }
-/// 세계 시각 (틱)
+/// 세계 나이 (틱, 정품 WorldInfo Time — 매 틱 1씩 늘고 `/time`·doDaylightCycle 과 무관). 모드의 틱 시계는 이것으로
 pub fn time() -> i64 {
     unsafe { sb_time() }
 }

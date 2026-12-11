@@ -87,13 +87,7 @@ pub fn activate(srv: &mut Server, i: usize, x: i32, y: i32, z: i32) -> bool {
     }
     let (cx, cy, cz) = (x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5);
     crate::v5::event::set_boom("Bed"); // ---- mods v6 서버 ----
-    let blocks = crate::mob::explode::explode(srv, None, cx, cy, cz, 5.0, true);
-    // Explosion.b(true) isFlaming: 공기이고 아래가 꽉 찬 블록이면 1/3 (정품은 폭발 자체 Random — 세계 난수로 대신)
-    for (bx, by, bz) in blocks {
-        if srv.world.get(bx, by, bz) >> 4 == 0 && crate::block::row(srv.world.get(bx, by - 1, bz) >> 4).opaque_cube && srv.mobs.rng().next_int_n(3) == 0 {
-            tick::set_block(srv, bx, by, bz, 51 << 4);
-        }
-    }
+    let _ = crate::mob::explode::explode_flaming(srv, None, cx, cy, cz, 5.0, true, true);
     true
 }
 
@@ -153,6 +147,10 @@ pub fn try_sleep(srv: &mut Server, i: usize, x: i32, y: i32, z: i32) -> Status {
         p.sleep_timer = 0;
         p.bed = Some((x, y, z));
         p.vel = crate::mob::phys::DVec3::ZERO;
+    }
+    // ---- mob1165 ---- 1.16 aah.b(fx) startSleeping: time_since_rest 0
+    if crate::flat::on() {
+        srv.set_stat(i, "stat.timeSinceRest", 0);
     }
     // ---- isrv12b ---- oq.a(et) trySleep 성공 → m.p slept_in_bed
     crate::v1122::advance::simple(srv, i, "slept_in_bed");
@@ -218,6 +216,7 @@ pub fn wake(srv: &mut Server, i: usize, immediately: bool, _update_flag: bool, s
             // a(bx, false) setSpawnPoint
             p.spawn_point = bed;
             p.spawn_forced = false;
+            p.spawn_dim = 0;
         }
     }
     let (yaw, pitch) = (srv.players[i].yaw, srv.players[i].pitch);
@@ -275,6 +274,10 @@ pub fn world_tick(srv: &mut Server) {
             wake(srv, i, false, false, true);
         }
     }
+    // ---- fix12s-core ---- 1.12 oo.f(): 날씨 끄기는 규칙 doWeatherCycle 이 참일 때만 (audit712 #32)
+    if crate::ver::current().v19() && !srv.level.rule_bool("doWeatherCycle") {
+        return;
+    }
     let d = &mut srv.level.data;
     d.set("rainTime", crate::nbt::Tag::Int(0));
     d.set("raining", crate::nbt::Tag::Byte(0));
@@ -287,7 +290,25 @@ pub fn world_tick(srv: &mut Server) {
 pub fn respawn_spot(srv: &mut Server, i: usize) -> Option<(f64, f64, f64)> {
     let (sx, sy, sz) = srv.players[i].spawn_point?;
     let forced = srv.players[i].spawn_forced;
+    let spawn_dim = srv.players[i].spawn_dim;
+    if spawn_dim != srv.world.dim {
+        return None;
+    }
     srv.world.load_chunk(sx >> 4, sz >> 4);
+    // ---- isrv165 ---- 1.16.5 네더 리스폰 정박기: charges > 0 이면 1 소모하고 안전한 자리 반환
+    if srv.world.dim == -1 && crate::flat::on() {
+        if let Some(pos) = crate::flat::use16::anchor_respawn(srv, (sx, sy, sz)) {
+            return Some(pos);
+        }
+        if !forced {
+            srv.players[i].spawn_point = None;
+            srv.players[i].spawn_dim = 0;
+            let mut o = Out::id(0x2B);
+            o.u8(0).f32(0.0);
+            srv.players[i].conn.send(o);
+            return None;
+        }
+    }
     let spot = if srv.world.get(sx, sy, sz) >> 4 != BED {
         if !forced {
             None

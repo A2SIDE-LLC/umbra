@@ -1,6 +1,6 @@
 //! mods v5 3단계 끝까지 시험 (docs/lanes/mods-v5.md §12): 진짜 서버(isrv start) + 프로토콜 47 봇이
 //! 실제 플레이어 패킷(C10 창작 칸·C08 놓기/우클릭·C07 캐기)으로 v5 블록을 놓고 쓰고 캐며, `gesshoku:te` 와 저장 왕복을 본다.
-//! 127.0.0.1, 포트 25980~25983.
+//! 127.0.0.1, 포트 0 (OS 가 고름 — isplug2).
 mod common;
 
 use common::Bot;
@@ -14,7 +14,7 @@ fn server(world: &Path, mods: &Path, port: u16) -> mc189_isrv::Handle {
     // lx.h: 치트 켜진 싱글에서 명령 권한은 주인(host)만 — 봇 이름 tester 가 주인
     o.host = Some("tester".into());
     o.create = Some(mc189_isrv::NewWorld { name: "v5c".into(), seed: 5, game_mode: 1, hardcore: false, cheats: true, generator: "flat".into(), generator_options: String::new(), map_features: false, difficulty: 1 });
-    o.port = port;
+    o.port = port; // ---- isplug2 ---- 부르는 쪽이 0 (빈 포트를 OS 가 고른다 — 고정 포트 충돌)
     o.view_distance = 2;
     o.work_threads = 1;
     o.login_ticks = 200;
@@ -76,7 +76,7 @@ fn 플레이어_패킷으로_놓고_쓰고_캐고_저장_왕복() {
     std::fs::create_dir_all(&mods).unwrap();
     std::fs::write(mods.join("blocks_logic.wasm"), example_wasm("blocks_logic")).unwrap();
     let w = d.join("w");
-    let h = server(&w, &mods, 25980);
+    let h = server(&w, &mods, 0);
     let (mut b, nums) = enter(h.port, "tester");
     let num = |n: &str| nums[&format!("blocks_logic:{n}")];
     let (px, pz) = (b.pos.0.floor() as i32, b.pos.2.floor() as i32);
@@ -117,7 +117,7 @@ fn 플레이어_패킷으로_놓고_쓰고_캐고_저장_왕복() {
     drop(b);
     h.stop();
     // 다시 열기: 블록·타일·예약 틱이 남아 청크와 함께 te 가 오고 계속 센다
-    let h = server(&w, &mods, 25981);
+    let h = server(&w, &mods, 0);
     let (mut b, nums2) = enter(h.port, "tester");
     assert_eq!(nums2["blocks_logic:counter"], num("counter"), "번호 고정");
     assert_eq!(b.block(cx, gy + 1, pz).map(|s| s >> 4), Some(num("counter")));

@@ -12,6 +12,8 @@ extern "C" {
     fn post_pass(ptr: u32, len: u32, on: i32) -> i32;
     fn post_uniform(ptr: u32, len: u32, v: f32) -> i32;
     fn post_enabled() -> i32;
+    #[link_name = "thermal_filter"]
+    fn thermal_filter_raw(kp: u32, kn: i32, ip: u32, idn: i32) -> i32;
     fn block_model_override(id: i32, meta: i32, model_ptr: u32, model_len: u32, tex_ptr: u32, tex_len: u32) -> i32;
     fn entity_model_override(kind: i32, model_ptr: u32, model_len: u32, tex: i32) -> i32;
     fn entity_anim_override(kind: i32, anim: i32) -> i32;
@@ -27,6 +29,10 @@ pub mod pass {
     pub const WATER: &str = "water";
     pub const DYN_LIGHT: &str = "dyn_light";
     pub const SHADOW: &str = "shadow";
+    /// (sbwengine 11) 열화상 — 원본 SBW 열화상 고글·탈것 열화상(ScopeThermalRenderer 전체 화면 + rendertype_thermal_vision):
+    /// 열원(기본 = 산 것, [`super::thermal_filter`] · draw3 `flag::HEAT`)만 밝고 나머지는 어두운 흑백 16 단계 + 알갱이 + 주사선 + 비네트.
+    /// 정품 손·든 것은 차갑게, 렌즈(`cam::lens`)는 열화상이 합쳐진 장면을 확대한다. 다른 효과와 따로 (블룸 등 텍스처를 만들지 않음)
+    pub const THERMAL: &str = "thermal";
 }
 
 /// uniform 이름 (docs/lanes/mods-v4-render.md §3). 범위 밖 값은 호스트가 자른다.
@@ -48,6 +54,12 @@ pub mod uniform {
     pub const WATER_RIPPLE: &str = "water_ripple";
     pub const LIGHT_STRENGTH: &str = "light_strength";
     pub const SHADOW_STRENGTH: &str = "shadow_strength";
+    /// (sbwengine 11) 열화상 화소 덩어리 크기 1..16 (원본 PixelSize 1.5)
+    pub const THERMAL_PIXEL: &str = "thermal_pixel";
+    /// (sbwengine 11) 열화상 알갱이 0..1 (원본 NoiseStrength 0.09)
+    pub const THERMAL_NOISE: &str = "thermal_noise";
+    /// (sbwengine 11) 열화상 비네트 0..1 (원본 VignetteStrength 0.90)
+    pub const THERMAL_VIGNETTE: &str = "thermal_vignette";
 }
 
 /// 엔티티 종류 번호. `mc_render.entity_model_override` 의 kind.
@@ -66,6 +78,13 @@ pub mod kind {
 /// 후처리 효과 켜기/끄기. 모르는 이름이면 `Err(())`.
 pub fn set_pass(name: &str, on: bool) -> Result<(), ()> {
     ok(unsafe { post_pass(name.as_ptr() as u32, name.len() as u32, on as i32) }).map(|_| ())
+}
+
+/// (sbwengine 11) 열화상 열원 고르기. `kinds` = [`kind`] 번호 (플레이어 -1 · 몹 종류 · 물체 1000+종류), `ids` = 엔티티 번호 (투명·종류와 상관없이 늘 뜨거움).
+/// 둘 다 비우면 기본 = 산 것 (플레이어·몹, 투명 제외 — 원본 capture 의 `!isAlive || isInvisible` 빼기). 각 64 개까지, 모르는 종류면 `Err(())`.
+/// 모드가 그리는 탈것 몸체는 이것 대신 draw3 `flag::HEAT` 로 엔진 부품만
+pub fn thermal_filter(kinds: &[i32], ids: &[i32]) -> Result<(), ()> {
+    ok(unsafe { thermal_filter_raw(kinds.as_ptr() as u32, kinds.len() as i32, ids.as_ptr() as u32, ids.len() as i32) }).map(|_| ())
 }
 
 /// 후처리 uniform. 모르는 이름·NaN 이면 `Err(())`.

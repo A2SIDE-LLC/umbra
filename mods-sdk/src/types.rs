@@ -12,7 +12,10 @@ use core::mem::size_of;
 /// | 48 | xp_progress f32 |
 /// | 52..56 | gamemode,on_ground,sprinting,sneaking u8 |
 /// | 56 | held_item_id i16 |
-/// | 58..64 | 패딩 |
+/// | 58 | held_slot u8 (0.5.2 — 든 핫바 칸 0..8) |
+/// | 59 | ext u8 (0.5.2 — 비트 0 [`PlayerV1::HELD_EXT`] = 58·60 이 채워짐. 옛 게임은 0) |
+/// | 60 | held_damage i16 (0.5.2 — 든 아이템 손상값, 빈 손 0) |
+/// | 62..64 | 패딩 |
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PlayerV1 {
@@ -31,9 +34,26 @@ pub struct PlayerV1 {
     pub sprinting: u8,
     pub sneaking: u8,
     pub held_item_id: i16,
-    pub _pad: [u8; 6],
+    /// (0.5.2 rtmgaps) 든 핫바 칸 0..8 — [`PlayerV1::held`] 로 읽을 것 (옛 게임은 늘 0)
+    pub held_slot: u8,
+    /// (0.5.2 rtmgaps) 깃발 비트 0 = held_slot·held_damage 가 채워졌다
+    pub ext: u8,
+    /// (0.5.2 rtmgaps) 든 아이템 손상값(종류)
+    pub held_damage: i16,
+    pub _pad: [u8; 2],
 }
 const _: () = assert!(size_of::<PlayerV1>() == 64);
+
+impl PlayerV1 {
+    /// `ext` 비트: 든 칸·손상값이 채워졌다
+    pub const HELD_EXT: u8 = 1;
+
+    /// (0.5.2 rtmgaps) 든 핫바 칸(0..8)과 든 아이템 손상값 — 권한 묶음 없이 (`mc_input` 의 `held_slot` 대신).
+    /// 옛 게임(이 칸을 안 채움)이면 None — import 가 아니라 예전 패딩 바이트라 옛 게임에서도 모드 로드는 그대로다
+    pub fn held(&self) -> Option<(u8, i16)> {
+        (self.ext & Self::HELD_EXT != 0).then_some((self.held_slot, self.held_damage))
+    }
+}
 
 /// 클라 상태 (32바이트, 리틀엔디언 고정 레이아웃).
 ///
@@ -69,6 +89,8 @@ impl ClientV1 {
     pub const FLAG_HUD_EDIT: u32 = 8;
     /// ---- RTM-B ---- 3인칭 시점
     pub const FLAG_THIRD_PERSON: u32 = 16;
+    /// (engcli) F1 로 GUI 를 숨겼다 (정품 `gameSettings.hideGUI`)
+    pub const FLAG_HIDE_GUI: u32 = 32;
     pub fn in_world(&self) -> bool {
         self.flags & Self::FLAG_IN_WORLD != 0
     }
@@ -84,6 +106,12 @@ impl ClientV1 {
     /// ---- RTM-B ---- 3인칭인가
     pub fn third_person(&self) -> bool {
         self.flags & Self::FLAG_THIRD_PERSON != 0
+    }
+    /// (engcli) F1 GUI 숨김인가 (정품 `gameSettings.hideGUI`). 정품 `EntityRenderer.renderHand` 는 이때 1인칭 손·든 아이템을 안 그린다 —
+    /// 모드가 `draw3` 로 직접 그리는 1인칭 총·든 폭약도 이게 true 면 그리지 말 것. (`draw3::flag::VIEW` 를 붙인 그리기와 `draw3::arm` 은 엔진이 알아서 뺀다.)
+    /// 화면(GUI)이 열려 있어도 F1 상태 그대로 돌려준다. 옛 엔진은 늘 false
+    pub fn hide_gui(&self) -> bool {
+        self.flags & Self::FLAG_HIDE_GUI != 0
     }
 }
 

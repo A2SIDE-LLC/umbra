@@ -182,6 +182,16 @@ pub const DEFAULT_RULES: &[(&str, &str)] = &[
     ("randomTickSpeed", "3"),
     ("sendCommandFeedback", "true"),
     ("reducedDebugInfo", "false"),
+    // ---- isrv12c ---- 1.12.2 amr 생성자 순서 (ver::RULES_112_ONLY — 1.7.10·1.8.9 에는 없음)
+    ("spectatorsGenerateChunks", "true"),
+    ("spawnRadius", "10"),
+    ("disableElytraMovementCheck", "false"),
+    ("maxEntityCramming", "24"),
+    ("doWeatherCycle", "true"),
+    ("doLimitedCrafting", "false"),
+    ("maxCommandChainLength", "65536"),
+    ("announceAdvancements", "true"),
+    ("gameLoopFunction", "-"),
 ];
 
 /// `yyyy-MM-dd_HH.mm.ss` (정품 x.a 의 SimpleDateFormat("yyyy-MM-dd_HH.mm.ss") — 서버 기본 시간대).

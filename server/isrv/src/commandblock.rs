@@ -106,7 +106,7 @@ pub fn run(srv: &mut Server, x: i32, y: i32, z: i32) {
         crate::tile::put_nbt(srv, x, y, z, c);
     }
     record_stats(srv, x, y, z, success);
-    // 정품 World.updateComparatorOutputLevel — 비교기 블록은 아직 없음
+    crate::redstone_diode::notify_comparators(srv, (x, y, z));
 }
 
 /// adc.a(adm) 의 명령 실행 부분: Command 를 돌리고 SuccessCount·LastOutput 을 c 에 적는다. (성공 수, LastOutput 바뀜)
@@ -194,7 +194,7 @@ pub fn on_plugin(srv: &mut Server, i: usize, channel: &str, data: &[u8]) {
     }
     if !srv.players[i].creative() || crate::cmd_perm::op_level(srv, i) < 2 {
         let mut o = crate::proto::Out::id(0x02);
-        o.string(&crate::proto::translate_json("advMode.notAllowed", &[])).i8(0);
+        o.string(&crate::proto::translate_json("advMode.notAllowed", &[])).i8(1); // ---- iscmd2 ---- 위치 1
         srv.players[i].conn.send(o);
         return;
     }
@@ -233,7 +233,7 @@ pub fn on_plugin(srv: &mut Server, i: usize, channel: &str, data: &[u8]) {
 /// lm: 저장하면 보낸 사람에게 advMode.setCommand.success
 fn set_success(srv: &Server, i: usize, cmd: &str) {
     let mut o = crate::proto::Out::id(0x02);
-    o.string(&crate::proto::translate_json("advMode.setCommand.success", &[cmd])).i8(0);
+    o.string(&crate::proto::translate_json("advMode.setCommand.success", &[cmd])).i8(1); // ---- iscmd2 ---- addChatMessage → 위치 1
     srv.players[i].conn.send(o);
 }
 
@@ -266,7 +266,7 @@ fn local_secs_of_day() -> i64 {
 
 fn chat_key(srv: &Server, i: usize, key: &str, args: &[&str]) {
     let mut o = crate::proto::Out::id(0x02);
-    o.string(&crate::proto::translate_json(key, args)).i8(0);
+    o.string(&crate::proto::translate_json(key, args)).i8(1); // ---- iscmd2 ---- addChatMessage → 위치 1
     srv.players[i].conn.send(o);
 }
 

@@ -3,6 +3,9 @@
 
 pub mod ver; // ---- 버전 사슬 ---- 서버 버전 (1.7.10 · 1.8.9 · 1.12.2)
 pub mod v1122; // ---- s1122 ---- 1.12.2 서버 (docs/lanes/isrv-v1122.md)
+pub mod v1165; // ---- s1165 ---- 1.16.5 서버 (docs/lanes/isrv-v1165.md)
+pub mod datapack; // ---- isdpack ---- 1.13+ 데이터팩 (docs/lanes/isdpack.md)
+pub mod flat; // ---- isflat ---- 1.16.5 서버 속 1.13+ 블록·아이템 (docs/lanes/isflat.md)
 /// ---- rtmpack ---- 모드 팩 폴더 읽기 (예전 클라 src/mods/pack.rs — 클라·서버 공용)
 #[cfg(feature = "mods")]
 pub mod modpack;
@@ -24,8 +27,12 @@ pub mod cmd_run;
 pub mod achievement;
 pub mod stats;
 pub mod cmd_sel;
+pub mod cmd_sel12; // ---- iscmd ---- 1.12.2 bq 선택자
+pub mod cmd13; // ---- iscmd ---- 1.13+ brigadier 명령 (1.16.5 문법)
+pub mod tags; // ---- iscmd ---- 엔티티 태그 (1.9+ Tags)
 pub mod cmd_tr;
 pub mod combat;
+pub mod combat_track;
 pub mod commandblock;
 pub mod conn;
 pub mod container;
@@ -48,6 +55,9 @@ pub mod furnace;
 pub mod gen;
 pub mod gson;
 pub mod gen_vanilla;
+/// ---- wg1165 ---- 1.16.5 세계 생성 어댑터
+pub mod gen116;
+pub mod jar1165;
 pub mod hopper;
 pub mod inventory;
 pub mod items;
@@ -61,6 +71,8 @@ pub mod online;
 pub mod par;
 pub mod place;
 pub mod perm;
+#[cfg(feature = "mods")]
+pub mod plugin; // ---- isplug ---- 서버 플러그인 (docs/lanes/isplug.md)
 pub mod player;
 pub mod player_phys;
 pub mod portal;
@@ -115,11 +127,15 @@ pub mod v6;
 pub mod v1710;
 // ---- mods v7 몸 ---- 위치 직접·물리 끄기·타기·충돌·예산 저금·모드 소리 (docs/lanes/mods-v7.md)
 pub mod v7;
+/// ---- animlib ---- 엔진 애니메이션 라이브러리 공용 부분·서버 재생 (docs/lanes/animlib.md)
+pub mod animlib;
 pub mod weather;
 pub mod randtick;
 pub mod reach;
 #[cfg(test)]
 mod combat_tests;
+#[cfg(test)]
+mod p01_189_tests;
 pub mod fire;
 pub mod hanging;
 pub mod lead;

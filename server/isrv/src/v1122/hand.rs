@@ -31,7 +31,6 @@ pub fn swing_offhand(srv: &mut Server, i: usize) {
 }
 
 /// 정품 1.12.2 pa.a(mb) → or.a(aed, amu, aip, OFF_HAND) tryUseItem 보조손. 클라는 주손이 PASS 일 때만 보낸다 (bib.aB rightClickMouse).
-/// 지금은 방패(ain.a setActiveHand)만 — 다른 보조손 쓰기(음식·활·던지기 등)는 미확인으로 남김
 pub fn use_offhand(srv: &mut Server, i: usize) {
     let p = &srv.players[i];
     if p.mode == 3 || p.using.is_some() {
@@ -46,6 +45,79 @@ pub fn use_offhand(srv: &mut Server, i: usize) {
         let p = &mut srv.players[i];
         p.using = Some(t);
         p.v12.using_off = true;
+        return;
+    }
+    let h = srv.players[i].inv.held;
+    let swap = |srv: &mut Server| {
+        let inv = &mut srv.players[i].inv;
+        std::mem::swap(&mut inv.main[h], &mut inv.offhand);
+    };
+    swap(srv);
+    crate::items::use_item(srv, i);
+    if i < srv.players.len() {
+        swap(srv);
+        if srv.players[i].using.is_some() {
+            srv.players[i].v12.using_off = true;
+        }
+        srv.send_slot(i, 36 + h as i16);
+        srv.send_slot(i, 45);
+    }
+}
+
+/// 1.12.2 0x0A UseEntity 보조손 (hand == 1, ext::USE_OFFHAND_ENTITY):
+/// 주손과 보조손을 잠깐 바꿔 1.8.9 상호작용 경로(tick::use_entity / use_entity_at)를 실행한다.
+pub fn use_offhand_entity(srv: &mut Server, i: usize, body: &[u8]) {
+    let mut b = crate::proto::Buf::new(body);
+    let (Ok(target), Ok(action)) = (b.varint(), b.varint()) else { return };
+    let hy = if action == 2 {
+        let (Ok(_hx), Ok(hy), Ok(_hz)) = (b.f32(), b.f32(), b.f32()) else { return };
+        Some(hy)
+    } else {
+        None
+    };
+    let h = srv.players[i].inv.held;
+    let swap = |srv: &mut Server| {
+        let inv = &mut srv.players[i].inv;
+        std::mem::swap(&mut inv.main[h], &mut inv.offhand);
+    };
+    swap(srv);
+    if let Some(hy) = hy {
+        crate::tick::use_entity_at(srv, i, target, hy);
+    } else {
+        crate::tick::use_entity(srv, i, target, action);
+    }
+    if i < srv.players.len() {
+        swap(srv);
+        srv.send_slot(i, 36 + h as i16);
+        srv.send_slot(i, 45);
+    }
+}
+
+/// ---- isrv12c ---- pa.a(ma) 손 1 (ext::USE_OFFHAND_BLOCK, 본문은 1.8.9 C08 꼴): or.a(aed, amu, aip, ub, et, fa, …) 를 보조손 물건으로.
+/// 1.12 클라는 주손이 PASS 일 때만 보조손을 보낸다 (블록 열기는 주손 차례에 끝남). 보조손이 비었으면 PASS.
+/// isrv 는 1.8.9 놓기(tick::place)를 쓰므로 든 칸과 보조손을 잠깐 바꿔 부르고 되돌린 뒤 두 칸을 다시 보낸다 (근사 — 정품은 손 enum 으로 바로).
+pub fn use_offhand_block(srv: &mut Server, i: usize, body: &[u8]) {
+    let mut b = crate::proto::Buf::new(body);
+    let (Ok((x, y, z)), Ok(face)) = (b.pos(), b.u8()) else { return };
+    let _ = b.slot();
+    let (Ok(cx), Ok(cy), Ok(cz)) = (b.u8(), b.u8(), b.u8()) else { return };
+    let p = &srv.players[i];
+    let Some(id) = p.inv.offhand.as_ref().map(|it| it.id) else { return };
+    // or.a: aed.dt().a(ain) 쿨다운 중이면 PASS
+    if crate::v1122::combat::cooling(srv, i, id) {
+        return;
+    }
+    let h = srv.players[i].inv.held;
+    let swap = |srv: &mut Server| {
+        let inv = &mut srv.players[i].inv;
+        std::mem::swap(&mut inv.main[h], &mut inv.offhand);
+    };
+    swap(srv);
+    crate::tick::place(srv, i, x, y, z, face, (cx as f32 / 16.0, cy as f32 / 16.0, cz as f32 / 16.0));
+    if i < srv.players.len() {
+        swap(srv);
+        srv.send_slot(i, 36 + h as i16);
+        srv.send_slot(i, 45);
     }
 }
 
@@ -91,5 +163,47 @@ mod tests {
         crate::v1122::combat::set_cooldown(&mut srv, 0, crate::v1122::shield::SHIELD, 100);
         use_offhand(&mut srv, 0);
         assert!(srv.players[0].using.is_none());
+    }
+
+    #[test]
+    fn offhand_food_and_ender_pearl() {
+        let mut srv = srv12();
+        srv.players[0].food = 10;
+        srv.players[0].inv.held = 0;
+        srv.players[0].inv.main[0] = Some(crate::proto::Item::new(276, 1, 0));
+        // Apple (260) in offhand starts eating with using_off = true
+        srv.players[0].inv.offhand = Some(crate::proto::Item::new(260, 2, 0));
+        srv.tick = 15;
+        use_offhand(&mut srv, 0);
+        assert_eq!(srv.players[0].using, Some(15));
+        assert!(srv.players[0].v12.using_off);
+        assert_eq!(srv.players[0].inv.main[0].as_ref().map(|i| i.id), Some(276));
+        assert_eq!(srv.players[0].inv.offhand.as_ref().map(|i| i.id), Some(260));
+
+        // Ender pearl (368) in offhand throws and decrements offhand count
+        srv.players[0].using = None;
+        srv.players[0].v12.using_off = false;
+        srv.players[0].inv.offhand = Some(crate::proto::Item::new(368, 2, 0));
+        use_offhand(&mut srv, 0);
+        assert_eq!(srv.players[0].inv.offhand.as_ref().map(|i| i.count), Some(1));
+        assert_eq!(srv.players[0].inv.main[0].as_ref().map(|i| i.id), Some(276));
+    }
+
+    #[test]
+    fn offhand_use_entity_feeds_cow() {
+        let mut srv = srv12();
+        srv.players[0].x = 0.0;
+        srv.players[0].y = 64.0;
+        srv.players[0].z = 0.0;
+        srv.players[0].inv.held = 0;
+        srv.players[0].inv.main[0] = Some(crate::proto::Item::new(276, 1, 0));
+        // Bucket (325) in offhand milks a cow into milk bucket (335)
+        srv.players[0].inv.offhand = Some(crate::proto::Item::new(325, 1, 0));
+        let eid = crate::mob::summon(&mut srv, crate::mob::Kind::Cow, 1.0, 64.0, 0.0);
+        let mut o = Out(Vec::new());
+        o.varint(eid).varint(0);
+        use_offhand_entity(&mut srv, 0, &o.0);
+        assert_eq!(srv.players[0].inv.offhand.as_ref().map(|i| i.id), Some(335), "offhand bucket should become milk bucket");
+        assert_eq!(srv.players[0].inv.main[0].as_ref().map(|i| i.id), Some(276), "mainhand sword untouched");
     }
 }

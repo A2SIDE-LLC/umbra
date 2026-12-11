@@ -20,7 +20,10 @@ pub const RANDOM_TICK: &[u16] = &[
     2, 6, 8, 10, 11, 18, 28, 31, 32, 37, 38, 39, 40, 50, 51, 59, 60, 70, 72, 74, 75, 76, 77, 78, 79, 80, 81, 83, 86, 90, 91, 92, 104, 105, 106, 110, 111,
     115, 127, 131, 132, 141, 142, 143, 147, 148, 161, 171, 175,
     // ---- isrv12 ---- 1.12 aov 비트·arw 마그마 (a(true) tickRandomly) — 1.12.2 서버 세계에만 있다
-    207, 213,
+    // ---- fix12s-core ---- aqt 서리 얼음 (aro BlockIce 생성자 a(true))
+    207, 212, 213,
+    // ---- fix12s-content ---- apj 코러스 꽃 (생성자 a(true))
+    200,
 ];
 
 /// afh.s() useNeighborBrightness 인 블록 id
@@ -40,6 +43,11 @@ pub fn ticks_randomly(id: u16) -> bool {
         }
         t
     });
+    // ---- raid1165 ---- 1.16.5 확장 블록의 무작위 틱 (거북 알 cbf.b)
+    if id >= crate::flat::EXT_FIRST && crate::flat::on() {
+        static EGG: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+        return id == *EGG.get_or_init(|| crate::flat::block("turtle_egg").map_or(0, |b| b.id));
+    }
     if id >= crate::v5::block::BLOCK_FIRST {
         // ---- mods v5 3단계 ---- 정의 hooks 의 random_tick
         return crate::v5::logic::ticks_randomly(id);
@@ -63,6 +71,19 @@ fn use_neighbor(id: u16) -> bool {
 
 pub fn mat(state: u16) -> u8 {
     crate::mob::blocks::table().info(state).mat
+}
+
+/// ---- engfix ---- [`mat`] 인데 v5 모드 블록 칸을 공기로 읽지 않는다 (mob/blocks 표는 번호 256 이상을 공기로 본다).
+/// 정의가 있으면 충돌 상자가 있을 때 b'e'(바위 — 막음·안 탐), 없으면 b'q'(막지 않음·안 탐). 재질 자체는 v5 에 없어 근사
+pub fn mat_cell(state: u16) -> u8 {
+    if state >> 4 >= crate::v5::BLOCK_MIN {
+        return match crate::v5::block::def(state >> 4) {
+            Some(d) if d.collision.iter().any(|c| !c.is_empty()) => b'e',
+            Some(_) => b'q',
+            None => b'a',
+        };
+    }
+    mat(state)
 }
 
 /// arm.h() canBurn — 정품 jar 로 물어 본 값: 나무 d·잎 j·덩굴 l·양털 n·카펫 r·TNT u
@@ -422,6 +443,12 @@ fn fill_with_rain(srv: &mut Server, x: i32, y: i32, z: i32) {
 /// 무작위 틱 한 번 (afh.a(adm,cj,alz,Random))
 pub fn random_tick(srv: &mut Server, x: i32, y: i32, z: i32, state: u16) {
     let id = state >> 4;
+    if id >= crate::flat::EXT_FIRST && crate::flat::on() {
+        if crate::mob::turtle::is_egg(state) {
+            crate::mob::turtle::egg_random_tick(srv, x, y, z, state);
+        }
+        return;
+    }
     match id {
         2 => grass(srv, x, y, z, false),
         110 => grass(srv, x, y, z, true),
@@ -429,6 +456,9 @@ pub fn random_tick(srv: &mut Server, x: i32, y: i32, z: i32, state: u16) {
         // 1.12 비트·마그마 (v1122::block_tick)
         b12::BEETROOTS => crate::v1122::block_tick::beetroot_random(srv, x, y, z, state),
         b12::MAGMA => crate::v1122::block_tick::magma_random(srv, x, y, z),
+        b12::FROSTED_ICE => crate::v1122::block_tick::frosted_tick(srv, x, y, z),
+        // ---- fix12s-content ---- apj 코러스 꽃
+        b12::CHORUS_FLOWER if b12::on() => crate::v1122::block_tick::chorus_flower_tick(srv, x, y, z),
         104 | 105 => stem(srv, x, y, z, state),
         115 => wart(srv, x, y, z, state),
         127 => cocoa(srv, x, y, z, state),
@@ -1149,7 +1179,12 @@ fn portal(srv: &mut Server, x: i32, y: i32, z: i32) {
 
 /// ajw.m getCanBlockBurn: 그 칸 재질이 탈 수 있나
 fn can_burn(srv: &Server, x: i32, y: i32, z: i32) -> bool {
-    mat_burns(mat(srv.world.get(x, y, z)))
+    let s = srv.world.get(x, y, z);
+    // ---- engfix ---- v5 모드 블록엔 재질이 없다: 불 성질(flammability)이 있으면 탄다 (근사 — 포지 isFlammable 기준, 정품 재질 표 아님)
+    if s >> 4 >= crate::v5::BLOCK_MIN {
+        return crate::fire::flammability(s >> 4) > 0;
+    }
+    mat_burns(mat(s))
 }
 
 /// ajw.f isSurroundingBlockFlammable: 여섯 이웃 (cq.values 순서 아래·위·북·남·서·동)
@@ -1171,7 +1206,7 @@ fn lava_fire(srv: &mut Server, x: i32, y: i32, z: i32) {
             px += dx;
             py += 1;
             pz += dz;
-            let m = mat(srv.world.get(px, py, pz));
+            let m = mat_cell(srv.world.get(px, py, pz));
             if m == b'a' {
                 if flammable_around(srv, px, py, pz) {
                     tick::set_block(srv, px, py, pz, 51 << 4);
@@ -1187,7 +1222,7 @@ fn lava_fire(srv: &mut Server, x: i32, y: i32, z: i32) {
             let dx = r.next_int_n(3) - 1;
             let dz = r.next_int_n(3) - 1;
             let (px, pz) = (x + dx, z + dz);
-            if is_air(srv, px, y + 1, pz) && can_burn(srv, px, y, pz) {
+            if mat_cell(srv.world.get(px, y + 1, pz)) == b'a' && can_burn(srv, px, y, pz) {
                 tick::set_block(srv, px, y + 1, pz, 51 << 4);
             }
         }

@@ -24,7 +24,7 @@ pub enum Group {
     Caps = 3,
     /// `mc_reg`·`mc_block`·`mc_item`·`mc_ent` — v5 콘텐츠 (서버와 등록표를 맞춘다)
     Content = 4,
-    /// `mc_srv`·`mc_srv_block`·`mc_srv_item`·`mc_srv_ent` — v5 서버 전용 (클라는 트랩)
+    /// `mc_srv`·`mc_srv_block`·`mc_srv_item`·`mc_srv_ent` — v5 서버 전용 (클라는 트랩). v6 `mc_srv_data`·`mc_srv_event`·`mc_net`, v7 `mc_srv_body`·`mc_srv_pack`·`mc_srv_anim` 도
     Server = 5,
     /// `mc_ui2` — v6 자유 UI (레인 C)
     Ui = 6,
@@ -121,7 +121,7 @@ pub const MODULES: &[(&str, Group, bool)] = &[
     ("mc", Group::Base, true),
     ("mc_fx", Group::Fx, true),
     // v4-anim 은 실제로는 `mc` 안(`mc.anim_*`·`actor_*`). isrv 의 CLIENT_MODULES 에 이름만 있어 같은 그룹으로 둔다
-    ("mc_anim", Group::Base, false),
+    ("mc_anim", Group::Base, true), // ---- animlib ---- 구현 (클라: 정품 몸·몹에 키프레임 클립)
     ("mc_render", Group::Render, true),
     ("mc_caps", Group::Caps, true),
     ("mc_reg", Group::Content, true),
@@ -137,6 +137,15 @@ pub const MODULES: &[(&str, Group, bool)] = &[
     ("mc_srv_body", Group::Server, true),
     ("mc_sound", Group::Fx, true),
     ("mc_srv_pack", Group::Server, true), // ---- rtmpack ---- 서버 팩 읽기 (v7)
+    // ---- animlib ---- 서버가 엔티티에 클립 틀기 (docs/lanes/animlib.md)
+    ("mc_srv_anim", Group::Server, true),
+    // ---- modgroups ---- v6 서버 레인 모듈 (docs/lanes/mods-v6-server.md §7). 묶음표에 없어 「쓰는 것」·자동 승인 판정에서 빠졌었다
+    // (`exec`=명령 실행·`op_set`·`explode` 같은 센 함수도 「자동 승인 가능」). 서버 상태 읽기·쓰기·사건 버스·모드 패킷 = server (사람 심사).
+    // mc_net 은 클라 쪽 `send` 도 있지만 같은 모드의 서버 짝과만 말하는 길이라 server 에 둔다 (`net` 은 바깥 네트워크 mc_http 자리,
+    // LEGACY 밖이라 groups 없는 옛 모드 rtm·srv_showcase 가 링크 거부된다)
+    ("mc_srv_data", Group::Server, true),
+    ("mc_srv_event", Group::Server, true),
+    ("mc_net", Group::Server, true),
     // ---- v6 예약 (레인 B·C·이후 단계) ----
     ("mc_ui2", Group::Ui, false),
     ("mc_container", Group::Container, false),
@@ -163,7 +172,7 @@ pub const AUTO_GROUPS: GroupSet = GroupSet((1 << Group::Base as u8) | (1 << Grou
 pub const DEFAULT_REMOTE_GROUPS: GroupSet = GroupSet(GroupSet::ALL.0 & !(1 << Group::Gameplay as u8));
 
 /// `mc` 안에서 입력·송신에 닿는 import (그룹은 base 지만 자동 승인에서 뺀다 — 사람 심사)
-pub const INPUT_FLAGGED: &[&str] = &["chat_send", "channel_send", "action", "set_hold", "freelook"];
+pub const INPUT_FLAGGED: &[&str] = &["chat_send", "channel_send", "action", "set_hold", "freelook", /* ---- engcli ---- 내 달리기 끄기 (set_hold 와 같은 입력) */ "stop_sprint", /* ---- eng3 ---- 내 몸 자리 (서버 허락 안) */ "pos_set", /* ---- eng4 ---- 휠을 핫바에서 빼앗기 */ "wheel_grab"];
 
 /// 매니페스트 JSON(`mc189-mod`)의 `groups`. 없으면 None (= v1~v5 방식), 있으면 이름 검사
 pub fn manifest_groups(body: &[u8]) -> Result<Option<GroupSet>, String> {
@@ -376,6 +385,23 @@ impl Policy {
     pub fn allow_all() -> Policy {
         Policy { mode: Mode::AllowAll, approved_too: true, groups: GroupSet::ALL, list: Vec::new() }
     }
+    /// ---- lanmods ---- 「LAN 열기」 한 내장 서버가 접속자에게 보내는 기본 정책: 모든 모드 허용, 그룹은 gameplay 를 뺀 전부
+    /// (`v6.policy=allow-all` 에 `v6.policy.groups` 를 안 준 것과 같은 뜻)
+    pub fn lan_default() -> Policy {
+        Policy { mode: Mode::AllowAll, approved_too: true, groups: DEFAULT_REMOTE_GROUPS, list: Vec::new() }
+    }
+    /// ---- lanmods ---- LAN 열기 화면의 고름 → 보낼 정책. `allow` 끔 = 아무것도 안 보냄(예전처럼 정책 없는 서버 = 승인 모드만).
+    /// `gameplay` 켬 = gameplay 그룹까지 허락
+    pub fn lan(allow: bool, gameplay: bool) -> Option<Policy> {
+        if !allow {
+            return None;
+        }
+        let mut p = Policy::lan_default();
+        if gameplay {
+            p.groups = p.groups.with(Group::Gameplay);
+        }
+        Some(p)
+    }
 
     /// `01 ‖ 판(1) ‖ mode u8 ‖ flags u8(bit0 approved_too) ‖ groups u32be ‖ n varint ‖ sha256[32]×n`
     pub fn encode(&self) -> Vec<u8> {
@@ -419,19 +445,20 @@ impl Policy {
         Ok(Some(Policy { mode, approved_too: flags & 1 != 0, groups, list }))
     }
 
-    /// isrv 설정 (server.properties 식). `v6.policy` 가 없으면 None = 아무것도 안 보낸다 (클라는 승인 모드만)
-    /// - `v6.policy` = `approved-only` | `allow-all` | `allowlist`
+    /// isrv 설정 (server.properties 식). `v6.policy` 가 없거나 비었거나 `none` 이면 None = 아무것도 안 보낸다 (클라는 승인 모드만)
+    /// - `v6.policy` = `none` | `approved-only` | `allow-all` | `allowlist`
     /// - `v6.policy.groups` = 링크해도 되는 그룹 쉼표 목록, 또는 `all` (기본: gameplay 를 뺀 전부)
     /// - `v6.policy.allow` = `+gameplay,-net` 처럼 기본에서 더하고 빼기 (groups 뒤에 적용)
     /// - `v6.policy.allowlist` = sha256 16진수 쉼표 목록
     /// - `v6.policy.allowlist_approved` = `true`(기본) | `false`
     pub fn from_props(p: &crate::props::Props) -> Result<Option<Policy>, String> {
-        let Some(m) = p.str("v6.policy").map(str::trim).filter(|s| !s.is_empty()) else { return Ok(None) };
+        // ---- lanmods ---- `none` = 전용 서버 server.properties 에 기본으로 적히는 값 (설정이 있다는 걸 주인이 보게)
+        let Some(m) = p.str("v6.policy").map(str::trim).filter(|s| !s.is_empty() && *s != "none") else { return Ok(None) };
         let mode = match m {
             "approved-only" => Mode::ApprovedOnly,
             "allow-all" => Mode::AllowAll,
             "allowlist" => Mode::Allowlist,
-            o => return Err(format!("v6.policy = {o} 를 모른다 (approved-only | allow-all | allowlist)")),
+            o => return Err(format!("v6.policy = {o} 를 모른다 (none | approved-only | allow-all | allowlist)")),
         };
         let mut groups = match p.str("v6.policy.groups").map(str::trim).filter(|s| !s.is_empty()) {
             None => DEFAULT_REMOTE_GROUPS,
@@ -509,16 +536,28 @@ mod tests;
 
 // ------------------------------------------------------------------ isrv 쪽 보내기
 
-/// Server::join 끝 (v5 Hello 보다 먼저): 설정에 `v6.policy` 가 있으면 S3F `gesshoku:policy` 한 통.
-/// 없으면 아무것도 안 보낸다 — 클라는 정책 없는 서버(승인 모드만)로 본다. 설정이 틀리면 로그만 남기고 안 보낸다(= 가장 좁은 기본)
-pub fn on_join(srv: &mut crate::server::Server, i: usize) {
+/// 이 접속자에게 보낼 정책 (없으면 None = 안 보냄). 순서:
+/// 1. 설정 `v6.policy` (전용 서버 server.properties · 내장 서버 props) — 서버 주인이 적은 것이 이긴다
+/// 2. ---- lanmods ---- 「LAN 열기」 한 내장 서버: LAN 화면에서 주인이 고른 정책 (기본 [`Policy::lan_default`], 끄면 안 보냄)
+/// 3. 그 밖: 안 보냄 — 클라는 정책 없는 서버(승인 모드만)로 본다
+///
+/// 설정이 틀리면 로그만 남기고 안 보낸다(= 가장 좁은 기본). LAN 고름으로 메우지 않는다 — 주인이 적은 설정이 틀린 것이라서
+pub fn join_policy(srv: &crate::server::Server) -> Option<Policy> {
     match Policy::from_props(&srv.props) {
-        Ok(Some(p)) => {
-            let mut o = crate::proto::Out::id(0x3F);
-            o.string(CH_POLICY).bytes(&p.encode());
-            srv.players[i].conn.send(o);
+        Ok(Some(p)) => Some(p),
+        Ok(None) => srv.lan().and_then(|_| srv.lan_policy()),
+        Err(e) => {
+            eprintln!("[isrv] v6 정책 설정 오류: {e} — 정책을 보내지 않는다 (클라는 승인 모드만)");
+            None
         }
-        Ok(None) => {}
-        Err(e) => eprintln!("[isrv] v6 정책 설정 오류: {e} — 정책을 보내지 않는다 (클라는 승인 모드만)"),
+    }
+}
+
+/// Server::join 끝 (v5 Hello 보다 먼저): [`join_policy`] 가 있으면 S3F `gesshoku:policy` 한 통
+pub fn on_join(srv: &mut crate::server::Server, i: usize) {
+    if let Some(p) = join_policy(srv) {
+        let mut o = crate::proto::Out::id(0x3F);
+        o.string(CH_POLICY).bytes(&p.encode());
+        srv.players[i].conn.send(o);
     }
 }

@@ -310,3 +310,193 @@ fn 훅_전달과_트랩() {
     assert_eq!(crate::block::item(bad as i32).unwrap().stack, 64);
     done(srv, base);
 }
+
+/// ---- kaiz-eng ---- R2: 「다시 켜면 복구」 실증 시험.
+/// v5 모드(블록·타일 엔티티·엔티티·아이템)를 켠 상태로 월드·청크·상자·인벤토리를 디스크에 저장 →
+/// 모드를 끄고(disabled.json) 같은 월드를 열어 자리표시 보존 확인 후 다시 디스크에 저장 →
+/// 모드를 다시 켜고 같은 월드를 열었을 때 블록(번호+meta)·TE·엔티티·상자·인벤토리가 모두 원래대로 돌아오는지 검증한다.
+#[test]
+fn r2_모드_꺼진_채_저장해도_다시_켜면_블록_te_엔티티_아이템_복구() {
+    use crate::container::tiles::{TKind, Tile};
+    use crate::mob::Extra;
+    use crate::nbt::{Compound, Tag};
+    use super::ent;
+
+    let base = crate::scratch().join(format!("v5-r2-roundtrip-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mods = base.join("mods");
+    let world_dir = base.join("world");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::create_dir_all(&world_dir).unwrap();
+
+    // 블록(rail)·아이템(ticket)·엔티티(train)를 모두 등록하는 WAT v5 모드
+    let imports = r#"(import "mc_reg" "block_def" (func $bdef (param i32 i32) (result i32)))
+  (import "mc_reg" "item_def" (func $idef (param i32 i32) (result i32)))
+  (import "mc_reg" "entity_def" (func $edef (param i32 i32) (result i32)))"#;
+    let bjson = r#"{"name":"rail","hardness":2.0}"#;
+    let ijson = r#"{"name":"ticket"}"#;
+    let ejson = r#"{"name":"train","width":1.5,"height":2.0}"#;
+    let body = format!(
+        r#"(data (i32.const 1000) "{b}")
+  (data (i32.const 1100) "{i}")
+  (data (i32.const 1200) "{e}")"#,
+        b = bjson.replace('"', "\\\""),
+        i = ijson.replace('"', "\\\""),
+        e = ejson.replace('"', "\\\""),
+    );
+    let common_extra = format!(
+        "(drop (call $bdef (i32.const 1000) (i32.const {}))) (drop (call $idef (i32.const 1100) (i32.const {}))) (drop (call $edef (i32.const 1200) (i32.const {})))",
+        bjson.len(),
+        ijson.len(),
+        ejson.len()
+    );
+    let wasm = wat::parse_str(wat(&T { id: "rtmtest", imports, body: &body, common_extra: &common_extra, ..Default::default() })).unwrap();
+    std::fs::write(mods.join("rtmtest.wasm"), &wasm).unwrap();
+
+    let props = crate::props::Props::default();
+    let uuid = 0x1122_3344_5566_7788_99aa_bbcc_ddee_ff00u128;
+
+    // ── 1단계: 모드 ON — 블록·TE·엔티티·상자·인벤토리를 두고 디스크에 저장 ──
+    let (rail_id, ticket_id, train_id);
+    {
+        let mut level = crate::level::Level::create(&world_dir, "r2", 1, 1, false, true, "flat", "", false);
+        let v = super::srv::open(Some(&mods), &world_dir, &mut level.data, &props).expect("1단계 v5");
+        block::install(Some(v.blocks.clone()));
+        vi::install(Some(v.items.clone()));
+        ent::install(Some(v.ents.clone()));
+        rail_id = v.blocks.num("rtmtest:rail").expect("rail 번호");
+        ticket_id = v.items.num("rtmtest:ticket").expect("ticket 번호");
+        train_id = v.ents.num("rtmtest:train").expect("train 번호");
+        assert!(!v.blocks.def(rail_id).unwrap().missing);
+
+        let mut world = crate::world::World::new(&world_dir, 0, crate::gen::for_level(1, "flat", "", false));
+        world.v5_keep = v.keep_ids();
+        world.load_chunk(0, 0);
+        // 모드 블록(meta=5) + 타일 엔티티(gesshoku:te)
+        world.set(2, 5, 2, (rail_id << 4) | 5);
+        let mut te = Compound::new();
+        te.set("id", Tag::Str("gesshoku:te".into()));
+        te.set("x", Tag::Int(2));
+        te.set("y", Tag::Int(5));
+        te.set("z", Tag::Int(2));
+        te.set("B", Tag::Str("rtmtest:rail".into()));
+        te.set("D", Tag::Bytes(vec![0xDE, 0xAD, 0xBE, 0xEF]));
+        // 상자 블록(54) + 상자 안 모드 아이템(ticket 3개)과 블록 아이템(rail 2개)
+        world.set(4, 5, 4, 54 << 4);
+        let mut chest = Tile::new(TKind::Chest);
+        chest.items[0] = Some(Item::new(ticket_id as i16, 3, 0));
+        chest.items[1] = Some(Item::new(rail_id as i16, 2, 0));
+        let chest_nbt = chest.to_nbt((4, 5, 4));
+        // 모드 엔티티(gesshoku:ent)
+        let mut etag = Compound::new();
+        etag.set("id", Tag::Str(ent::SAVE_ID.into()));
+        etag.set("E", Tag::Str("rtmtest:train".into()));
+        etag.set("D", Tag::Bytes(vec![9, 8, 7]));
+        etag.set("Pos", Tag::doubles(&[6.5, 5.0, 6.5]));
+        let c = world.chunks.get_mut(&(0, 0)).unwrap();
+        c.extra.set("TileEntities", Tag::List(10, vec![Tag::Compound(te), Tag::Compound(chest_nbt)]));
+        c.extra.set("Entities", Tag::List(10, vec![Tag::Compound(etag)]));
+        c.dirty = true;
+        world.save(false).unwrap();
+        level.save(None).unwrap();
+        // 플레이어 인벤토리 NBT 저장
+        let mut inv = crate::inventory::Inventory::default();
+        inv.main[0] = Some(Item::new(ticket_id as i16, 5, 0));
+        inv.main[1] = Some(Item::new(rail_id as i16, 4, 0));
+        let mut pdata = Compound::new();
+        pdata.set("Inventory", inv.to_nbt());
+        level.save_player(uuid, &pdata).unwrap();
+        block::install(None);
+        vi::install(None);
+        ent::install(None);
+    }
+
+    // ── 2단계: 모드 OFF(disabled.json) — 열고 자리표시 보존 확인 뒤 디스크에 다시 저장 ──
+    std::fs::write(mods.join("disabled.json"), br#"["rtmtest"]"#).unwrap();
+    {
+        let mut level = crate::level::Level::load(&world_dir).expect("2단계 level.dat");
+        let v = super::srv::open(Some(&mods), &world_dir, &mut level.data, &props).expect("2단계 자리표시 v5");
+        assert!(v.keep_ids(), "번호표가 남아 keep_ids == true");
+        assert!(v.blocks.def(rail_id).unwrap().missing, "모드 꺼짐 → 자리표시 블록");
+        assert_eq!(v.blocks.def(rail_id).unwrap().hardness, -1.0, "자리표시는 부술 수 없음");
+        assert!(v.items.def(ticket_id).unwrap().missing, "모드 꺼짐 → 자리표시 아이템");
+        block::install(Some(v.blocks.clone()));
+        vi::install(Some(v.items.clone()));
+        ent::install(None);
+
+        let mut world = crate::world::World::new(&world_dir, 0, crate::gen::for_level(1, "flat", "", false));
+        world.v5_keep = v.keep_ids();
+        world.load_chunk(0, 0);
+        // 블록·meta 그대로 보존
+        assert_eq!(world.get(2, 5, 2), (rail_id << 4) | 5, "모드 꺼져도 블록+meta 유지");
+        // 상자·인벤토리 아이템도 자리표시 ItemRow 로 왕복 보존
+        let c = world.chunks.get_mut(&(0, 0)).unwrap();
+        let chest_c = c.extra.list("TileEntities").iter().filter_map(|t| t.compound()).find(|c| c.str("id") == "Chest").expect("상자 TE").clone();
+        let chest = Tile::from_nbt(TKind::Chest, &chest_c);
+        assert_eq!(chest.items[0].as_ref().map(|x| (x.id, x.count)), Some((ticket_id as i16, 3)));
+        assert_eq!(chest.items[1].as_ref().map(|x| (x.id, x.count)), Some((rail_id as i16, 2)));
+        let pdata = level.load_player(uuid).expect("플레이어 저장");
+        let mut inv = crate::inventory::Inventory::default();
+        inv.from_nbt(pdata.list("Inventory"));
+        assert_eq!(inv.main[0].as_ref().map(|x| (x.id, x.count)), Some((ticket_id as i16, 5)));
+        assert_eq!(inv.main[1].as_ref().map(|x| (x.id, x.count)), Some((rail_id as i16, 4)));
+        // 꺼진 채로 수정·저장 (실제 월드 입장 뒤 저장하고 나오는 시나리오)
+        c.dirty = true;
+        world.save(false).unwrap();
+        let mut pdata2 = Compound::new();
+        pdata2.set("Inventory", inv.to_nbt());
+        level.save_player(uuid, &pdata2).unwrap();
+        level.save(None).unwrap();
+        block::install(None);
+        vi::install(None);
+    }
+
+    // ── 3단계: 모드 다시 ON — 모든 요소가 원래 번호·데이터 그대로 복구되는지 확인 ──
+    std::fs::write(mods.join("disabled.json"), b"[]").unwrap();
+    {
+        let mut level = crate::level::Level::load(&world_dir).expect("3단계 level.dat");
+        let v = super::srv::open(Some(&mods), &world_dir, &mut level.data, &props).expect("3단계 복구 v5");
+        assert_eq!(v.blocks.num("rtmtest:rail"), Some(rail_id), "블록 번호 동일");
+        assert!(!v.blocks.def(rail_id).unwrap().missing, "자리표시 해제");
+        assert_eq!(v.items.num("rtmtest:ticket"), Some(ticket_id), "아이템 번호 동일");
+        assert!(!v.items.def(ticket_id).unwrap().missing);
+        assert_eq!(v.ents.num("rtmtest:train"), Some(train_id), "엔티티 번호 동일");
+        block::install(Some(v.blocks.clone()));
+        vi::install(Some(v.items.clone()));
+        ent::install(Some(v.ents.clone()));
+
+        let mut world = crate::world::World::new(&world_dir, 0, crate::gen::for_level(1, "flat", "", false));
+        world.v5_keep = v.keep_ids();
+        world.load_chunk(0, 0);
+        // 1) 블록 + meta 복구
+        assert_eq!(world.get(2, 5, 2), (rail_id << 4) | 5, "블록+meta 완전 복구");
+        let c = &world.chunks[&(0, 0)];
+        // 2) 타일 엔티티(gesshoku:te) 복구
+        let te = c.extra.list("TileEntities").iter().filter_map(|t| t.compound()).find(|c| c.str("id") == "gesshoku:te").expect("gesshoku:te 복구");
+        assert_eq!(te.str("B"), "rtmtest:rail");
+        assert_eq!(te.bytes("D"), Some(&[0xDEu8, 0xAD, 0xBE, 0xEF][..]));
+        // 3) 모드 엔티티(gesshoku:ent) 복구
+        let et = c.extra.list("Entities").iter().filter_map(|t| t.compound()).find(|c| c.str("id") == ent::SAVE_ID).expect("gesshoku:ent 복구");
+        let mob = crate::mob::store::read(et, 1).expect("모드 몹 인스턴스 복구");
+        match &mob.x {
+            Extra::V5(m) => assert_eq!((m.num, m.data.as_slice(), m.def.name.as_str()), (train_id, &[9u8, 8, 7][..], "rtmtest:train")),
+            other => panic!("V5 몹이어야 함: {other:?}"),
+        }
+        // 4) 상자 아이템 복구
+        let chest_c = c.extra.list("TileEntities").iter().filter_map(|t| t.compound()).find(|c| c.str("id") == "Chest").expect("상자 TE");
+        let chest = Tile::from_nbt(TKind::Chest, chest_c);
+        assert_eq!(chest.items[0].as_ref().map(|x| (x.id, x.count)), Some((ticket_id as i16, 3)));
+        assert_eq!(chest.items[1].as_ref().map(|x| (x.id, x.count)), Some((rail_id as i16, 2)));
+        // 5) 플레이어 인벤토리 복구
+        let pdata = level.load_player(uuid).expect("플레이어 저장");
+        let mut inv = crate::inventory::Inventory::default();
+        inv.from_nbt(pdata.list("Inventory"));
+        assert_eq!(inv.main[0].as_ref().map(|x| (x.id, x.count)), Some((ticket_id as i16, 5)));
+        assert_eq!(inv.main[1].as_ref().map(|x| (x.id, x.count)), Some((rail_id as i16, 4)));
+
+        block::install(None);
+        vi::install(None);
+        ent::install(None);
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -186,6 +186,15 @@ pub fn names() -> &'static Vec<String> {
 
 /// na.a(String) — 이 이름의 통계가 있나
 pub fn is_stat(id: &str) -> bool {
+    // ---- isrv12b ---- 1.12.2 qs.d(): af[id] = qk("stat.useItem.", 아이템) 를 ain.g 의 모든 아이템(블록 아이템 ahb 포함)에 등록.
+    // 1.8.9 표(names, 블록 아이템 뺌)는 그대로 두고 1.12.2 서버에서만 모든 아이템의 useItem 을 받는다
+    if crate::v1122::item::on() {
+        if let Some(r) = id.strip_prefix("stat.useItem.minecraft.") {
+            if crate::block::item_by_name(r).is_some() {
+                return true;
+            }
+        }
+    }
     names().iter().any(|n| n == id)
 }
 

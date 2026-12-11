@@ -46,8 +46,21 @@ pub fn keys(sx: i32, sz: i32) -> Vec<(i32, i32)> {
     v
 }
 
+/// ---- ui1165 ---- 지금 적재 중인 스폰 둘레 (스폰 x, 스폰 z, 끝낸 수) — 클라 1.16 LevelLoadingScreen(dog) 의 청크 지도가 읽는다.
+/// 끝낸 n 개 = keys(sx, sz)[..n] (병렬이어도 설치는 요청 순서). 적재 전이면 None
+pub static PREP: std::sync::Mutex<Option<(i32, i32, u32)>> = std::sync::Mutex::new(None);
+
+fn prep_set(v: Option<(i32, i32, u32)>) {
+    *PREP.lock().unwrap_or_else(|e| e.into_inner()) = v;
+}
+
 /// 스폰 둘레를 불러온다. `progress(n)` 은 끝낸 수(0..=625).
-pub fn initial_world_chunk_load(world: &mut World, sx: i32, sz: i32, mut progress: impl FnMut(u32)) {
+pub fn initial_world_chunk_load(world: &mut World, sx: i32, sz: i32, mut progress0: impl FnMut(u32)) {
+    prep_set(Some((sx, sz, 0)));
+    let mut progress = |n: u32| {
+        prep_set(Some((sx, sz, n)));
+        progress0(n)
+    };
     eprintln!("[isrv] Preparing start region for level 0");
     let keys = keys(sx, sz);
     let mut last_log = Instant::now();

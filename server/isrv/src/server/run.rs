@@ -133,6 +133,11 @@ impl Server {
             self.prof.tree.a = true;
         }
         self.prof.start("jobs");
+        // ---- isdpack ---- 1.13+ MinecraftServer.b: 맨 앞 "commandFunctions" (vx.d — tick 태그 → load 태그)
+        if self.dpack.on {
+            self.prof.end_start("commandFunctions");
+            crate::datapack::tick(self);
+        }
         self.prof.end_start("levels");
         // lo.b(): 거절 검사 → S03 → S02 → 같은 UUID 내보내고 기다리기 (online.rs admit)
         let fresh: Vec<NewConn> = std::iter::from_fn(|| self.incoming.try_recv().ok()).collect();
@@ -146,8 +151,16 @@ impl Server {
         crate::v5::event::tick_start(self);
         // mods v5: 모드 틱 (예산·트랩 검사 — 넘긴 모드만 내리고 서버는 계속)
         crate::v5::srv::tick(self);
+        // ---- isplug ---- 플러그인 스케줄러 (때가 된 작업 → TASK 사건)
+        #[cfg(feature = "mods")]
+        crate::plugin::tick(self);
         let cmds: Vec<String> = self.shared.commands.lock().map(|mut g| std::mem::take(&mut *g)).unwrap_or_default();
         for c in cmds {
+            // ---- isplug ---- 콘솔: /plugins·/plugin · 플러그인 명령 (보낸이 = 콘솔, eid -1)
+            #[cfg(feature = "mods")]
+            // ---- isplug2 ---- COMMAND 사건(보낸이 콘솔)도 — 플러그인이 막거나 볼 수 있다
+            let out = crate::plugin::console_line(self, &c);
+            #[cfg(not(feature = "mods"))]
             let out = crate::cmd::run(self, None, &c);
             let name = c.trim_start_matches('/').split_whitespace().next().unwrap_or("").to_ascii_lowercase();
             for l in out {
@@ -159,6 +172,11 @@ impl Server {
                 eprintln!("[isrv] {}", crate::cmd_tr::plain(&l));
                 crate::cmd::notify_ops_console(self, &name, &l);
             }
+        }
+        // LAN 공개로 치트가 켜졌으면 (Handle::set_lan) 들어와 있는 사람 모두에게 권한 사건(24+단계) + 그 권한의 명령 나무를 다시
+        // — 정품 1.16.5 IntegratedServer.publishServer 끝의 sendCommands. 안 하면 주인 클라가 op 아닌 나무(12개)를 계속 써서 /gamemode 가 「알 수 없는 명령」
+        if self.shared.lan_perm_dirty.swap(false, Ordering::SeqCst) {
+            self.resend_perms_all();
         }
         // 시간 (WorldServer.tick: doDaylightCycle 이면 DayTime+1, Time 은 항상)
         self.world.time += 1;
@@ -182,6 +200,13 @@ impl Server {
         }
         self.prof.end_start("connection");
         self.prof.end_start("players");
+        // ---- isrv12c ---- 1.12 MinecraftServer.D: players 다음 commandFunctions (nt.e)
+        if self.props.ver == crate::ver::SrvVer::V1_12_2 {
+            self.prof.end_start("commandFunctions");
+            crate::v1122::function::tick(self);
+        }
+        // ---- isdpack ---- 데이터팩 발전 과제 (tick·location·inventory_changed)
+        crate::datapack::tick_players(self);
         self.prof.end_start("tickables");
         self.prof.end();
         // 적재된 청크 수 (메모리 확인용 — docs/lanes/rs-mt.md)
@@ -308,6 +333,8 @@ impl Server {
         self.flush_block_changes();
         t.done(&mut self.prof, "tick.blocks");
         let t = crate::prof::Mark::new();
+        // ---- raid1165 ---- aag.a: 습격(Raids.tick)은 엔티티 앞
+        crate::mob::raid::tick(self);
         crate::entity::tick_entities(self);
         crate::lightning::tick(self);
         t.done(&mut self.prof, "tick.entity");
@@ -315,6 +342,8 @@ impl Server {
         crate::mob::tick(self);
         // ---- mods v6 서버 ---- 이번 틱에 죽은 몹 ENTITY_DEATH POST
         crate::v5::event::deaths(self);
+        // ---- raid1165 ---- 블록 엔티티(벌집)는 엔티티 뒤
+        crate::mob::hive::tick(self);
         t.done(&mut self.prof, "tick.mob");
         let t = crate::prof::Mark::new();
         crate::vehicle::tick(self);
@@ -352,6 +381,8 @@ impl Server {
                 if timeout && !p.conn.is_closed() {
                     p.conn.kick("Timed out");
                 }
+                // ---- lan16 ---- 정품 lm.a(eu): 「이름 lost connection: 사유」 (호스트 기록에 왜 끊겼는지 남게 — 버그 #16 은 이 줄이 없어 원인을 못 가렸다)
+                eprintln!("[isrv] {} lost connection: {}", p.name, p.conn.close_reason().unwrap_or_else(|| "End of stream".into()));
                 self.leave(i);
             } else {
                 i += 1;
@@ -376,8 +407,10 @@ impl Server {
             }
             for p in &self.players {
                 let (pcx, pcz) = p.chunk();
-                for cx in pcx - p.view - 1..=pcx + p.view + 1 {
-                    for cz in pcz - p.view - 1..=pcz + p.view + 1 {
+                // ---- s1165b ---- 보내는 반지름(시야 + chunk_send_extra) 바깥 한 칸까지
+                let v = p.view + self.props.ver.chunk_send_extra();
+                for cx in pcx - v - 1..=pcx + v + 1 {
+                    for cz in pcz - v - 1..=pcz + v + 1 {
                         keep.insert((cx, cz));
                     }
                 }

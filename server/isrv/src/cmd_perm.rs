@@ -59,8 +59,9 @@ pub fn command(srv: &mut Server, me: Option<usize>, a: &[&str]) -> Option<Vec<St
             if rest.is_empty() || rest[0].len() <= 1 {
                 return Some(vec![usage("commands.kick.usage")]);
             }
-            let Ok(t) = crate::cmd_sel::one_player(srv, me, src_pos(srv, me), rest[0]) else {
-                return Some(vec![crate::cmd_tr::player_not_found()]);
+            let t = match crate::cmd_sel::one_player(srv, me, src_pos(srv, me), rest[0]) {
+                Ok(t) => t,
+                Err(e) => return Some(vec![e]),
             };
             let name = srv.players[t].name.clone();
             if rest.len() >= 2 {
@@ -137,8 +138,9 @@ pub fn command(srv: &mut Server, me: Option<usize>, a: &[&str]) -> Option<Vec<St
             if rest.len() < 2 {
                 return Some(vec![usage("commands.message.usage")]);
             }
-            let Ok(t) = crate::cmd_sel::one_player(srv, me, src_pos(srv, me), rest[0]) else {
-                return Some(vec![crate::cmd_tr::player_not_found()]);
+            let t = match crate::cmd_sel::one_player(srv, me, src_pos(srv, me), rest[0]) {
+                Ok(t) => t,
+                Err(e) => return Some(vec![e]),
             };
             if Some(t) == me {
                 // ap: cd("commands.message.sameTarget") — 빨강
@@ -150,12 +152,13 @@ pub fn command(srv: &mut Server, me: Option<usize>, a: &[&str]) -> Option<Vec<St
             let who_c = sender_display(srv, me);
             let incoming = serde_json::json!({"translate": "commands.message.display.incoming", "with": [who_c, text.clone()], "color": "gray", "italic": true}).to_string();
             let mut o = Out::id(0x02);
-            o.string(&incoming).i8(0);
+            // ---- iscmd2 ---- 받는 쪽도 addChatMessage → 위치 1
+            o.string(&incoming).i8(1);
             srv.players[t].conn.send(o);
             // ap: 보낸 사람에게도 같은 모양(회색 기울임)으로 commands.message.display.outgoing
             let outgoing = serde_json::json!({"translate": "commands.message.display.outgoing", "with": [crate::cmd_tr::player_display(srv, t), text], "color": "gray", "italic": true}).to_string();
             let mut q = Out::id(0x02);
-            q.string(&outgoing).i8(0);
+            q.string(&outgoing).i8(1);
             match me {
                 Some(i) => srv.players[i].conn.send(q),
                 None => eprintln!("[isrv] {who} whispers to {}: {}", srv.players[t].name, rest[1..].join(" ")),
@@ -166,10 +169,9 @@ pub fn command(srv: &mut Server, me: Option<usize>, a: &[&str]) -> Option<Vec<St
             if rest.is_empty() {
                 return Some(vec![usage("commands.me.usage")]);
             }
-            let text = rest.join(" ");
-            // aa: chat.type.emote [보낸이 f_(), 내용]
+            // aa: chat.type.emote [보낸이 f_(), 내용] — 내용은 getChatComponentFromNthArg 꼴 (iscmd2)
             let who = sender_display(srv, me);
-            srv.chat_all_json(&serde_json::json!({"translate": "chat.type.emote", "with": [who, text]}).to_string());
+            srv.chat_all_json(&serde_json::json!({"translate": "chat.type.emote", "with": [who, crate::cmd::nth_arg_comp(rest)]}).to_string());
             vec![]
         }
         "defaultgamemode" => {

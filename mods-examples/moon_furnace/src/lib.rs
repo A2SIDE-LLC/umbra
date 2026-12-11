@@ -1,3 +1,5 @@
+//! [예제 · 판 5 · 어려움] 달빛 화로 (칸 있는 블록 창·저장소). 전체 표: mods-examples/README.md
+//!
 //! v6 컨테이너 예제 — 달빛 화로 (docs/lanes/mods-v6-container.md).
 //!
 //! 정품 화로(alh TileEntityFurnace.update / canSmelt / smeltItem)를 모드 쪽에서 그대로 옮긴 기계. 다른 점은 하나 —

@@ -194,6 +194,7 @@ pub fn target(eid: i32) -> Option<i32> {
     let r = unsafe { se_target(eid) };
     (r >= 0).then_some(r)
 }
+/// 정품 setAttackTarget — 내 몹, (engfix) 정품 몹도 (대상은 살아 있는 플레이어·몹)
 pub fn set_target(eid: i32, target: Option<i32>) -> bool {
     unsafe { se_set_target(eid, target.unwrap_or(-1)) == 0 }
 }
@@ -205,11 +206,13 @@ pub fn attack(eid: i32, target: i32) -> bool {
 pub fn swing(eid: i32) -> bool {
     unsafe { se_swing(eid) == 0 }
 }
-/// 모드 바이트 (몹과 같이 저장, 4 KiB 까지) → 전체 길이
+/// 모드 바이트 (몹과 같이 저장, 4 KiB 까지) → 전체 길이. (engfix) 정품 몹(돼지·좀비…)에도 — 내 모드 이름공간
+/// (몹 NBT `EkliseModData.<모드id>`, 세계 저장에 남음 · 포지 getPersistentData 자리). 다른 모드의 몹은 None
 pub fn data_get(eid: i32, out: &mut [u8]) -> Option<usize> {
     let r = unsafe { se_data_get(eid, out.as_mut_ptr() as u32, out.len() as u32) };
     (r >= 0).then_some(r as usize)
 }
+/// (engfix) 정품 몹에도 (내 모드 이름공간만, 빈 바이트 = 지움)
 pub fn data_set(eid: i32, data: &[u8]) -> bool {
     unsafe { se_data_set(eid, data.as_ptr() as u32, data.len() as u32) == 0 }
 }

@@ -31,6 +31,10 @@ pub(super) fn start_inner(opts: Options) -> io::Result<Handle> {
     // ---- 버전 사슬 ---- 적재 스레드도 서버 버전으로 (새 세계 GameRules·등록표 찾기)
     let srv_ver = opts.props.ver;
     crate::ver::set_current(srv_ver);
+    // ---- s1165 ---- 1.16.5 Login 의 서버 시야 (클라 청크 저장소 반지름)
+    if srv_ver == crate::ver::SrvVer::V1_16_5 {
+        crate::v1165::wire::set_view(opts.view_distance);
+    }
     std::fs::create_dir_all(&opts.world_dir)?;
     let mut level = match Level::load(&opts.world_dir) {
         Some(l) => l,
@@ -45,7 +49,7 @@ pub(super) fn start_inner(opts: Options) -> io::Result<Handle> {
         level.data.set("allowCommands", crate::nbt::Tag::Byte(c as i8));
     }
     // ---- mods v5 ---- 모드를 올리고 번호표를 level.dat 에 (v5 모드·번호표가 없으면 None — 아무것도 안 바뀐다)
-    let mut v5 = crate::v5::srv::open(opts.mods_dir.as_deref(), &opts.world_dir, &mut level.data, &opts.props);
+    let mut v5 = crate::v5::srv::open_with(opts.mods_dir.as_deref(), opts.plugins_dir.as_deref(), &opts.world_dir, &mut level.data, &opts.props);
     // 2단계: v5 블록 묶음을 이 스레드(적재)와 서버 스레드에 (block::row·물리·캐기가 본다). v5 없으면 None — 예전 그대로
     let v5_blocks = v5.as_ref().map(|v| v.blocks.clone()).filter(|b| !b.is_empty());
     crate::v5::block::install(v5_blocks.clone());
@@ -60,6 +64,9 @@ pub(super) fn start_inner(opts: Options) -> io::Result<Handle> {
             v.cfg.register_ticks = opts.v5_register_ticks;
         }
     }
+    // ---- fix12s-struct ---- 1.12 구조물 틀·노획표 jar (server.properties eklise-vanilla-jar-1122) — 생성기 만들기 전에
+    crate::v1122::structgen::set_prop_jar(opts.props.raw.get("eklise-vanilla-jar-1122").map(|s| s.as_str()));
+    crate::v1122::structgen::init();
     let gen = match opts.gen {
         Some(f) => f(level.seed(), &level.generator(), level.data.str("generatorOptions")),
         None => crate::gen::for_level(level.seed(), &level.generator(), level.data.str("generatorOptions"), level.data.boolean("MapFeatures")),
@@ -118,7 +125,7 @@ pub(super) fn start_inner(opts: Options) -> io::Result<Handle> {
     crate::online::configure(&mut info, &opts)?;
     let info = Arc::new(info);
     let (port, incoming, _listener) = conn::listen(&opts.bind, opts.port, info.clone())?;
-    let shared = Arc::new(Shared { paused: AtomicBool::new(false), stop: AtomicBool::new(false), commands: Mutex::new(Vec::new()), ticks: AtomicU64::new(0), saves: AtomicU64::new(0), save_req: AtomicBool::new(false), lan: Mutex::new(None), lan_port: std::sync::atomic::AtomicU16::new(0), tick_us_max: AtomicU64::new(0), tick_us_sum: AtomicU64::new(0), tick_us_n: AtomicU64::new(0), chunks: std::sync::atomic::AtomicUsize::new(0), last_tick_ms: AtomicU64::new(crate::level::now_ms() as u64), cmd_log: Mutex::new(None) });
+    let shared = Arc::new(Shared { paused: AtomicBool::new(false), stop: AtomicBool::new(false), commands: Mutex::new(Vec::new()), ticks: AtomicU64::new(0), saves: AtomicU64::new(0), save_req: AtomicBool::new(false), lan: Mutex::new(None), lan_perm_dirty: AtomicBool::new(false), lan_port: std::sync::atomic::AtomicU16::new(0), lan_policy: Mutex::new(Some(crate::v6::Policy::lan_default())), tick_us_max: AtomicU64::new(0), tick_us_sum: AtomicU64::new(0), tick_us_n: AtomicU64::new(0), chunks: std::sync::atomic::AtomicUsize::new(0), last_tick_ms: AtomicU64::new(crate::level::now_ms() as u64), cmd_log: Mutex::new(None) });
     let mut srv = Server {
         level,
         world,
@@ -152,6 +159,8 @@ pub(super) fn start_inner(opts: Options) -> io::Result<Handle> {
         slow_ticks: Vec::new(),
         props: opts.props.clone(),
         v5,
+        func12: Default::default(),
+        dpack: Default::default(),
     };
     // 시험용 고정 씨앗: 몹 난수(정품은 시각 씨앗)와 세계 난수를 고정해 같은 시험을 반복 가능하게
     if let Some(seed) = opts.mob_seed {
@@ -191,6 +200,8 @@ pub(super) fn start_inner(opts: Options) -> io::Result<Handle> {
     let thread = std::thread::Builder::new().name("isrv-server".into()).stack_size(STACK).spawn(move || {
         let _keep = _listener;
         crate::ver::set_current(srv_ver);
+        // ---- isdpack ---- 1.13+ 데이터팩 고르기·읽기 (서버 스레드 — 조합·노획 표를 이 스레드 thread_local 로 건다)
+        crate::datapack::boot(&mut srv);
         crate::v5::block::install(v5_blocks);
         crate::v5::item::install(v5_items); // ---- mods v5 4단계 ----
         crate::v5::ent::install(v5_ents);
@@ -239,9 +250,9 @@ pub(crate) fn test_server(tag: &str, difficulty: u8) -> Server {
         }
     }
     let (_tx, incoming) = std::sync::mpsc::channel();
-    let shared = Arc::new(Shared { paused: AtomicBool::new(false), stop: AtomicBool::new(false), commands: Mutex::new(Vec::new()), ticks: AtomicU64::new(0), saves: AtomicU64::new(0), save_req: AtomicBool::new(false), lan: Mutex::new(None), lan_port: std::sync::atomic::AtomicU16::new(0), tick_us_max: AtomicU64::new(0), tick_us_sum: AtomicU64::new(0), tick_us_n: AtomicU64::new(0), chunks: std::sync::atomic::AtomicUsize::new(0), last_tick_ms: AtomicU64::new(crate::level::now_ms() as u64), cmd_log: Mutex::new(None) });
+    let shared = Arc::new(Shared { paused: AtomicBool::new(false), stop: AtomicBool::new(false), commands: Mutex::new(Vec::new()), ticks: AtomicU64::new(0), saves: AtomicU64::new(0), save_req: AtomicBool::new(false), lan: Mutex::new(None), lan_perm_dirty: AtomicBool::new(false), lan_port: std::sync::atomic::AtomicU16::new(0), lan_policy: Mutex::new(Some(crate::v6::Policy::lan_default())), tick_us_max: AtomicU64::new(0), tick_us_sum: AtomicU64::new(0), tick_us_n: AtomicU64::new(0), chunks: std::sync::atomic::AtomicUsize::new(0), last_tick_ms: AtomicU64::new(crate::level::now_ms() as u64), cmd_log: Mutex::new(None) });
     let info = Arc::new(Info::new(String::new(), 8));
-    let mut srv = Server { level, world, players: Vec::new(), incoming, shared, info, tick: 0, next_eid: 1, view: 4, host: None, rng: 7, entities: Vec::new(), bolts: Vec::new(), mobs: Default::default(), perms: Default::default(), scoreboard: Default::default(), border: Default::default(), stop_requested: false, dims: Default::default(), auto_save: true, idle_timeout: 0, debug: None, debug_pending: false, stat_query: None, stat_counts: [0; 3], stat_set: [false; 3], stat_success: None, stat_ran: false, prof: crate::prof::Prof::new(), slow_ticks: Vec::new(), props: Default::default(), v5: None };
+    let mut srv = Server { level, world, players: Vec::new(), incoming, shared, info, tick: 0, next_eid: 1, view: 4, host: None, rng: 7, entities: Vec::new(), bolts: Vec::new(), mobs: Default::default(), perms: Default::default(), scoreboard: Default::default(), border: Default::default(), stop_requested: false, dims: Default::default(), auto_save: true, idle_timeout: 0, debug: None, debug_pending: false, stat_query: None, stat_counts: [0; 3], stat_set: [false; 3], stat_success: None, stat_ran: false, prof: crate::prof::Prof::new(), slow_ticks: Vec::new(), props: Default::default(), v5: None, func12: Default::default(), dpack: Default::default() };
     srv.mobs.hooks.shoot_arrow = Some(crate::bow::mob_shoot);
     srv.mobs.no_natural = true;
     // 몹 난수를 고정해 단위 시험을 결정적으로 (정품은 시각 씨앗이라 실행마다 다르다)

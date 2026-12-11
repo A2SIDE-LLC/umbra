@@ -8,11 +8,15 @@
 //!
 //! 블록 쓰기는 장식과 같은 World.setBlockState(…, 2) (GenWorld 덤 동작 포함).
 
+pub mod endcity;
 pub mod fortress;
+pub mod fossil;
+pub mod mansion;
 pub mod mineshaft;
 pub mod monument;
 pub mod stronghold;
 pub mod temple;
+pub mod template;
 pub mod village;
 
 use crate::blocks::*;
@@ -197,6 +201,10 @@ pub enum Tile {
     Dispenser(Vec<Slot>),
     /// 몹 생성기 EntityId
     Spawner(&'static str),
+    /// ---- fix12s-content ---- 1.12 awf TileEntityEndGateway (Age·ExitPortal·ExactTeleport)
+    EndGateway { exit: Option<(i32, i32, i32)>, exact: bool, age: i64 },
+    /// ---- fix12s-struct ---- 1.12 구조물 틀이 놓은 블록 엔티티 NBT 그대로 (1.12 id `minecraft:chest` 꼴, x·y·z 포함) — 본체가 옮겨 넣는다
+    Nbt(template::Nbt),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -899,6 +907,15 @@ pub struct Structures {
     pub use_temples: bool,
     pub monuments: monument::MapGen,
     pub use_monuments: bool,
+    /// ---- fix12s-struct ---- 1.12 구조물 (사원 목록의 이글루·삼림 대저택·화석) — 1.12.2·1.16.5 서버
+    pub v112: bool,
+    /// ---- fix12s-struct ---- 1.12 틀이 세울 엔티티 (본체가 가져간다)
+    pub entity_spawns: Vec<endcity::EntSpawn>,
+    /// ---- fix12s-struct ---- 1.12 bcc 삼림 대저택 (aze.C — 신전 다음)
+    pub mansions: mansion::MapGen,
+    pub use_mansions: bool,
+    /// 대저택 시작점이 보는 지형 (aze.a(x,z,ayw) setBlocksInChunk — 장식 없는 돌·물만). lib.rs 가 넣는다
+    terrain: Option<Box<crate::overworld::Overworld>>,
     /// 구조물이 보는 바이옴 (정품 WorldChunkManager — 지형 쪽과 같은 레이어를 따로 만들어 둔다)
     biomes: Option<crate::overworld::Biomes>,
 }
@@ -914,17 +931,28 @@ impl Structures {
             use_villages: s.use_villages,
             strongholds: stronghold::MapGen::default(),
             use_strongholds: s.use_strongholds,
-            temples: temple::MapGen::default(),
+            temples: temple::MapGen { v112: s.v112, ..Default::default() },
             use_temples: s.use_temples,
             monuments: monument::MapGen::default(),
             use_monuments: s.use_monuments,
+            v112: s.v112,
+            entity_spawns: Vec::new(),
+            mansions: mansion::MapGen::default(),
+            use_mansions: s.v112 && s.use_mansions,
+            terrain: None,
             biomes,
         }
     }
 
-    /// provideChunk 의 구조물 generate 들 (aoa.d 의 순서: 폐광, 마을, 요새, 사원, 신전)
+    /// ---- fix12s-struct ---- 대저택 시작점용 지형 생성기 (1.12 세계만)
+    pub fn set_terrain(&mut self, o: crate::overworld::Overworld) {
+        self.terrain = Some(Box::new(o));
+    }
+
+    /// provideChunk 의 구조물 generate 들 (aoa.d 의 순서: 폐광, 마을, 요새, 사원, 신전 · 1.12 aze.a: + 삼림 대저택)
     pub fn provide(&mut self, cx: i32, cz: i32) {
         let seed = self.seed;
+        self.mansions.last_new = None;
         if self.use_mineshafts {
             let sea = self.sea;
             map_gen_base(seed, cx, cz, &mut |r, i, j| self.mineshafts.recursive(r, i, j, sea));
@@ -948,6 +976,104 @@ impl Structures {
             let (m, sea) = (&mut self.monuments, self.sea);
             map_gen_base(seed, cx, cz, &mut |r, i, j| m.recursive(r, seed, sea, biomes, i, j));
         }
+        if self.use_mansions {
+            if let Some(t) = self.terrain.as_mut() {
+                let m = &mut self.mansions;
+                map_gen_base(seed, cx, cz, &mut |r, i, j| m.recursive(r, seed, biomes, i, j, &mut |x, z| t.terrain_primer(x, z)));
+            }
+        }
+    }
+
+    /// ---- fix12s-struct ---- /locate Mansion (bcc.a(amu, et, boolean) → bbu.a(…, 80, 20, 10387319, 삼각, 100, false)).
+    /// 정품은 바이옴 공급자가 고정 바이옴이고 그게 어두운 숲이 아니면 null — 겉세계 레이어 공급자는 고정이 아니라 늘 찾는다
+    pub fn locate_mansion(&mut self, x: i32, z: i32) -> Option<(i32, i32, i32)> {
+        if !self.use_mansions {
+            return None;
+        }
+        let seed = self.seed;
+        let biomes = self.biomes.as_mut()?;
+        locate_grid(seed, x, z, 80, 20, 10387319, true, &mut |i, j| mansion::can_spawn(seed, biomes, i, j))
+    }
+
+    /// ---- iscmd ---- 1.12.2 /locate (cr → ChunkProviderOverworld.a(amu, String, et, boolean) → 구조물 a(amu, et, false)):
+    /// Village(bca)·Temple(bbq)·Monument(bbo) 는 bbu.a(amu, bbu, et, 간격, 떨어짐, 소금, 삼각, 100, false) 격자 나선 찾기 —
+    /// 고리 0..=100, 고리 가장자리 칸마다 간격 칸의 시작 청크를 계산해 a(x,z) canSpawn 이면 ((x<<4)+8, 64, (z<<4)+8).
+    /// 고리 0 에서 안 맞으면 바로 다음 고리. 1.12 사원 bbq.a 바이옴은 1.8 다섯에 얼음 평원(12)·차가운 타이가(30, 이글루)가 더해진다.
+    pub fn locate12(&mut self, name: &str, x: i32, z: i32) -> Option<(i32, i32, i32)> {
+        let seed = self.seed;
+        let (spacing, sep, salt, tri) = match name {
+            "Village" if self.use_villages => (self.villages.distance, 8, 10387312i64, false),
+            "Temple" if self.use_temples => (self.temples.distance, 8, 14357617, false),
+            "Monument" if self.use_monuments => (self.monuments.spacing, self.monuments.separation, 10387313, true),
+            _ => return None,
+        };
+        let biomes = self.biomes.as_mut()?;
+        let (cx, cz) = (x >> 4, z >> 4);
+        for ring in 0..=100i32 {
+            for dx in -ring..=ring {
+                let edge_x = dx == -ring || dx == ring;
+                for dz in -ring..=ring {
+                    let edge_z = dz == -ring || dz == ring;
+                    if !(edge_x || edge_z) {
+                        continue;
+                    }
+                    let mut gx = cx + spacing * dx;
+                    let mut gz = cz + spacing * dz;
+                    if gx < 0 {
+                        gx -= spacing - 1;
+                    }
+                    if gz < 0 {
+                        gz -= spacing - 1;
+                    }
+                    let (mut sx, mut sz) = (gx / spacing, gz / spacing);
+                    // amu.a(x, z, 소금) setRandomSeed
+                    let mut r = R::new((sx as i64).wrapping_mul(341873128712).wrapping_add((sz as i64).wrapping_mul(132897987541)).wrapping_add(seed).wrapping_add(salt));
+                    sx *= spacing;
+                    sz *= spacing;
+                    if tri {
+                        sx += (r.next_int_n(spacing - sep) + r.next_int_n(spacing - sep)) / 2;
+                        sz += (r.next_int_n(spacing - sep) + r.next_int_n(spacing - sep)) / 2;
+                    } else {
+                        sx += r.next_int_n(spacing - sep);
+                        sz += r.next_int_n(spacing - sep);
+                    }
+                    let ok = match name {
+                        "Village" => self.villages.can_spawn(seed, biomes, sx, sz),
+                        "Temple" => {
+                            let mut biome = |x: i32, z: i32| {
+                                let b = biomes.block(x, z, 1, 1)[0].id as u8;
+                                // bbq.a 1.12 목록: 얼음 평원·차가운 타이가도 (이글루) — 1.8 목록 안의 사막(2)로 바꿔 같은 검사를 지나게
+                                if b == 12 || b == 30 { 2 } else { b }
+                            };
+                            self.temples.can_spawn(seed, sx, sz, &mut biome)
+                        }
+                        _ => self.monuments.can_spawn_v(seed, biomes, sx, sz, true),
+                    };
+                    if ok {
+                        return Some(((sx << 4) + 8, 64, (sz << 4) + 8));
+                    } else if ring == 0 {
+                        break;
+                    }
+                }
+                if ring == 0 {
+                    break;
+                }
+            }
+        }
+        None
+    }
+
+    /// ---- iscmd ---- 1.12.2 bbj.a(amu, et, boolean) Mineshaft: 고리 0..=1000 청크 나선, 칸마다 f.setSeed((x ^ z) ^ 씨앗)·nextInt() 뒤
+    /// a(x,z) = nextDouble() < 0.004 && nextInt(80) < max(|x|,|z|). (생성 때 씨앗과 달라 정품도 실제 폐광과 어긋난다 — 그대로 옮김)
+    pub fn locate_mineshaft12(&self, x: i32, z: i32) -> Option<(i32, i32, i32)> {
+        if !self.use_mineshafts {
+            return None;
+        }
+        spiral1000(x, z, |i, j| {
+            let mut r = R::new(((i ^ j) as i64) ^ self.seed);
+            r.next_int();
+            r.next_double() < 0.004 && r.next_int_n(80) < i.abs().max(j.abs())
+        })
     }
 
     /// ---- isrv12b ---- MapGenStructure.b(et) isInsideStructure (1.12 location 조건 feature "Stronghold"):
@@ -1021,9 +1147,14 @@ impl Structures {
         }
         if self.use_temples {
             self.temples.generate(w, r, cx, cz);
+            self.entity_spawns.append(&mut self.temples.ents);
         }
         if self.use_monuments {
             self.monuments.generate(w, r, cx, cz);
+        }
+        if self.use_mansions {
+            self.mansions.generate(w, r, cx, cz);
+            self.entity_spawns.append(&mut self.mansions.ents);
         }
         village
     }
@@ -1078,4 +1209,83 @@ pub fn chunk_box(cx: i32, cz: i32) -> BB {
     let x = (cx << 4) + 8;
     let z = (cz << 4) + 8;
     BB::xz(x, z, x + 15, z + 15)
+}
+
+/// ---- iscmd ---- 1.12.2 bbj/bbm.a(amu, et, boolean) 의 청크 나선: 고리 0..=1000, 고리 가장자리 칸 (cx+dx, cz+dz) 에서 처음 맞는 곳
+pub fn spiral1000(x: i32, z: i32, mut ok: impl FnMut(i32, i32) -> bool) -> Option<(i32, i32, i32)> {
+    let (cx, cz) = (x >> 4, z >> 4);
+    for ring in 0..=1000i32 {
+        for dx in -ring..=ring {
+            let edge_x = dx == -ring || dx == ring;
+            for dz in -ring..=ring {
+                if !(edge_x || dz == -ring || dz == ring) {
+                    continue;
+                }
+                let (i, j) = (cx + dx, cz + dz);
+                if ok(i, j) {
+                    return Some(((i << 4) + 8, 64, (j << 4) + 8));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// ---- iscmd ---- 1.12.2 bbm.a(int,int) Fortress canSpawn: f.setSeed((x>>4 ^ (z>>4)<<4) ^ 씨앗)·nextInt(); nextInt(3)==0 이고
+/// x == (x>>4<<4)+4+nextInt(8) 이고 z == (z>>4<<4)+4+nextInt(8)
+pub fn fortress_at12(seed: i64, x: i32, z: i32) -> bool {
+    let (a, b) = (x >> 4, z >> 4);
+    let mut r = R::new(((a ^ (b << 4)) as i64) ^ seed);
+    r.next_int();
+    if r.next_int_n(3) != 0 {
+        return false;
+    }
+    x == (a << 4) + 4 + r.next_int_n(8) && z == (b << 4) + 4 + r.next_int_n(8)
+}
+
+/// ---- fix12s-struct ---- bbu.a(amu, bbu, et, 간격, 떨어짐, 소금, 삼각, 100, false) 격자 나선 찾기 (일반판):
+/// 고리 0..=100, 고리 가장자리 칸마다 간격 칸의 시작 청크를 계산해 `ok(x,z)` canSpawn 이면 ((x<<4)+8, 64, (z<<4)+8).
+/// 고리 0 에서 안 맞으면 바로 다음 고리. `ok` 는 격자 검사를 다시 해도 된다 (정품 canSpawn 이 다시 함)
+#[allow(clippy::too_many_arguments)]
+pub fn locate_grid(seed: i64, x: i32, z: i32, spacing: i32, sep: i32, salt: i64, tri: bool, ok: &mut dyn FnMut(i32, i32) -> bool) -> Option<(i32, i32, i32)> {
+    let (cx, cz) = (x >> 4, z >> 4);
+    for ring in 0..=100i32 {
+        for dx in -ring..=ring {
+            let edge_x = dx == -ring || dx == ring;
+            for dz in -ring..=ring {
+                let edge_z = dz == -ring || dz == ring;
+                if !(edge_x || edge_z) {
+                    continue;
+                }
+                let mut gx = cx + spacing * dx;
+                let mut gz = cz + spacing * dz;
+                if gx < 0 {
+                    gx -= spacing - 1;
+                }
+                if gz < 0 {
+                    gz -= spacing - 1;
+                }
+                let (mut sx, mut sz) = (gx / spacing, gz / spacing);
+                let mut r = R::new((sx as i64).wrapping_mul(341873128712).wrapping_add((sz as i64).wrapping_mul(132897987541)).wrapping_add(seed).wrapping_add(salt));
+                sx *= spacing;
+                sz *= spacing;
+                if tri {
+                    sx += (r.next_int_n(spacing - sep) + r.next_int_n(spacing - sep)) / 2;
+                    sz += (r.next_int_n(spacing - sep) + r.next_int_n(spacing - sep)) / 2;
+                } else {
+                    sx += r.next_int_n(spacing - sep);
+                    sz += r.next_int_n(spacing - sep);
+                }
+                if ok(sx, sz) {
+                    return Some(((sx << 4) + 8, 64, (sz << 4) + 8));
+                } else if ring == 0 {
+                    break;
+                }
+            }
+            if ring == 0 {
+                break;
+            }
+        }
+    }
+    None
 }

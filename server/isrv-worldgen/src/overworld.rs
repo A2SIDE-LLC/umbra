@@ -269,6 +269,13 @@ impl Overworld {
         }
     }
 
+    /// ---- fix12s-struct ---- aze.a(int,int,ayw) setBlocksInChunk 만 (삼림 대저택 시작점 높이)
+    pub fn terrain_primer(&mut self, cx: i32, cz: i32) -> Primer {
+        let mut p = Primer::new();
+        self.set_blocks(cx, cz, &mut p);
+        p
+    }
+
     /// provideChunk — (블록, 바이옴 id 256개)
     pub fn provide(&mut self, cx: i32, cz: i32) -> (Primer, [u8; 256]) {
         self.rand.set_seed((cx as i64).wrapping_mul(341873128712).wrapping_add((cz as i64).wrapping_mul(132897987541)));

@@ -9,7 +9,7 @@ use crate::server::Server;
 
 /// 이 서버가 1.12.2 규칙인가
 pub fn on(srv: &Server) -> bool {
-    srv.props.ver == crate::ver::SrvVer::V1_12_2
+    srv.props.ver.v19()
 }
 
 /// 플레이어마다 1.12 상태 (player.rs 의 `v12` 칸)
@@ -35,6 +35,19 @@ pub struct PlayerV12 {
     pub veh_start: Option<(f64, f64, f64)>,
     /// 노 젓기 (보트 eid, 왼쪽, 오른쪽) — afd e[0]·e[1]
     pub paddles: Option<(i32, bool, bool)>,
+    /// 1.12.2 S08/0x2F 텔레포트 번호 (wire.rs S2c.tp 와 동기)
+    pub tp_id: i32,
+    /// 마지막으로 확인된 0x00 ConfirmTeleport 번호
+    pub tp_confirmed: i32,
+}
+
+/// 1.12.2 0x00 ConfirmTeleport: 보낸 tp_id 와 맞으면 teleport_pending 해제
+pub fn confirm_teleport(srv: &mut crate::server::Server, i: usize, tp_id: i32) {
+    let p = &mut srv.players[i];
+    if tp_id > 0 && tp_id == p.v12.tp_id {
+        p.v12.tp_confirmed = tp_id;
+        p.teleport_pending = None;
+    }
 }
 
 // ───────── 무기·도구 수정자 ─────────
@@ -101,9 +114,33 @@ pub fn attack_damage(srv: &Server, i: usize) -> f32 {
     v.clamp(0.0, 2048.0) as f32
 }
 
-/// generic.attackSpeed 값: 4 + 무기 (서둘러·피로 물약은 1.12 에서 공격 속도 수정자 — 미구현)
+/// generic.attackSpeed 값: 4 + 무기 (op 0) — 물약 없을 때
 pub fn attack_speed(held: Option<&Item>) -> f64 {
     4.0 + weapon_mods(held).map(|w| w.1 as f64).unwrap_or(0.0)
+}
+
+/// ---- isrv12c ---- uz 서둘러(3) AF8B6E3F… +0.1F · 피로(4) 55FCED67… −0.1F, op 2, uz.a(int, we) = 값 × (L+1)
+const HASTE_UUID: u128 = 0xAF8B6E3F_3328_4C0A_AA36_5BA2BB9DBEF3;
+const FATIGUE_UUID: u128 = 0x55FCED67_E92A_486E_9800_B47F202C4386;
+
+fn potion_speed_mods(eid: i32) -> Vec<(u128, f64)> {
+    let mut v = Vec::new();
+    if let Some(a) = crate::potion::amplifier(eid, 3) {
+        v.push((HASTE_UUID, 0.1f32 as f64 * (a + 1) as f64));
+    }
+    if let Some(a) = crate::potion::amplifier(eid, 4) {
+        v.push((FATIGUE_UUID, -0.1f32 as f64 * (a + 1) as f64));
+    }
+    v
+}
+
+/// ---- isrv12c ---- tx.g(): (기본 + op 0) → op 2 마다 × (1 + 값), 0..1024 (adh.g RangedAttribute)
+pub fn attack_speed_of(eid: i32, held: Option<&Item>) -> f64 {
+    let mut v = attack_speed(held);
+    for (_, m) in potion_speed_mods(eid) {
+        v *= 1.0 + m;
+    }
+    v.clamp(0.0, 1024.0)
 }
 
 /// aed.dr() getCooldownPeriod = 1 / 공격속도 × 20
@@ -257,7 +294,9 @@ fn sync_attrs(srv: &mut Server, i: usize) {
         Some(a) if (298..=317).contains(&a.id) => (crate::items::armor_points(a.id) as f64, if (310..=313).contains(&a.id) { 2.0 } else { 0.0 }),
         _ => (0.0, 0.0),
     }).collect();
-    let key: Vec<u64> = std::iter::once(speed_mod.unwrap_or(f64::NAN).to_bits()).chain(armor.iter().flat_map(|a| [a.0.to_bits(), a.1.to_bits()])).collect();
+    let pot = potion_speed_mods(p.eid);
+    let key: Vec<u64> = std::iter::once(speed_mod.unwrap_or(f64::NAN).to_bits())
+        .chain(pot.iter().map(|m| m.1.to_bits())).chain(armor.iter().flat_map(|a| [a.0.to_bits(), a.1.to_bits()])).collect();
     if p.v12.sent.as_ref() == Some(&key) {
         return;
     }
@@ -265,13 +304,13 @@ fn sync_attrs(srv: &mut Server, i: usize) {
     let mut o = Out::id(0x20);
     o.varint(p.eid).i32(3);
     o.string("generic.attackSpeed").f64(4.0);
-    match speed_mod {
-        Some(m) => {
-            o.varint(1).uuid(SPEED_UUID).f64(m).u8(0);
-        }
-        None => {
-            o.varint(0);
-        }
+    // ---- isrv12c ---- + 물약 수정자 (op 2)
+    o.varint(speed_mod.is_some() as i32 + pot.len() as i32);
+    if let Some(m) = speed_mod {
+        o.uuid(SPEED_UUID).f64(m).u8(0);
+    }
+    for (u, m) in &pot {
+        o.uuid(*u).f64(*m).u8(2);
     }
     for (k, (name, idx)) in [("generic.armor", 0), ("generic.armorToughness", 1)].into_iter().enumerate() {
         let _ = k;
@@ -394,7 +433,7 @@ fn send_velocity(srv: &mut Server, t: usize, v: crate::mob::phys::DVec3, restore
 /// aed.f(vg) — 대상이 플레이어일 때 (몹은 attack_mob)
 pub fn attack_player(srv: &mut Server, i: usize, t: usize) {
     let held = srv.players[i].inv.held_item().cloned();
-    let speed = attack_speed(held.as_ref());
+    let speed = attack_speed_of(srv.players[i].eid, held.as_ref());
     // ☃ = 공격력 속성, ☃x = 인챈트 (대상이 vp 면 그 creature 종류 — 플레이어는 vu.a 보통)
     let mut f = attack_damage(srv, i);
     let mut ench = damage_bonus(held.as_ref(), false, false);
@@ -586,7 +625,7 @@ pub fn attack_mob(srv: &mut Server, i: usize, target: i32) {
     use crate::mob::living;
     let Some(mi) = srv.mobs.list.iter().position(|m| m.eid == target) else { return };
     let held = srv.players[i].inv.held_item().cloned();
-    let speed = attack_speed(held.as_ref());
+    let speed = attack_speed_of(srv.players[i].eid, held.as_ref());
     let kind = srv.mobs.list[mi].kind;
     let mut f = attack_damage(srv, i);
     // alm.a(co, vs): 대상 vp 의 cj() creature 종류 — 언데드(강타)·절지(살충)
@@ -753,6 +792,12 @@ mod tests {
         assert!((cooldown_period(speed) - 12.5).abs() < 1e-4);
         // 맨손 4.0 → 5 틱
         assert_eq!(cooldown_period(attack_speed(None)), 5.0);
+        // ---- isrv12c ---- 서둘러 II: 4 × (1 + 0.1F×2) · 피로 I 함께: × (1 − 0.1F)
+        crate::potion::test_set(9001, 3, 1);
+        let h = 0.1f32 as f64;
+        assert_eq!(attack_speed_of(9001, None), 4.0 * (1.0 + h * 2.0));
+        crate::potion::test_set(9001, 4, 0);
+        assert_eq!(attack_speed_of(9001, None), 4.0 * (1.0 + h * 2.0) * (1.0 - h));
         // 바로 다시 때리기 (aE = 0): 세기 0.5/12.5 = 0.04 → 피해 7 × (0.2 + 0.0016×0.8)
         let s = strength(0, speed, 0.5);
         assert!((s - 0.04).abs() < 1e-6);

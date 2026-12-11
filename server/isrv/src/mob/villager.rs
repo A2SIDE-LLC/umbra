@@ -175,7 +175,8 @@ pub fn state_mut(m: &mut Mob) -> Option<&mut VState> {
 
 fn profession(m: &Mob) -> i32 {
     match &m.x {
-        Extra::More(super::more::MoreExtra::Villager { profession, .. }) => profession.rem_euclid(5),
+        // ---- fix12s-mob ---- 1.12 ady.dl(): % 6 (5 = nitwit — 농부로 보지 않게)
+        Extra::More(super::more::MoreExtra::Villager { profession, .. }) => profession.rem_euclid(if crate::ver::current().v19() { 6 } else { 5 }),
         _ => 0,
     }
 }

@@ -127,7 +127,7 @@ pub(crate) fn other_yaw(srv: &Server, eid: i32) -> f32 {
 }
 
 /// 고를 수 있는 그 밖 엔티티 eid 들 (수레·보트·srv.entities)
-fn other_eids(srv: &Server) -> Vec<i32> {
+pub(crate) fn other_eids(srv: &Server) -> Vec<i32> {
     let mut v: Vec<i32> = crate::vehicle::with(|s| s.carts.iter().filter(|c| !c.removed).map(|c| c.eid).chain(s.boats.iter().filter(|b| !b.removed).map(|b| b.eid)).collect());
     v.extend(crate::hanging::with(|s| s.list.iter().filter(|h| !h.removed).map(|h| h.eid).collect::<Vec<_>>()));
     v.extend(crate::armorstand::boxes(srv).into_iter().map(|b| b.0));
@@ -273,7 +273,7 @@ impl Target {
         matches!(self, Target::Player(_))
     }
     /// 정품 pk.ai() / pr.ai(): 죽지 않았고 (산 것은) 체력 > 0
-    fn alive(self, srv: &Server) -> bool {
+    pub(crate) fn alive(self, srv: &Server) -> bool {
         match self {
             Target::Player(i) => !srv.players[i].dead && srv.players[i].health > 0.0,
             Target::Mob(i) => !srv.mobs.list[i].removed && srv.mobs.list[i].health > 0.0,
@@ -281,7 +281,7 @@ impl Target {
         }
     }
     /// 엔티티 몸통 상자 (minX,minY,minZ,maxX,maxY,maxZ)
-    fn aabb(self, srv: &Server) -> [f64; 6] {
+    pub(crate) fn aabb(self, srv: &Server) -> [f64; 6] {
         match self {
             Target::Player(i) => {
                 let p = &srv.players[i];
@@ -309,8 +309,34 @@ const ENTITY_TYPES: &[&str] = &[
 ];
 
 /// 정품 pm.b(String): 대소문자 구분
+/// ---- isrv12c ---- 1.12 bc.a: vi.b(nf) — nf 로 소문자·minecraft: 붙인 1.12 등록 이름 (player 포함)
 pub fn valid_type(name: &str) -> bool {
+    if crate::ver::current() >= crate::ver::SrvVer::V1_12_2 {
+        let n = nf12(name);
+        let short = n.strip_prefix("minecraft:").unwrap_or("");
+        return short == "player" || crate::v1122::names::entity(short).is_some() || crate::v1122::names::MISSING.contains(&short);
+    }
     name == "Player" || ENTITY_TYPES.contains(&name)
+}
+
+/// ---- isrv12c ---- nf(String): 콜론 없으면 minecraft:, 소문자
+pub(crate) fn nf12(s: &str) -> String {
+    let s = s.to_ascii_lowercase();
+    if s.contains(':') { s } else { format!("minecraft:{s}") }
+}
+
+/// ---- isrv12c ---- 1.12 vi.a(vg, nf) isMatchingName: 대상의 1.12 등록 이름 (갈라진 종류는 저장 NBT 의 종류 칸으로)
+pub(crate) fn type_name12(t: Target, srv: &Server) -> String {
+    let short = match t {
+        Target::Player(_) => Some("player"),
+        Target::Mob(i) => crate::v1122::names::name_of_saved(&crate::mob::store::write(&srv.mobs.list[i])),
+        Target::Other(_) => {
+            let mut c = crate::nbt::Compound::new();
+            c.set("id", crate::nbt::Tag::Str(t.type_name(srv).to_string()));
+            crate::v1122::names::name_of_saved(&c)
+        }
+    };
+    short.map(|s| format!("minecraft:{s}")).unwrap_or_default()
 }
 
 /// Java 정규식 \w (UNICODE_CHARACTER_CLASS 없음) = [a-zA-Z0-9_]
@@ -320,6 +346,11 @@ fn is_word(c: u8) -> bool {
 
 fn v17() -> bool {
     crate::ver::current() == crate::ver::SrvVer::V1_7_10
+}
+
+/// ---- iscmd ---- 1.12 서버면 선택자는 bq (cmd_sel12)
+fn v12() -> bool {
+    crate::ver::current() >= crate::ver::SrvVer::V1_12_2
 }
 
 /// 정품 o.a 정규식 `^@([pare])(?:\[([\w=,!-]*)\])?$`. 맞으면 (종류, 괄호 안(없으면 None))
@@ -346,6 +377,9 @@ fn match_selector(s: &str) -> Option<(char, Option<&str>)> {
 
 /// 정품 o.b(String): 선택자 모양인지 (정규식만)
 pub fn is_selector(s: &str) -> bool {
+    if v12() {
+        return crate::cmd_sel12::is_selector(s);
+    }
     match_selector(s).is_some()
 }
 
@@ -443,12 +477,18 @@ fn parse_args(body: Option<&str>) -> HashMap<String, String> {
 /// 선택자 글자 → Sel. 정품 정규식에 안 맞으면 Ok(None) (그 글자는 이름으로 다룬다).
 /// Err 는 내지 않는다 (정품 o 에는 "잘못된 선택자" 오류가 없다) — 옛 호출 모양을 지키려고 Result 로 둔다.
 pub fn parse(text: &str) -> Result<Option<Sel>, String> {
+    if v12() {
+        return crate::cmd_sel12::parse(text);
+    }
     let Some((kind, body)) = match_selector(text) else { return Ok(None) };
     Ok(Some(Sel { kind, args: parse_args(body) }))
 }
 
 /// 정품 o.a(String): 선택자이고 c 가 1 이 아니면 (여러 대상일 수 있으면) true
 pub fn multi(text: &str) -> bool {
+    if v12() {
+        return crate::cmd_sel12::multi(text);
+    }
     let Some((kind, body)) = match_selector(text) else { return false };
     let sel = Sel { kind, args: parse_args(body) };
     // 1.7.10 ad.g: "a" 만 0 (그 밖 1). 1.8 은 @e 도 0 — 1.7 에는 @e 가 없어 같은 식이 된다.
@@ -502,6 +542,9 @@ pub fn select_class(srv: &Server, me: Option<usize>, src: (f64, f64, f64), sel: 
     if v17() {
         return select17(srv, src, sel).unwrap_or_default().into_iter().map(Target::Player).collect();
     }
+    if v12() {
+        return crate::cmd_sel12::select(srv, me, src, sel, only_players);
+    }
     // o.b(m, map): 잘못된 type 이면 빈 목록 (줄은 호출한 쪽이 type_error 로 보낸다)
     if type_error(sel).is_some() {
         return Vec::new();
@@ -528,6 +571,9 @@ pub fn select_class(srv: &Server, me: Option<usize>, src: (f64, f64, f64), sel: 
             !not_e || t.is_player()
         } else {
             // pm.a(entity, type) != neg — 등록 이름과 대소문자까지 같아야
+            if crate::ver::current() >= crate::ver::SrvVer::V1_12_2 {
+                return (type_name12(t, srv) == nf12(tname)) != tneg;
+            }
             (t.type_name(srv) == tname) != tneg
         }
     };
@@ -945,7 +991,7 @@ pub fn one_player(srv: &Server, me: Option<usize>, src: (f64, f64, f64), text: &
     }
     match srv.players.iter().position(|p| p.name.eq_ignore_ascii_case(text)) {
         Some(i) => Ok(i),
-        None => Err(crate::cmd_tr::player_not_found()),
+        None => Err(crate::cmd_tr::player_not_found_named(text)),
     }
 }
 
@@ -980,6 +1026,9 @@ pub fn one_entity(srv: &Server, me: Option<usize>, src: (f64, f64, f64), text: &
 pub fn user_index(cmd: &str, a: &[&str], i: usize) -> bool {
     if v17() {
         return user_index17(cmd, a, i);
+    }
+    if v12() {
+        return crate::cmd_sel12::user_index(cmd, a, i);
     }
     match cmd {
         // ab ac ad aj am ap aq bh bn bq bs t z
@@ -1048,6 +1097,17 @@ pub fn expand(
 ) -> Option<Vec<String>> {
     let cmd = args.first()?.to_ascii_lowercase();
     let a = &args[1..];
+    // ---- iscmd ---- 1.12.2 j.a → bq.a(String) 가 이름 자리 선택자를 읽다가 모르는 키면 selector_argument 를 던진다 (본체 전)
+    if v12() {
+        for (i, t) in a.iter().enumerate() {
+            if user_index(&cmd, a, i) && crate::cmd_sel12::is_selector(t) {
+                if let Err(e) = crate::cmd_sel12::parse(t) {
+                    return Some(vec![e]);
+                }
+                break;
+            }
+        }
+    }
     let idx = expand_index(&cmd, a)?;
     let sel = parse(a[idx]).ok().flatten()?;
     let mut out = Vec::new();
@@ -1074,6 +1134,11 @@ pub fn expand(
     let list = select(srv, me, src, &sel);
     let uuids: Vec<String> = list.iter().map(|t| t.uuid_name(srv)).collect();
     crate::cmd::set_count(srv, 1, uuids.len() as i32);
+    // ---- iscmd ---- 1.12.2 bj.a: 빈 목록이면 en("commands.generic.selector.notFound", 글자) (1.8 j.a 는 그냥 0 번)
+    if v12() && uuids.is_empty() {
+        out.push(crate::cmd_tr::err("commands.generic.selector.notFound", &[crate::cmd_tr::s(a[idx])]));
+        return Some(out);
+    }
     let mut ok = 0;
     for u in &uuids {
         let mut parts: Vec<&str> = args.to_vec();

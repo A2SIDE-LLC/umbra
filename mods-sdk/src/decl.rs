@@ -80,17 +80,59 @@ pub struct Item {
     pub def: Option<&'static str>,
     /// 그림 PNG (자원 묶음 이름)
     pub tex: Option<&'static str>,
+    /// (0.5.2) 종류 — 손상값마다 이름·그림 (정의에 `"subtypes":true`·`"variants"` 를 붙여 등록)
+    pub variants: &'static [Variant],
+}
+
+/// (0.5.2) 아이템 종류 하나: 손상값(0..32767) · 보이는 이름 · (있으면) 그림 PNG.
+/// 원본 포지의 `getHasSubtypes`+`getUnlocalizedName(stack)`+`getIconFromDamage` 를 한 줄로
+#[derive(Clone, Copy, Debug)]
+pub struct Variant {
+    pub damage: u16,
+    pub display: &'static str,
+    pub tex: Option<&'static str>,
+    /// `texture()` 가 넣는 `item::model_meta` 함수. 표에 그림 있는 종류가 없으면 이 함수가 안 붙어
+    /// wasm 에 `mc_item.model_meta` import 가 생기지 않는다 (옛 게임에서도 그대로 도는 모드 — decl 표만 쓰는 모드 포함)
+    #[doc(hidden)]
+    pub tex_fn: Option<fn(&str, u16, &str) -> bool>,
+}
+
+/// wasm 에서는 진짜 `item::model_meta`. 호스트(SDK 단위 시험)에는 그 import 가 없어 빈 함수
+#[cfg(target_arch = "wasm32")]
+const MODEL_META: fn(&str, u16, &str) -> bool = item::model_meta;
+#[cfg(not(target_arch = "wasm32"))]
+const MODEL_META: fn(&str, u16, &str) -> bool = model_meta_host;
+#[cfg(not(target_arch = "wasm32"))]
+fn model_meta_host(_: &str, _: u16, _: &str) -> bool {
+    false
+}
+
+impl Variant {
+    pub const fn new(damage: u16, display: &'static str) -> Self {
+        Variant { damage, display, tex: None, tex_fn: None }
+    }
+    /// 이 종류만의 그림 (`item::model_meta`). 없으면 아이템 그림(`Item::texture`)
+    pub const fn texture(mut self, png: &'static str) -> Self {
+        self.tex = Some(png);
+        self.tex_fn = Some(MODEL_META);
+        self
+    }
 }
 
 impl Item {
     pub const fn new(name: &'static str, def: &'static str) -> Self {
-        Item { name, def: Some(def), tex: None }
+        Item { name, def: Some(def), tex: None, variants: &[] }
     }
     pub const fn basic(name: &'static str) -> Self {
-        Item { name, def: None, tex: None }
+        Item { name, def: None, tex: None, variants: &[] }
     }
     pub const fn texture(mut self, png: &'static str) -> Self {
         self.tex = Some(png);
+        self
+    }
+    /// (0.5.2) 종류들. 순서 = 크리에이티브 탭에 펼쳐지는 순서. 손상값은 겹치면 안 된다 (컴파일 때 검사)
+    pub const fn variants(mut self, v: &'static [Variant]) -> Self {
+        self.variants = v;
         self
     }
 }
@@ -238,6 +280,39 @@ impl Content {
             }
             b += 1;
         }
+        let mut it = 0;
+        while it < self.items.len() {
+            let v = self.items[it].variants;
+            if v.len() > 256 {
+                panic!("decl: 종류(variants)는 아이템당 256 개까지");
+            }
+            let mut a = 0;
+            while a < v.len() {
+                if v[a].damage > 32767 {
+                    panic!("decl: 종류 손상값은 0..32767");
+                }
+                let n = v[a].display.len();
+                if n == 0 {
+                    panic!("decl: 종류 이름(display)이 비었다");
+                }
+                let mut b = 0;
+                while b < a {
+                    if v[a].damage == v[b].damage {
+                        panic!("decl: 같은 종류 손상값이 두 번 나온다");
+                    }
+                    b += 1;
+                }
+                a += 1;
+            }
+            if !v.is_empty() {
+                if let Some(d) = self.items[it].def {
+                    if find_key(d.as_bytes(), b"variants").is_some() {
+                        panic!("decl: variants 를 정의 JSON 과 .variants() 에 같이 적었다 (하나만)");
+                    }
+                }
+            }
+            it += 1;
+        }
         if self.recipes.len() > 1024 {
             panic!("decl: 조합법은 모드당 1024 개까지");
         }
@@ -280,9 +355,10 @@ impl Content {
             note("블록", b.name, r, &mut want);
         }
         for it in self.items {
-            let r = match it.def {
-                Some(d) => reg::item_def(&with_name(it.name, d)),
-                None => reg::item(it.name),
+            let r = match (it.def, it.variants.is_empty()) {
+                (Some(d), true) => reg::item_def(&with_name(it.name, d)),
+                (None, true) => reg::item(it.name),
+                (d, false) => reg::item_def(&with_variants(&with_name(it.name, d.unwrap_or("")), it.variants)),
             };
             note("아이템", it.name, r, &mut want);
         }
@@ -329,6 +405,11 @@ impl Content {
         for it in self.items {
             if let Some(t) = it.tex {
                 ok("아이템", it.name, item::model(it.name, t));
+            }
+            for v in it.variants {
+                if let (Some(t), Some(f)) = (v.tex, v.tex_fn) {
+                    ok("아이템 종류", it.name, f(it.name, v.damage, t));
+                }
             }
         }
         for m in self.mobs {
@@ -435,6 +516,33 @@ pub fn with_name(name: &str, def: &str) -> String {
     s
 }
 
+/// (0.5.2) 정의 JSON(`with_name` 결과, `{` 로 시작) 끝에 `"subtypes":true`(없으면)·`"variants":[…]` 를 붙인다
+pub fn with_variants(def: &str, vs: &[Variant]) -> String {
+    let t = def.trim();
+    let body = t.strip_suffix('}').unwrap_or(t).trim_end();
+    let mut s = String::from(body);
+    let empty = body.ends_with('{');
+    if find_key(t.as_bytes(), b"subtypes").is_none() {
+        if !empty {
+            s.push(',');
+        }
+        s.push_str("\"subtypes\":true");
+    }
+    s.push_str(",\"variants\":[");
+    for (k, v) in vs.iter().enumerate() {
+        if k > 0 {
+            s.push(',');
+        }
+        s.push_str("{\"damage\":");
+        s.push_str(&num(v.damage as i64));
+        s.push_str(",\"display\":");
+        push_q(&mut s, v.display);
+        s.push('}');
+    }
+    s.push_str("]}");
+    s
+}
+
 const fn str_eq(a: &str, b: &str) -> bool {
     bytes_eq(a.as_bytes(), b.as_bytes())
 }
@@ -470,6 +578,11 @@ const fn check_name(n: &str) {
 
 /// 맨 위 단계의 `"name"` 칸 값 자리 (시작, 끝). 깊이 1 의 키만 본다
 const fn find_name(b: &[u8]) -> Option<(usize, usize)> {
+    find_key(b, b"name")
+}
+
+/// 맨 위 단계(깊이 1)의 키 `key` 값 자리 (문자열이면 따옴표 안 (시작, 끝), 아니면 (자리, 자리))
+const fn find_key(b: &[u8], key: &[u8]) -> Option<(usize, usize)> {
     let mut depth = 0i32;
     let mut i = 0;
     while i < b.len() {
@@ -489,7 +602,7 @@ const fn find_name(b: &[u8]) -> Option<(usize, usize)> {
             while k < b.len() && (b[k] == b' ' || b[k] == b'\n' || b[k] == b'\t' || b[k] == b'\r') {
                 k += 1;
             }
-            if depth == 1 && k < b.len() && b[k] == b':' && j - start == 4 && b[start] == b'n' && b[start + 1] == b'a' && b[start + 2] == b'm' && b[start + 3] == b'e' {
+            if depth == 1 && k < b.len() && b[k] == b':' && j <= b.len() && key_at(b, start, j, key) {
                 k += 1;
                 while k < b.len() && (b[k] == b' ' || b[k] == b'\n' || b[k] == b'\t' || b[k] == b'\r') {
                     k += 1;
@@ -515,6 +628,20 @@ const fn find_name(b: &[u8]) -> Option<(usize, usize)> {
         i += 1;
     }
     None
+}
+
+const fn key_at(b: &[u8], start: usize, end: usize, key: &[u8]) -> bool {
+    if end - start != key.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < key.len() {
+        if b[start + i] != key[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 const fn check_def(name: &str, def: &str) {
@@ -573,6 +700,25 @@ mod tests {
         assert_eq!(with_name("gem", r#"{"name":"gem","x":1}"#), r#"{"name":"gem","x":1}"#);
         // 안쪽 단계의 name 은 맨 위 name 이 아니다
         assert_eq!(with_name("a", r#"{"drops":[{"name":"b"}]}"#), r#"{"name":"a","drops":[{"name":"b"}]}"#);
+    }
+
+    #[test]
+    fn 종류_정의_붙이기() {
+        const V: &[Variant] = &[Variant::new(3, "애자").texture("a.png"), Variant::new(8, "커넥터 \"입력\"")];
+        assert_eq!(
+            with_variants(&with_name("obj", ""), V),
+            r#"{"name":"obj","subtypes":true,"variants":[{"damage":3,"display":"애자"},{"damage":8,"display":"커넥터 \"입력\""}]}"#
+        );
+        assert_eq!(
+            with_variants(&with_name("obj", r#"{"subtypes":true,"stack":16}"#), &V[..1]),
+            r#"{"name":"obj","subtypes":true,"stack":16,"variants":[{"damage":3,"display":"애자"}]}"#
+        );
+        assert!(find_key(br#"{"a":{"variants":1}}"#, b"variants").is_none(), "안쪽 키는 아니다");
+        assert!(find_key(br#"{"variants":[]}"#, b"variants").is_some());
+        const C2: Content = Content::new().items(&[Item::new("obj", r#"{"display":"설치물"}"#).texture("o.png").variants(V)]);
+        crate::mc189_content!(C2);
+        assert_eq!(C2.items[0].variants.len(), 2);
+        assert!(V[0].tex_fn.is_some() && V[1].tex_fn.is_none(), "그림 준 종류만 model_meta 를 붙잡는다");
     }
 
     #[test]

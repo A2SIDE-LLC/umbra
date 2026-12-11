@@ -108,3 +108,68 @@ fn creative_items_and_names() {
     crate::ver::set_current(crate::ver::SrvVer::V1_8_9);
     assert!(crate::block::item(251).is_none() && crate::block::item_by_name("concrete").is_none() && crate::block::block_by_name("magma").is_none(), "1.8.9 서버엔 없음");
 }
+
+// ───────── ---- fix12s-core ---- 피스톤 1.12 표 (audit712 #1) ─────────
+
+fn run12(s: &mut Server, n: u64) {
+    for _ in 0..n {
+        s.tick += 1;
+        tick::world_tick(s);
+    }
+}
+
+/// 동쪽(5)을 보는 피스톤을 (x,4,z) 에 놓고 그 앞 블록을 민다 → (앞, 그 앞) 상태
+fn push_east(s: &mut Server, z: i32, sticky: bool, front: u16) -> (u16, u16) {
+    let p = if sticky { 29 } else { 33 };
+    tick::set_block(s, 1, 4, z, (p << 4) | 5);
+    tick::set_block(s, 2, 4, z, front);
+    tick::set_block(s, 0, 4, z, 152 << 4);
+    run12(s, 6);
+    (s.world.get(2, 4, z), s.world.get(3, 4, z))
+}
+
+#[test]
+fn piston_pushes_112_blocks() {
+    let mut s = srv12("v12-piston");
+    // 콘크리트(251) 는 보통 → 한 칸 밀림 (예전: 공기로 봐 지움)
+    let (a, b) = push_east(&mut s, 0, false, (251 << 4) | 3);
+    assert_eq!((a >> 4, b), (34, (251 << 4) | 3), "콘크리트 밀림");
+    // 관찰자(218) 보통 → 밀림
+    let (_, b) = push_east(&mut s, 3, false, (218 << 4) | 1);
+    assert_eq!(b >> 4, 218, "관찰자 밀림");
+    // 유약 테라코타(235) PUSH_ONLY → 밀림
+    let (_, b) = push_east(&mut s, 6, true, (235 << 4) | 2);
+    assert_eq!(b, (235 << 4) | 2, "테라코타 밀림");
+    // 끈끈이 피스톤이 수축해도 테라코타는 안 당김 (awj 174줄 `o() == bdc.a`)
+    tick::set_block(&mut s, 0, 4, 6, 0);
+    run12(&mut s, 6);
+    assert_eq!(s.world.get(3, 4, 6), (235 << 4) | 2, "테라코타 안 당김");
+    assert_eq!(s.world.get(2, 4, 6), 0);
+    // 같은 자리 콘크리트는 당김
+    let _ = push_east(&mut s, 9, true, 251 << 4);
+    tick::set_block(&mut s, 0, 4, 9, 0);
+    run12(&mut s, 6);
+    assert_eq!(s.world.get(2, 4, 9), 251 << 4, "콘크리트 당김");
+    // 구조물 블록(255)·끝 관문(209) 은 못 밂 → 피스톤 안 펴짐
+    let (a, _) = push_east(&mut s, 12, false, 255 << 4);
+    assert_eq!(a >> 4, 255);
+    assert_eq!(s.world.get(1, 4, 12) & 8, 0, "못 미는 블록 앞 피스톤은 안 펴짐");
+    crate::ver::set_current(crate::ver::SrvVer::V1_8_9);
+}
+
+#[test]
+fn piston_breaks_shulker_with_contents() {
+    let mut s = srv12("v12-piston-shulker");
+    tick::set_block(&mut s, 1, 4, 0, (33 << 4) | 5);
+    tick::set_block(&mut s, 2, 4, 0, (225 << 4) | 1);
+    crate::container::tiles::ensure(&s, (2, 4, 0));
+    crate::container::tiles::set((2, 4, 0), 3, Some(Item::new(264, 5, 0)));
+    tick::set_block(&mut s, 0, 4, 0, 152 << 4);
+    run12(&mut s, 6);
+    assert_eq!(s.world.get(2, 4, 0) >> 4, 34, "셜커 상자(부서짐) 자리에 머리");
+    let v = items_at(&s);
+    assert_eq!(v.len(), 1, "내용을 담은 셜커 상자 하나 {v:?}");
+    assert_eq!(v[0].id, 225);
+    assert_eq!(crate::v1122::blocks::shulker_items_of(&v[0]).unwrap()[3], Some(Item::new(264, 5, 0)));
+    crate::ver::set_current(crate::ver::SrvVer::V1_8_9);
+}

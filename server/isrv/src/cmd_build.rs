@@ -109,10 +109,10 @@ pub fn command(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&
             let old = srv.world.get(x, y, z);
             if handling == "destroy" {
                 if id == 0 {
-                    crate::tick::break_block(srv, x, y, z, me, true);
+                    crate::tick::break_block(srv, x, y, z, None, true); // ---- fin1165 ---- 정품 destroyBlock(pos, true): 플레이어 없음 → 창작 모드 보낸이도 떨굼
                     return Some(vec![ok("commands.setblock.success", &[])]);
                 }
-                crate::tick::break_block(srv, x, y, z, me, true);
+                crate::tick::break_block(srv, x, y, z, None, true); // ---- fin1165 ---- 정품 destroyBlock(pos, true): 플레이어 없음 → 창작 모드 보낸이도 떨굼
             } else if handling == "keep" && old >> 4 != 0 {
                 return Some(vec![err("commands.setblock.noChange", &[])]);
             }
@@ -208,7 +208,7 @@ fn fill(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&str]) -
                     continue;
                 }
                 if handling == "destroy" {
-                    crate::tick::break_block(srv, x, y, z, me, true);
+                    crate::tick::break_block(srv, x, y, z, None, true); // ---- fin1165 ---- 정품 destroyBlock(pos, true): 플레이어 없음 → 창작 모드 보낸이도 떨굼
                 }
                 if let Some((fid, fmeta)) = filter {
                     if old >> 4 != fid || fmeta.is_some_and(|m| (old & 15) as u8 != m) {

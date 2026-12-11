@@ -90,7 +90,7 @@ pub fn setup_tasks(m: &mut Mob) -> bool {
             // vw.n(): 1 맞으면 (같은 무리 부르기·화냄), 2 화났을 때 플레이어
             m.nav.flags.break_doors = true;
             t.add(0, Task::Swim);
-            t.add(2, Task::Melee { speed: 1.0, long_memory: false, only: Some(ai::is_player), delay: 0, cooldown: 0, last: DVec3::ZERO, spider: false });
+            t.add(2, Task::Melee { speed: 1.0, long_memory: false, only: Some(ai::is_player), delay: 0, cooldown: 0, last: DVec3::ZERO, spider: false, checked: 0, ticks: 0 });
             t.add(5, Task::Villager(super::villager::VTask::Restrict { speed: 1.0, t: DVec3::ZERO }));
             t.add(7, wander(1.0));
             t.add(8, watch(8.0));
@@ -616,8 +616,9 @@ pub fn initial_spawn(m: &mut Mob, world_rng: &mut JRand, difficulty: u8, cd: f32
                 super::spawn::chicken_jockey(m, world_rng, difficulty, cd);
             }
             m.nav.flags.break_doors = m.rng.next_float() < cd * 0.1;
-            // vw.a(ok): 금칼 (갑옷 없음)
+            // vw.a(ok): 금칼 (갑옷 없음) + ps.b(ok) 마법 부여
             m.equipment[0] = Some(Item::new(283, 1, 0));
+            super::spawn::enchant_equipment(m, cd);
             let add = m.rng.next_double() * 0.05f32 as f64;
             let mut follow = m.attrs.follow + add;
             let d0 = m.rng.next_double() * 1.5 * cd as f64;
@@ -648,9 +649,10 @@ pub fn initial_spawn(m: &mut Mob, world_rng: &mut JRand, difficulty: u8, cd: f32
                 m.attrs.attack = 4.0;
                 m.refresh_size();
             } else {
-                // wa.a(ok): 갑옷 (ps.a) + 활
+                // wa.a(ok): 갑옷 (ps.a) + 활 + ps.b(ok) 마법 부여
                 super::spawn::equip_armor(m, cd, difficulty);
                 m.equipment[0] = Some(Item::new(261, 1, 0));
+                super::spawn::enchant_equipment(m, cd);
             }
             m.can_pick_up = m.rng.next_float() < 0.55 * cd;
             true

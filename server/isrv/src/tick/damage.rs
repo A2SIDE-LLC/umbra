@@ -43,8 +43,46 @@ pub fn use_entity_at(srv: &mut Server, i: usize, target: i32, hy: f32) {
     }
 }
 
+/// ---- postfx ---- lf.C()/e(pk): 관전 카메라 대상 엔티티의 현재 위치 (살아 있는 몹·플레이어)
+pub fn spectate_pos(srv: &Server, eid: i32) -> Option<(f64, f64, f64)> {
+    if let Some(m) = srv.mobs.list.iter().find(|m| m.eid == eid && m.alive()) {
+        return Some((m.b.pos.x, m.b.pos.y, m.b.pos.z));
+    }
+    if let Some(p) = srv.players.iter().find(|p| p.eid == eid && p.joined && !p.dead) {
+        return Some((p.x, p.y, p.z));
+    }
+    None
+}
+
+/// ---- postfx ---- lf.e(pk) setSpectatingEntity → S43 Camera (hh)
+pub fn set_spectating(srv: &mut Server, i: usize, target: Option<i32>) {
+    let cur = srv.players[i].spectating;
+    let next = target.filter(|&eid| eid != srv.players[i].eid);
+    if cur == next {
+        return;
+    }
+    let pos = next.and_then(|eid| spectate_pos(srv, eid));
+    let eid = next.unwrap_or(srv.players[i].eid);
+    srv.players[i].spectating = next;
+    let mut o = Out::id(0x43);
+    o.varint(eid);
+    srv.players[i].conn.send(o);
+    if let Some((x, y, z)) = pos {
+        srv.players[i].x = x;
+        srv.players[i].y = y;
+        srv.players[i].z = z;
+    }
+}
+
 /// lm.a(in) 의 정품 갈래 (탈것·걸개·거치대·엔드·화염구·몹·플레이어 때리기)
 pub(super) fn use_entity_vanilla(srv: &mut Server, i: usize, target: i32, action: i32) {
+    // ---- postfx ---- lf.f(pk) attackTargetEntityWithCurrentItem: 관전 모드에서 왼쪽 클릭(action 1)은 setSpectatingEntity → S43 Camera
+    if action == 1 && srv.players[i].spectator() {
+        if target != srv.players[i].eid && spectate_pos(srv, target).is_some() {
+            set_spectating(srv, i, Some(target));
+        }
+        return;
+    }
     if crate::vehicle::use_entity(srv, i, target, action) || crate::hanging::use_entity(srv, i, target, action) || crate::armorstand::use_entity(srv, i, target, action) {
         return;
     }
@@ -211,11 +249,79 @@ pub fn hurt_ex(srv: &mut Server, i: usize, amount: f32, death_json: &str, armor:
     // ---- s1122 ---- 방패 막기 출처 (1.8.9 서버에서는 아무도 set 하지 않아 늘 None) — 남은 값이 새지 않게 먼저 꺼낸다
     let shield_src = crate::v1122::shield::take();
     let amount = crate::v5::event::player_damage_pre(srv, i, amount, death_json, attacker)?;
+    TRACK_ATTACKER.with(|a| a.set(attacker)); // ---- fix12s-core ---- 전투 추적기에 넘김
     let r = hurt_ex_inner(srv, i, amount, death_json, armor, shield_src);
+    TRACK_ATTACKER.with(|a| a.set(-1));
+    if r == Some(true) && attacker >= 0 && !death_json.contains("death.attack.thorns") {
+        apply_thorns(srv, i, attacker);
+    }
     if r.is_some() {
         crate::v5::event::player_damage_post(srv, i, amount, death_json, attacker);
     }
     r
+}
+
+/// acv.b(pr, pk, int) EnchantmentThorns.onUserHurt: 갑옷에 가시(7) I~III 가 있으면 level×0.15 확률로
+/// 공격자(플레이어·몹)에게 1..=4 마법 피해를 되돌리고, 발동 시 내구도 3·실패 시 1 소모
+fn apply_thorns(srv: &mut Server, i: usize, attacker: i32) {
+    if i >= srv.players.len() {
+        return;
+    }
+    let victim_eid = srv.players[i].eid;
+    if attacker == victim_eid {
+        return;
+    }
+    let (level, slot) = {
+        let p = &srv.players[i];
+        let mut max_lvl = 0;
+        let mut slots = Vec::new();
+        for (idx, piece) in p.inv.armor.iter().enumerate() {
+            let l = crate::enchant::level(piece.as_ref(), crate::enchant::THORNS);
+            if l > 0 {
+                if l > max_lvl {
+                    max_lvl = l;
+                }
+                slots.push(idx);
+            }
+        }
+        if max_lvl <= 0 || slots.is_empty() {
+            return;
+        }
+        let chosen = crate::enchant::with_rng(|r| slots[r.next_int_n(slots.len() as i32) as usize]);
+        (max_lvl, chosen)
+    };
+    let (hit, dmg) = crate::enchant::with_rng(|r| {
+        if r.next_float() < 0.15 * level as f32 {
+            let d = if level > 10 { (level - 10) as f32 } else { (1 + r.next_int_n(4)) as f32 };
+            (true, d)
+        } else {
+            (false, 0.0)
+        }
+    });
+    let wear = if hit { 3 } else { 1 };
+    if !srv.players[i].creative() {
+        if let Some(piece) = srv.players[i].inv.armor[slot].as_mut() {
+            if crate::enchant::with_rng(|r| crate::enchant::damage_item(piece, wear, true, r)) {
+                srv.players[i].inv.armor[slot] = None;
+            }
+        }
+    }
+    if !hit {
+        return;
+    }
+    if let Some(att_i) = srv.players.iter().position(|p| p.eid == attacker) {
+        let vname = srv.players[i].name.clone();
+        let aname = srv.players[att_i].name.clone();
+        let json = format!("{{\"translate\":\"death.attack.thorns\",\"with\":[\"{aname}\",\"{vname}\"]}}");
+        hurt(srv, att_i, dmg, &json, true);
+    } else if srv.mobs.list.iter().any(|m| m.eid == attacker) {
+        crate::mob::living::hurt_mob(srv, attacker, dmg, crate::mob::living::Source::Magic { by: victim_eid }, None, None);
+    }
+}
+
+thread_local! {
+    /// ---- fix12s-core ---- 이번 피해의 때린 쪽 eid (hurt_ex 가 v5 이벤트에서 꺼낸 값, 없으면 -1) → combat_track::track
+    static TRACK_ATTACKER: std::cell::Cell<i32> = const { std::cell::Cell::new(-1) };
 }
 
 pub(super) fn hurt_ex_inner(srv: &mut Server, i: usize, amount: f32, death_json: &str, armor: bool, shield_src: Option<crate::v1122::shield::Src>) -> Option<bool> {
@@ -311,13 +417,15 @@ pub(super) fn hurt_ex_inner(srv: &mut Server, i: usize, amount: f32, death_json:
     p.absorption = (p.absorption - (amount - left)).max(0.0);
     let amount = left;
     let mut taken = None;
+    let mut track_before = None;
     if amount != 0.0 {
         // wn.d 757: a(ow.f()) — 허기 피해 0.3 (막을 수 없는 ow.k()/m() 은 0)
         if armor {
             p.exhaustion += if v12 { 0.1 } else { 0.3 };
         }
         // i(bn() − var7): ns.a(값, 0, 최대 체력)
-        p.health = (p.health - amount).clamp(0.0, 20.0);
+        track_before = Some(p.health);
+        p.health = (p.health - amount).clamp(0.0, p.max_health());
         // wn.d 761: var7 < 3.4028235E37 이면 a(na.x, round(var7 × 10))
         if amount < 3.4028235e37 {
             taken = Some((amount * 10.0).round() as i32);
@@ -326,6 +434,11 @@ pub(super) fn hurt_ex_inner(srv: &mut Server, i: usize, amount: f32, death_json:
     let eid = p.eid;
     if let Some(t) = taken {
         srv.add_stat(i, "stat.damageTaken", t);
+    }
+    // ---- fix12s-core ---- wn.d(ow, float) 762줄 / vp.d: 체력을 깎은 바로 뒤 bs().a(ow, 체력, 피해) trackDamage
+    if let Some(h) = track_before {
+        let a = TRACK_ATTACKER.with(|a| a.get());
+        crate::combat_track::track(srv, i, a, h);
     }
     // pr.a(ow, float): ☃(flag) 일 때만 S19 상태 2 = 맞음 (빨개짐·자기 소리) — 무적 틱 안 「더 센 타격」 차이는 상태 없음
     if flag {
@@ -376,6 +489,10 @@ pub(super) fn die(srv: &mut Server, i: usize, death_json: &str) {
     // wn.onDeath 452-453: this.b(na.y) = deaths +1, this.a(na.h) = timeSinceDeath 0
     srv.add_stat(i, "stat.deaths", 1);
     srv.set_stat(i, "stat.timeSinceDeath", 0);
+    // ---- mob1165 ---- 1.16 bfw/aah 죽음: time_since_rest 도 0
+    if crate::flat::on() {
+        srv.set_stat(i, "stat.timeSinceRest", 0);
+    }
     let pname = srv.players[i].name.clone();
     crate::scoreboard::on_death(srv, &pname);
     crate::potion::clear(srv, i);
@@ -383,10 +500,25 @@ pub(super) fn die(srv: &mut Server, i: usize, death_json: &str) {
     let mut st = Out::id(0x1A);
     st.i32(eid).i8(3);
     srv.broadcast(st);
+    // ---- fix12s-core ---- 1.12 oq.a(ur) 첫 줄: jo ENTITY_DIED (사망 화면 원인 글) — 1.8.9 lf.a(ow) 엔 없다
+    if crate::ver::current().v19() {
+        let show = srv.level.rule_bool("showDeathMessages");
+        crate::combat_track::on_death_v19(srv, i, death_json, show);
+    }
     if srv.level.rule_bool("showDeathMessages") {
         srv.chat_all_json(death_json);
     }
     if !srv.level.rule_bool("keepInventory") {
+        // ---- fix12s-core ---- 1.12 oq.a(ur): keepInventory 아니고 관전 아니면 aed.cV() destroyVanishingCursedItems 먼저 —
+        // 가방(주·갑옷·보조손)에서 소실 저주(71) 붙은 것은 떨구지 않고 없앤다
+        if crate::ver::current().v19() && srv.players[i].mode != 3 {
+            let p = &mut srv.players[i];
+            for s in p.inv.main.iter_mut().chain(p.inv.armor.iter_mut()).chain(std::iter::once(&mut p.inv.offhand)) {
+                if s.as_ref().is_some_and(|it| crate::enchant::level(Some(it), crate::enchant::VANISHING_CURSE) > 0) {
+                    *s = None;
+                }
+            }
+        }
         let p = &mut srv.players[i];
         let mut all: Vec<Item> = Vec::new();
         // aec.n() dropAllItems: 주 → 갑옷 → 보조손(1.12 만, 1.8.9 는 늘 비어 있음)
@@ -410,12 +542,16 @@ pub(super) fn die(srv: &mut Server, i: usize, death_json: &str) {
         srv.send_inventory(i);
         srv.send_xp(i);
     }
+    // ---- fix12s-core ---- lf.a(ow) 끝 / oq.a(ur) 끝: bs().g() — 죽었으니 기록을 비우고 전투 중이었으면 S42 END_COMBAT
+    crate::combat_track::reset_check(srv, i);
 }
 
 /// C16 리스폰 (ServerConfigurationManager.recreatePlayerEntity): 침대 스폰 또는 세계 스폰, 체력·허기 처음으로, S07
 pub fn respawn(srv: &mut Server, i: usize) {
     // 새 lf: W = 0, e = null, bQ = 60
     srv.players[i].ticks_existed = 0;
+    // ---- fix12s-core ---- 새 lf 는 새 CombatTracker
+    srv.players[i].combat = Default::default();
     // 새 lf: wn.aX movementSpeed 기본값 0.1 → dirty (트래커 첫 b() 에 S20)
     srv.players[i].attr_dirty |= crate::attr_sync::MOVE_SPEED;
     srv.players[i].spawn_invuln = 60;
@@ -430,10 +566,13 @@ pub fn respawn(srv: &mut Server, i: usize) {
     if crate::dim::respawn_elsewhere(srv, i) {
         return;
     }
-    // lx.a(lf, int, boolean): 침대(또는 강제 스폰) 자리 — 없으면 S2B 0 을 보내고 세계 스폰
+    // lx.a(lf, int, boolean): 침대·네더 정박기(또는 강제 스폰) 자리 — 없으면 S2B 0 을 보내고 세계 스폰
     let bed = crate::sleep::respawn_spot(srv, i);
-    let (sx, sy, sz) = srv.level.spawn();
-    let y = srv.world.top_y(sx, sz).max(sy);
+    if bed.is_none() && crate::dim::respawn_fallback_overworld(srv, i) {
+        return;
+    }
+    // ---- fix12s-core ---- 새 oq 생성자의 spawnRadius 흩뿌리기 (1.9 이후 서버만 — v1122::spawn12)
+    let (wx, wy, wz) = crate::v1122::spawn12::spawn_pos(srv);
     {
         let p = &mut srv.players[i];
         p.dead = false;
@@ -444,6 +583,7 @@ pub fn respawn(srv: &mut Server, i: usize) {
         p.exhaustion = 0.0;
         p.fall = 0.0;
         p.fire = -20;
+        p.fire_flag = false;
         p.air = 300;
         // 새 lf: DataWatcher 17 흡수 0 (클라도 새 엔티티라 0 으로 안다)
         p.absorption = 0.0;
@@ -453,13 +593,19 @@ pub fn respawn(srv: &mut Server, i: usize) {
         p.steer = (0.0, 0.0, false);
         // 새 lf 는 달리지 않음 (pk 플래그 0 — 달리기 수정자 없음)
         p.sprinting = false;
+        // ---- bug19 ---- 새 몸은 깃발 7 꺼짐·bq(활공 틱) 0 (1.16 aah 생성자 · 1.12 oq — restoreFrom/copyFrom 은 깃발을 안 옮김).
+        // 새 몸의 DataItem 은 만들 때 모두 「더러움」(1.16 uv$a · 1.12 nb$a 생성자의 dirty = true) → 첫 트래커 전송(1.16 aaf.b 241줄 packDirty → ra)이
+        // 새 몸 값 전부를 자기에게도 보낸다 (정품 1.16.5 중계 기록: 리스폰 40ms 뒤 META 4 0번=00 …0b 까지). 보낸 값 기록을 비워 다음 틱에 전부
+        p.v12.fall_flying = false;
+        p.v12.fly_ticks = 0;
+        p.sent_meta = None;
     }
     let mut o = Out::id(0x07);
     o.i32(srv.world.dim).u8(srv.level.difficulty()).u8(srv.players[i].mode as u8).string(&crate::server::level_type(&srv.level.generator()));
     srv.players[i].conn.send(o);
     let eid = srv.players[i].eid;
     crate::mob::forget_player(srv, eid);
-    srv.teleport(i, Some(bed.map(|(x, y, z)| (x, y, z, 0.0, 0.0)).unwrap_or((sx as f64 + 0.5, y as f64, sz as f64 + 0.5, 0.0, 0.0))));
+    srv.teleport(i, Some(bed.map(|(x, y, z)| (x, y, z, 0.0, 0.0)).unwrap_or((wx, wy, wz, 0.0, 0.0))));
     let a = crate::server::abilities_packet(&srv.players[i]);
     srv.players[i].conn.send(a);
     srv.send_inventory(i);
@@ -610,5 +756,67 @@ mod pvp_tests {
         super::player_tick(&mut srv, a);
         assert!(!ids(&rb).contains(&0x04), "안 바뀌면 안 보냄");
         let _ = b;
+    }
+
+    /// ---- bug19 ---- #19: 겉날개로 날다 땅에 박혀 죽은 몸 — 정품은 죽은 플레이어도 aiStep 끝 updateFallFlying(1.16 aqm.r · 1.12 vp.r)이 돌아
+    /// 땅 위면 깃발 7 을 끄고 자기에게 S1C 를 보낸다 (클라가 리스폰 때 옛 깃발을 복사하므로 이게 없으면 활공 자세가 남음).
+    /// 리스폰한 새 몸은 깃발 7 꺼짐 + 값 전부를 다시 보냄 (보낸 값 기록 비움).
+    #[test]
+    fn dead_body_on_ground_clears_fall_flying_and_tells_self() {
+        let mut srv = test_server("bug19-dead-ely", 2);
+        srv.props.ver = crate::ver::SrvVer::V1_12_2;
+        crate::ver::set_current(crate::ver::SrvVer::V1_12_2);
+        let (a, ra) = add(&mut srv, 0.5);
+        srv.players[a].inv.armor[2] = Some(crate::proto::Item::new(crate::v1122::elytra::ELYTRA, 1, 0));
+        srv.players[a].v12.fall_flying = true;
+        crate::player_env::sync_meta(&mut srv, a);
+        assert_eq!(srv.players[a].sent_meta.unwrap().0 as u8 & 0x80, 0x80);
+        let _ = ids(&ra);
+        // 땅에 닿는 틱에 낙댐으로 죽음 → 다음 틱 (죽은 채)
+        srv.players[a].on_ground = true;
+        srv.players[a].dead = true;
+        super::player_tick(&mut srv, a);
+        assert!(!srv.players[a].v12.fall_flying, "죽은 몸도 땅 위면 깃발 7 꺼짐");
+        let mut flags = None;
+        while let Ok(m) = ra.try_recv() {
+            if let crate::conn::Msg::Packet(b) = m {
+                // S1C eid(1바이트) · 0번 바이트
+                if b[0] == 0x1C && b[1] as i32 == srv.players[a].eid && b[2] == 0 {
+                    flags = Some(b[3]);
+                }
+            }
+        }
+        assert_eq!(flags.map(|f| f & 0x80), Some(0), "자기에게 깃발 0x80 꺼진 S1C");
+        // 공중에서 죽어 아직 켜진 채 리스폰: 새 몸은 꺼짐 + 새 몸 값 전부를 다시 보냄 (정품 첫 packDirty)
+        srv.players[a].v12.fall_flying = true;
+        srv.players[a].v12.fly_ticks = 7;
+        crate::player_env::sync_meta(&mut srv, a);
+        srv.world.dim = 0;
+        super::respawn(&mut srv, a);
+        assert!(!srv.players[a].v12.fall_flying);
+        assert_eq!(srv.players[a].v12.fly_ticks, 0);
+        assert_eq!(srv.players[a].sent_meta, None);
+        crate::player_env::sync_meta(&mut srv, a);
+        assert_eq!(srv.players[a].sent_meta.unwrap().0 as u8 & 0x80, 0);
+    }
+
+    /// ---- postfx ---- lf.f(pk)/e(pk)/t_(): 관전자가 몹을 왼쪽 클릭하면 S43 Camera(몹 eid) 를 보내고,
+    /// 웅크리기(Shift)하면 S43 Camera(자기 eid) 로 풀린다.
+    #[test]
+    fn spectator_click_mob_sends_s43_camera_and_sneak_clears() {
+        let mut srv = test_server("spectate-cam", 1);
+        let (p, rp) = add(&mut srv, 0.5);
+        srv.players[p].mode = 3;
+        let (px, py, pz) = (srv.players[p].x, srv.players[p].y, srv.players[p].z);
+        let eid = crate::mob::summon(&mut srv, crate::mob::Kind::Creeper, px + 2.0, py, pz);
+        let _ = ids(&rp);
+        super::use_entity(&mut srv, p, eid, 1);
+        assert_eq!(srv.players[p].spectating, Some(eid));
+        assert!(ids(&rp).contains(&0x43), "관전 클릭 시 S43 Camera 전송");
+        // 웅크리면 다음 틱에 자기 시점으로 복귀
+        srv.players[p].sneaking = true;
+        super::player_tick(&mut srv, p);
+        assert_eq!(srv.players[p].spectating, None);
+        assert!(ids(&rp).contains(&0x43), "웅크리면 S43 Camera 복귀 전송");
     }
 }

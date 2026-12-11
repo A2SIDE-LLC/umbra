@@ -241,6 +241,8 @@ pub struct Body {
     pub fire_log: u32,
     /// 이번 틱 moveEntity 횟수 (fire_log 비트 수, 32 까지)
     pub fire_moves: u8,
+    /// ---- s1122 ---- 공중부양(1.12 vb.y) 세기, 없으면 −1. 몹 틱이 이동 전에 채운다 — 1.8.9 서버에서는 늘 −1
+    pub levitation: i32,
 }
 
 impl Body {
@@ -268,6 +270,7 @@ impl Body {
             living: true,
             fire_log: 0,
             fire_moves: 0,
+            levitation: -1,
         };
         b.set_position(x, y, z);
         b
@@ -602,7 +605,10 @@ impl Body {
                 self.vel.y = 0.2;
             }
             let (cx, cz) = (floor(self.pos.x) >> 4, floor(self.pos.z) >> 4);
-            if !w.chunk_loaded(cx, cz) {
+            if self.levitation >= 0 {
+                // vp.g(float,float,float) 1.12: 공중부양이면 중력 대신 0.05·(세기+1) 쪽으로 0.2 씩 다가간다
+                self.vel.y += (0.05 * (self.levitation + 1) as f64 - self.vel.y) * 0.2;
+            } else if !w.chunk_loaded(cx, cz) {
                 // 서버도 안 불러온 청크 위에서는 떨어지지 않게 (정품은 클라 쪽 규칙 — 서버는 청크가 늘 있음)
                 self.vel.y = 0.0;
             } else {
@@ -803,6 +809,19 @@ mod tests {
         assert!(b.on_ground);
         assert_eq!(b.pos.y, 4.0);
         assert_eq!(b.vel.y, -0.0784000015258789, "땅 위 정지 vy (정품 값)");
+    }
+
+    #[test]
+    fn levitation_rises_toward_target_speed() {
+        // vp.g 1.12: 공중부양 세기 1 → vy 가 (0.1 − vy)·0.2 씩, 매 틱 0.98 배 — 수렴값 0.1·0.2·0.98/(1 − 0.8·0.98)
+        let mut b = Body::new(0.5, 4.0, 0.5, 0.6, 1.95);
+        b.levitation = 1;
+        for _ in 0..200 {
+            b.move_with_heading(&Flat, 0.0, 0.0, 0.0, 0.1, 0.02);
+        }
+        let target = 0.1 * 0.2 * (0.98f32 as f64) / (1.0 - 0.8 * (0.98f32 as f64));
+        assert!((b.vel.y - target).abs() < 1e-6, "vy={}", b.vel.y);
+        assert!(b.pos.y > 20.0, "떠오름 y={}", b.pos.y);
     }
 
     #[test]

@@ -82,6 +82,10 @@ pub struct AnimalM12 {
     pub follower: Option<i32>,
     /// aas.bK 막 침을 뱉음 (aas.c 가 한 번 끊는다)
     pub spat: bool,
+    /// aac.bN 주크박스 근처 춤추기
+    pub party: bool,
+    /// 재생 중인 주크박스 위치
+    pub jukebox: Option<(i32, i32, i32)>,
 }
 
 pub fn extra_for(kind: Kind) -> Option<Extra> {
@@ -191,6 +195,9 @@ pub enum M12Task {
     Sit { order: bool },
     /// xb / yo 앵무새 아무 데나 날기 (mutex 1)
     ParrotWander { t: DVec3 },
+    /// ---- fix12s-mob ---- ye EntityAIAttackRangedBow (스켈레톤·스트레이·위더 스켈레톤 acp · 환술사 adc), mutex 3.
+    /// speed b · cooldown c · range² d · attack_time e · see_time f · 옆걸음 방향 g(시계)·h(뒤) · strafe_time i
+    Bow12 { speed: f64, cooldown: i32, range2: f32, attack_time: i32, see_time: i32, cw: bool, back: bool, strafe_time: i32 },
 }
 
 impl M12Task {
@@ -201,6 +208,7 @@ impl M12Task {
             M12Task::ShulkerTarget { .. } | M12Task::VexCharge | M12Task::VexWander | M12Task::VexCopy { .. } | M12Task::Caravan { .. } | M12Task::ParrotWander { .. } => 1,
             M12Task::BearPanic(t) | M12Task::BearNearest(t) | M12Task::LlamaHurt(t) | M12Task::LlamaWolf(t) => t.mutex(),
             M12Task::Sit { .. } => 5,
+            M12Task::Bow12 { .. } => 3,
         }
     }
 }
@@ -213,7 +221,7 @@ pub fn setup_tasks(m: &mut Mob) -> bool {
     let hurt = |call_help: bool| Task::HurtBy { call_help, seq: 0, t: TargetBase { check_sight: false, unseen: 0 } };
     let nearest_of = |f: fn(&Ent) -> bool, check_sight: bool, chance: i32| Task::Nearest { chance, check_sight, spider: false, sheep: false, filter: Some(f), found: None, t: TargetBase { check_sight, unseen: 0 } };
     let players = |check_sight: bool| Task::Nearest { chance: 10, check_sight, spider: false, sheep: false, filter: None, found: None, t: TargetBase { check_sight, unseen: 0 } };
-    let melee = |speed: f64, long: bool| Task::Melee { speed, long_memory: long, only: None, delay: 0, cooldown: 0, last: DVec3::ZERO, spider: false };
+    let melee = |speed: f64, long: bool| Task::Melee { speed, long_memory: long, only: None, delay: 0, cooldown: 0, last: DVec3::ZERO, spider: false, checked: 0, ticks: 0 };
     let spell = |kind: u8| Task::M12(M12Task::Spell { kind, warm: 0, next: 0 });
     let (t, g) = (&mut m.tasks, &mut m.targets);
     match m.kind {
@@ -292,7 +300,8 @@ pub fn setup_tasks(m: &mut Mob) -> bool {
             t.add(1, Task::M12(M12Task::Cast));
             t.add(4, spell(4));
             t.add(5, spell(5));
-            t.add(6, Task::Arrow { speed: 0.5, min: 20, max: 20, range: 15.0, target: None, timer: -1, seen: 0 });
+            // ---- fix12s-mob ---- ye(0.5, 20, 15) 그대로
+            t.add(6, bow12(0.5, 20, 15.0));
             t.add(8, wander(0.6));
             t.add(9, watch(3.0, 1.0));
             t.add(10, watch(8.0, 0.02));
@@ -338,6 +347,8 @@ fn target_of<'a>(m: &Mob, c: &'a Ctx) -> Option<&'a Ent> {
 
 pub fn should(task: &mut M12Task, m: &mut Mob, c: &Ctx, fx: &mut Vec<Fx>) -> bool {
     match task {
+        // ye.a(): 대상이 있고 f() 주손에 활
+        M12Task::Bow12 { .. } => target_of(m, c).is_some() && holds_bow(m),
         M12Task::ShulkerAttack { .. } => target_of(m, c).is_some_and(|t| t.alive) && c.difficulty != 0,
         M12Task::ShulkerPeek { .. } => m.attack_target.is_none() && m.rng.next_int_n(40) == 0,
         M12Task::ShulkerTarget { found, .. } => {
@@ -476,6 +487,8 @@ fn ill(m: &Mob) -> Option<&Illager> {
 
 pub fn cont(task: &mut M12Task, m: &mut Mob, c: &Ctx) -> bool {
     match task {
+        // ye.b(): (a() || !길 없음) && f()
+        M12Task::Bow12 { .. } => (target_of(m, c).is_some() || !m.nav.no_path()) && holds_bow(m),
         M12Task::ShulkerAttack { .. } => target_of(m, c).is_some_and(|t| t.alive) && c.difficulty != 0,
         M12Task::ShulkerPeek { timer } => m.attack_target.is_none() && *timer > 0,
         M12Task::ShulkerTarget { t, .. } => c.difficulty != 0 && ai::target_cont(m, c, t),
@@ -524,6 +537,8 @@ pub fn cont(task: &mut M12Task, m: &mut Mob, c: &Ctx) -> bool {
 
 pub fn start(task: &mut M12Task, m: &mut Mob, c: &Ctx, fx: &mut Vec<Fx>) {
     match task {
+        // ye.c(): p(true) 팔 들기 (acp.a 메타 — 1.8 꼴 와이어에 칸이 없어 안 보냄, 미확인)
+        M12Task::Bow12 { .. } => {}
         M12Task::ShulkerAttack { timer } => {
             *timer = 20;
             set_peek(m, 100);
@@ -592,6 +607,12 @@ fn spell_numbers(kind: u8) -> (i32, i32, i32, &'static str, u8) {
 
 pub fn reset(task: &mut M12Task, m: &mut Mob, c: &Ctx, fx: &mut Vec<Fx>) {
     match task {
+        // ye.d(): p(false) · f = 0 · e = −1 · cN()
+        M12Task::Bow12 { see_time, attack_time, .. } => {
+            *see_time = 0;
+            *attack_time = -1;
+            reset_hand(m);
+        }
         M12Task::ShulkerAttack { .. } => set_peek(m, 0),
         M12Task::ShulkerPeek { .. } => {
             if m.attack_target.is_none() {
@@ -640,6 +661,7 @@ pub fn reset(task: &mut M12Task, m: &mut Mob, c: &Ctx, fx: &mut Vec<Fx>) {
 
 pub fn update(task: &mut M12Task, m: &mut Mob, c: &Ctx, fx: &mut Vec<Fx>) {
     match task {
+        M12Task::Bow12 { speed, cooldown, range2, attack_time, see_time, cw, back, strafe_time } => bow12_update(m, c, fx, *speed, *cooldown, *range2, attack_time, see_time, cw, back, strafe_time),
         M12Task::ShulkerAttack { timer } => {
             if c.difficulty == 0 {
                 return;
@@ -724,6 +746,103 @@ pub fn update(task: &mut M12Task, m: &mut Mob, c: &Ctx, fx: &mut Vec<Fx>) {
         M12Task::Sit { .. } => {}
         M12Task::ParrotWander { .. } => {}
     }
+}
+
+/// ye(몹, speed, cooldown, range) 생성자 (cooldown 0 = 난이도로)
+pub fn bow12(speed: f64, cooldown: i32, range: f32) -> Task {
+    Task::M12(M12Task::Bow12 { speed, cooldown, range2: range * range, attack_time: -1, see_time: 0, cw: false, back: false, strafe_time: -1 })
+}
+
+/// ye.f(): 주손이 활(air.g)
+fn holds_bow(m: &Mob) -> bool {
+    m.equipment[0].as_ref().is_some_and(|it| it.id == 261)
+}
+
+/// vp.cN() resetActiveHand (손 쓰기 메타 꺼짐)
+pub fn reset_hand(m: &mut Mob) {
+    if m.use_ticks.take().is_some() {
+        m.meta_dirty = true;
+    }
+}
+
+/// ye.e() updateTask
+#[allow(clippy::too_many_arguments)]
+fn bow12_update(m: &mut Mob, c: &Ctx, fx: &mut Vec<Fx>, speed: f64, cooldown: i32, range2: f32, attack_time: &mut i32, see_time: &mut i32, cw: &mut bool, back: &mut bool, strafe_time: &mut i32) {
+    let Some(t) = target_of(m, c).cloned() else { return };
+    // vp.cK() updateActiveHand: 이 틱 쓴 시간 (정품은 엔티티 틱 앞에서 센다 — 작업만 손을 쓰므로 여기서)
+    if let Some(u) = m.use_ticks.as_mut() {
+        *u += 1;
+    }
+    let d = dist_sq(m.b.pos, DVec3::new(t.pos.x, t.bb.min.y, t.pos.z));
+    let vis = m.can_see(c, &t);
+    if vis != (*see_time > 0) {
+        *see_time = 0;
+    }
+    if vis {
+        *see_time += 1;
+    } else {
+        *see_time -= 1;
+    }
+    if !(d > range2 as f64) && *see_time >= 20 {
+        m.nav.clear();
+        *strafe_time += 1;
+    } else {
+        m.move_to_ent(c, &t, speed);
+        *strafe_time = -1;
+    }
+    if *strafe_time >= 20 {
+        if (m.rng.next_float() as f64) < 0.3 {
+            *cw = !*cw;
+        }
+        if (m.rng.next_float() as f64) < 0.3 {
+            *back = !*back;
+        }
+        *strafe_time = 0;
+    }
+    if *strafe_time > -1 {
+        if d > (range2 * 0.75) as f64 {
+            *back = false;
+        } else if d < (range2 * 0.25) as f64 {
+            *back = true;
+        }
+        // u().a(앞, 옆) strafe · vq.a(vg, 30, 30) faceEntity
+        m.strafe12 = Some((if *back { -0.5 } else { 0.5 }, if *cw { 0.5 } else { -0.5 }));
+        face_entity(m, &t, 30.0, 30.0);
+    } else {
+        m.look_at(&t, 30.0, 30.0);
+    }
+    if let Some(used) = m.use_ticks {
+        if !vis && *see_time < -60 {
+            reset_hand(m);
+        } else if vis && used >= 20 {
+            reset_hand(m);
+            // acp.a(vp, ahg.b(쓴 틱))
+            let force = crate::v1122::arrow12::bow_force(used);
+            fx.push(Fx::Arrow { by: m.eid, target: t.eid, force });
+            // acp.dm(): 어려움 20, 아니면 40 (cooldown 0 = 난이도로 — 정품은 dm() 부를 때 정해 둔다)
+            *attack_time = if cooldown > 0 { cooldown } else if c.difficulty == 3 { 20 } else { 40 };
+        }
+    } else {
+        *attack_time -= 1;
+        if *attack_time <= 0 && *see_time >= -60 {
+            // c(ub.a) setActiveHand
+            m.use_ticks = Some(0);
+            m.meta_dirty = true;
+        }
+    }
+}
+
+/// vq.a(vg, float, float) faceEntity: 몸 방향(v)·고개(w)를 바로 돌림 (0..360 감기 없음)
+fn face_entity(m: &mut Mob, t: &Ent, dyaw: f32, dpitch: f32) {
+    let dx = t.pos.x - m.b.pos.x;
+    let dz = t.pos.z - m.b.pos.z;
+    let dy = t.pos.y + t.eye - (m.b.pos.y + m.eye_height() as f64);
+    let h = ((dx * dx + dz * dz) as f32).sqrt() as f64;
+    let yaw = (dz.atan2(dx) * 180.0 / std::f64::consts::PI) as f32 - 90.0;
+    let pitch = (-(dy.atan2(h) * 180.0 / std::f64::consts::PI)) as f32;
+    let step = |cur: f32, tgt: f32, max: f32| cur + super::phys::wrap180(tgt - cur).clamp(-max, max);
+    m.pitch = step(m.pitch, pitch, dpitch);
+    m.yaw = step(m.yaw, yaw, dyaw);
 }
 
 /// adm.c.j() 주문 거는 순간
@@ -919,6 +1038,8 @@ pub enum M12Fx {
     Effect { target: i32, id: i32, dur: i32, amp: i32 },
     /// aas.a(aas)/dU(): 앞 라마의 bM (뒤 라마)
     Follower { head: i32, follower: Option<i32> },
+    /// adi.B_: 뚜껑이 열릴 때 겹치는 엔티티를 열리는 방향으로 밀어냄
+    ShulkerPush { eid: i32, bb: Aabb, dir: (i32, i32, i32), push: f64 },
 }
 
 pub fn apply(srv: &mut crate::server::Server, f: M12Fx) {
@@ -939,6 +1060,29 @@ pub fn apply(srv: &mut crate::server::Server, f: M12Fx) {
             if let Some(m) = srv.mobs.list.iter_mut().find(|m| m.eid == head) {
                 if let Some(a) = an_mut(m) {
                     a.follower = follower;
+                }
+            }
+        }
+        M12Fx::ShulkerPush { eid, bb, dir, push } => {
+            let d = push + 0.01;
+            let (dx, dy, dz) = (dir.0 as f64 * d, dir.1 as f64 * d, dir.2 as f64 * d);
+            for m in &mut srv.mobs.list {
+                if m.eid != eid && m.kind != Kind::Shulker && m.b.bb.intersects(&bb) {
+                    m.b.pos.x += dx;
+                    m.b.pos.y += dy;
+                    m.b.pos.z += dz;
+                    m.b.bb = m.b.bb.offset(dx, dy, dz);
+                }
+            }
+            for p in &mut srv.players {
+                if p.dead || p.spectator() {
+                    continue;
+                }
+                let pbb = Aabb::new(p.x - 0.3, p.y, p.z - 0.3, p.x + 0.3, p.y + 1.8, p.z + 0.3);
+                if pbb.intersects(&bb) {
+                    p.x += dx;
+                    p.y += dy;
+                    p.z += dz;
                 }
             }
         }
@@ -1032,8 +1176,36 @@ pub fn pre_living(m: &mut Mob, c: &Ctx, fx: &mut Vec<Fx>) {
                 }
             }
         }
-        Kind::Parrot => parrot_imitate(m, c, fx),
+        Kind::Parrot => {
+            parrot_jukebox(m, c);
+            parrot_imitate(m, c, fx);
+        }
         _ => {}
+    }
+}
+
+/// aac.B_: 주변 3칸 안 재생 중인 주크박스(블록 84, meta & 1 != 0)가 있으면 춤추기
+fn parrot_jukebox(m: &mut Mob, c: &Ctx) {
+    let (px, py, pz) = (m.b.pos.x.floor() as i32, m.b.pos.y.floor() as i32, m.b.pos.z.floor() as i32);
+    let mut found = None;
+    'outer: for dx in -3..=3 {
+        for dy in -3..=3 {
+            for dz in -3..=3 {
+                let s = c.block(px + dx, py + dy, pz + dz);
+                if (s >> 4) == 84 && (s & 1) != 0 {
+                    found = Some((px + dx, py + dy, pz + dz));
+                    break 'outer;
+                }
+            }
+        }
+    }
+    if let Some(a) = an_mut(m) {
+        let party = found.is_some();
+        if a.party != party || a.jukebox != found {
+            a.party = party;
+            a.jukebox = found;
+            m.meta_dirty = true;
+        }
     }
 }
 
@@ -1097,6 +1269,7 @@ fn shulker_tick(m: &mut Mob, c: &Ctx, fx: &mut Vec<Fx>) {
         s.amt = (s.amt + 0.05).clamp(0.0, target);
     }
     let amt = s.amt;
+    let prev_amt = s.prev_amt;
     let face = s.face;
     // 자리 = 칸 가운데 아래, 상자 = 1×1×1 + 열린 만큼 붙은 면 반대로
     let (x, y, z) = (pos.0 as f64 + 0.5, pos.1 as f64, pos.2 as f64 + 0.5);
@@ -1104,6 +1277,7 @@ fn shulker_tick(m: &mut Mob, c: &Ctx, fx: &mut Vec<Fx>) {
     m.b.prev = m.b.pos;
     m.b.vel = DVec3::ZERO;
     let e = 0.5 - (crate::mob::phys::mc_sin((0.5 + amt) * std::f32::consts::PI) as f64) * 0.5;
+    let prev_e = 0.5 - (crate::mob::phys::mc_sin((0.5 + prev_amt) * std::f32::consts::PI) as f64) * 0.5;
     m.b.bb = match face {
         0 => Aabb::new(x - 0.5, y, z - 0.5, x + 0.5, y + 1.0 + e, z + 0.5),
         1 => Aabb::new(x - 0.5, y - e, z - 0.5, x + 0.5, y + 1.0, z + 0.5),
@@ -1112,6 +1286,10 @@ fn shulker_tick(m: &mut Mob, c: &Ctx, fx: &mut Vec<Fx>) {
         4 => Aabb::new(x - 0.5, y, z - 0.5, x + 0.5 + e, y + 1.0, z + 0.5),
         _ => Aabb::new(x - 0.5 - e, y, z - 0.5, x + 0.5, y + 1.0, z + 0.5),
     };
+    if e > prev_e {
+        let dir = (-f.0, -f.1, -f.2);
+        fx.push(Fx::M12(M12Fx::ShulkerPush { eid: m.eid, bb: m.b.bb, dir, push: e - prev_e }));
+    }
     if need_tp {
         teleport(m, c, fx);
     }
@@ -1190,18 +1368,19 @@ fn parrot_imitate(m: &mut Mob, c: &Ctx, _fx: &mut Vec<Fx>) {
 
 /// aac.bK 흉내 표 (vi 종류 → entity.parrot.imitate.*) — 1.12 클래스가 따로인 엘더·위더 스켈레톤·좀비 주민·허스크·스트레이·드래곤은 isrv 변종이라 기본 종류로
 fn imitate(k: Kind) -> Option<&'static str> {
+    let v16 = crate::ver::current() == crate::ver::SrvVer::V1_16_5;
     Some(match k {
         Kind::Blaze => "entity.parrot.imitate.blaze",
         Kind::CaveSpider | Kind::Spider => "entity.parrot.imitate.spider",
         Kind::Creeper => "entity.parrot.imitate.creeper",
-        Kind::Enderman => "entity.parrot.imitate.enderman",
+        Kind::Enderman if !v16 => "entity.parrot.imitate.enderman",
         Kind::Endermite => "entity.parrot.imitate.endermite",
         Kind::Evoker => "entity.parrot.imitate.evocation_illager",
         Kind::Ghast => "entity.parrot.imitate.ghast",
         Kind::Illusioner => "entity.parrot.imitate.illusion_illager",
         Kind::LavaSlime => "entity.parrot.imitate.magmacube",
-        Kind::PigZombie => "entity.parrot.imitate.zombie_pigman",
-        Kind::PolarBear => "entity.parrot.imitate.polar_bear",
+        Kind::PigZombie if !v16 => "entity.parrot.imitate.zombie_pigman",
+        Kind::PolarBear if !v16 => "entity.parrot.imitate.polar_bear",
         Kind::Shulker => "entity.parrot.imitate.shulker",
         Kind::Silverfish => "entity.parrot.imitate.silverfish",
         Kind::Skeleton => "entity.parrot.imitate.skeleton",
@@ -1210,7 +1389,7 @@ fn imitate(k: Kind) -> Option<&'static str> {
         Kind::Vindicator => "entity.parrot.imitate.vindication_illager",
         Kind::Witch => "entity.parrot.imitate.witch",
         Kind::Wither => "entity.parrot.imitate.wither",
-        Kind::Wolf => "entity.parrot.imitate.wolf",
+        Kind::Wolf if !v16 => "entity.parrot.imitate.wolf",
         Kind::Zombie => "entity.parrot.imitate.zombie",
         _ => return None,
     })
@@ -1391,7 +1570,7 @@ pub fn hurt_sound(m: &Mob) -> Option<&'static str> {
 
 // ───────── 처음 스폰 (onInitialSpawn) ─────────
 
-pub fn initial_spawn(m: &mut Mob, group: &mut Option<super::spawn::Group>) -> bool {
+pub fn initial_spawn(m: &mut Mob, cd: f32, group: &mut Option<super::spawn::Group>) -> bool {
     match m.kind {
         Kind::Shulker => {
             // adi.a(ua, vs): 몸·머리 180
@@ -1435,8 +1614,16 @@ pub fn initial_spawn(m: &mut Mob, group: &mut Option<super::spawn::Group>) -> bo
             }
         }
         Kind::Vindicator => {
-            // adq.a(ua, vs): a(ua) 철도끼 + b(ua) 마법 (마법 부여는 isrv 몹에 없음 — 미구현)
-            m.equipment[0] = Some(Item::new(258, 1, 0));
+            // adq.a(ua, vs): 철도끼(258) + 지역 난이도(0.25 * cd) 마법 부여 (EntityLiving.setEnchantmentBasedOnDifficulty)
+            let mut axe = Item::new(258, 1, 0);
+            if m.rng.next_float() < 0.25 * cd {
+                let lvl = (5.0 + cd * m.rng.next_int_n(18) as f32) as i32;
+                let list = crate::enchant::build_list12(&mut m.rng, &axe, lvl, false);
+                for (id, l) in list {
+                    crate::enchant::add(&mut axe, id, l);
+                }
+            }
+            m.equipment[0] = Some(axe);
         }
         Kind::Illusioner => m.equipment[0] = Some(Item::new(261, 1, 0)),
         Kind::Vex => vex_equip(m),
@@ -1459,12 +1646,14 @@ fn llama_stats(m: &mut Mob) {
 /// 자연 스폰 조건 (vq.P). 다룬 종류면 Some
 pub fn can_spawn_here(m: &mut Mob, c: &Ctx) -> Option<bool> {
     match m.kind {
-        // aac.P: 아래가 잎(arr)·잔디·나무(arv)이거나, 공기이고 빛 > 8 이고 zv.P
+        // aac.P (EntityParrot.getCanSpawnHere): 정글 잔디(2)·잎(18,161)·통나무(17,162) 위 + 발/머리 공기 + 빛 > 8
         Kind::Parrot => {
             let (x, y, z) = (m.b.pos.x.floor() as i32, m.b.bb.min.y.floor() as i32, m.b.pos.z.floor() as i32);
             let below = c.block(x, y - 1, z) >> 4;
+            let feet = c.block(x, y, z) >> 4;
+            let head = c.block(x, y + 1, z) >> 4;
             let light = c.light(x, y, z);
-            Some(matches!(below, 18 | 161 | 2 | 17 | 162) || below == 0 && light > 8 && c.block(x, y - 1, z) >> 4 == 2)
+            Some(matches!(below, 2 | 17 | 18 | 161 | 162) && feet == 0 && head == 0 && light > 8)
         }
         _ => None,
     }
@@ -1512,11 +1701,19 @@ pub fn drop_few(m: &mut Mob, hit: bool, looting: i32, fx: &mut Vec<Fx>) -> bool 
             let n = loot(m, n);
             drop(m, fx, 349, n, if salmon { 1 } else { 0 });
         }
-        // llama: 가죽 0..2 + 약탈 (+ 상자·깔개는 aao 인벤토리 — 미구현)
+        // llama: 가죽 0..2 + 약탈 + 장착한 상자(54)·깔개(171) 드롭
         Kind::Llama => {
             let n = count(m, 0, 2);
             let n = loot(m, n);
             drop(m, fx, 334, n, 0);
+            if let Extra::Animal(a) = &m.x {
+                if a.chest {
+                    drop(m, fx, 54, 1, 0);
+                }
+                if a.m12.decor >= 0 {
+                    drop(m, fx, 171, 1, a.m12.decor as i16);
+                }
+            }
         }
         // parrot: 깃털 1..2 + 약탈
         Kind::Parrot => {
@@ -1576,107 +1773,207 @@ pub fn interact(srv: &mut crate::server::Server, i: usize, target: i32) -> bool 
     };
     match kind {
         Kind::Parrot => {
-            let Some(it) = held else {
-                // 앉기 바꾸기 (주인만)
-                let m = &mut srv.mobs.list[mi];
-                if let Extra::Animal(a) = &mut m.x {
-                    if a.tamed && a.owner == Some(puuid) {
-                        a.sitting = !a.sitting;
-                        let s = a.sitting;
-                        m.tasks.entries.iter_mut().for_each(|e| {
-                            if let Task::M12(M12Task::Sit { order }) = &mut e.task {
-                                *order = s;
+            if let Some(it) = held {
+                // aac.bJ 씨앗 (밀 씨 295·호박 361·수박 362·비트 435) — 길들지 않았으면 1/10 로 길듦 (상태 7), 아니면 상태 6
+                if matches!(it.id, 295 | 361 | 362 | 435) {
+                    let tamed = matches!(&srv.mobs.list[mi].x, Extra::Animal(a) if a.tamed);
+                    if !tamed {
+                        take_one(srv);
+                        let m = &mut srv.mobs.list[mi];
+                        let p = 1.0 + (m.rng.next_float() - m.rng.next_float()) * 0.2;
+                        m.pending_sounds.push(("entity.parrot.eat", 1.0, p));
+                        let ok = m.rng.next_int_n(10) == 0;
+                        if ok {
+                            if let Extra::Animal(a) = &mut m.x {
+                                a.tamed = true;
+                                a.owner = Some(puuid);
+                                a.sitting = true;
                             }
-                        });
-                        m.meta_dirty = true;
+                            crate::v1122::advance::queue(crate::v1122::advance::Who::Uuid(puuid), crate::v1122::advance::Ev::Tamed(crate::v1122::advance::Ent::mob(m)));
+                            m.tasks.entries.iter_mut().for_each(|e| {
+                                if let Task::M12(M12Task::Sit { order }) = &mut e.task {
+                                    *order = true;
+                                }
+                            });
+                            m.nav.clear();
+                            m.set_target(None);
+                            m.meta_dirty = true;
+                        }
+                        let (x, y, z) = (m.b.pos.x, m.b.pos.y, m.b.pos.z);
+                        let snd = m.pending_sounds.pop();
+                        let mut o = Out::id(0x1A);
+                        o.i32(target).i8(if ok { 7 } else { 6 });
+                        super::living::watchers_send(srv, target, &o, None);
+                        if let Some((n, v, p)) = snd {
+                            super::sound(srv, n, x, y, z, v, p);
+                        }
                         return true;
                     }
                 }
-                return false;
-            };
-            // aac.bJ 씨앗 (밀 씨 295·호박 361·수박 362·비트 435) — 길들지 않았으면 1/10 로 길듦 (상태 7), 아니면 상태 6
-            if matches!(it.id, 295 | 361 | 362 | 435) {
-                let tamed = matches!(&srv.mobs.list[mi].x, Extra::Animal(a) if a.tamed);
-                if tamed {
-                    return false;
-                }
-                take_one(srv);
-                let m = &mut srv.mobs.list[mi];
-                let p = 1.0 + (m.rng.next_float() - m.rng.next_float()) * 0.2;
-                m.pending_sounds.push(("entity.parrot.eat", 1.0, p));
-                let ok = m.rng.next_int_n(10) == 0;
-                if ok {
-                    if let Extra::Animal(a) = &mut m.x {
-                        a.tamed = true;
-                        a.owner = Some(puuid);
-                        a.sitting = true;
+                // aac.bI 쿠키(357): 독 900, 창작이거나 무적이 아니면 Float.MAX 피해
+                if it.id == 357 {
+                    take_one(srv);
+                    if let Some(m) = srv.mobs.list.get_mut(mi) {
+                        super::effects::add(m, crate::potion::Effect { id: 19, amp: 0, dur: 900, ambient: false, particles: true });
                     }
-                    crate::v1122::advance::queue(crate::v1122::advance::Who::Uuid(puuid), crate::v1122::advance::Ev::Tamed(crate::v1122::advance::Ent::mob(m)));
+                    super::living::hurt_mob(srv, target, f32::MAX, super::living::Source::Player { eid: peid }, None, None);
+                    return true;
+                }
+            }
+            // 주인이 길들인 앵무새에게 씨앗(미길들임)·쿠키 외 어떤 아이템/빈 손으로 상호작용하면 앉기 토글
+            let m = &mut srv.mobs.list[mi];
+            if let Extra::Animal(a) = &mut m.x {
+                if a.tamed && a.owner == Some(puuid) {
+                    a.sitting = !a.sitting;
+                    let s = a.sitting;
                     m.tasks.entries.iter_mut().for_each(|e| {
                         if let Task::M12(M12Task::Sit { order }) = &mut e.task {
-                            *order = true;
+                            *order = s;
                         }
                     });
-                    m.nav.clear();
-                    m.set_target(None);
                     m.meta_dirty = true;
+                    return true;
                 }
-                let (x, y, z) = (m.b.pos.x, m.b.pos.y, m.b.pos.z);
-                let snd = m.pending_sounds.pop();
-                let mut o = Out::id(0x1A);
-                o.i32(target).i8(if ok { 7 } else { 6 });
-                super::living::watchers_send(srv, target, &o, None);
-                if let Some((n, v, p)) = snd {
-                    super::sound(srv, n, x, y, z, v, p);
-                }
-                return true;
-            }
-            // aac.bI 쿠키(357): 독 900, 창작이거나 무적이 아니면 Float.MAX 피해
-            if it.id == 357 {
-                take_one(srv);
-                if let Some(m) = srv.mobs.list.get_mut(mi) {
-                    super::effects::add(m, crate::potion::Effect { id: 19, amp: 0, dur: 900, ambient: false, particles: true });
-                }
-                super::living::hurt_mob(srv, target, f32::MAX, super::living::Source::Player { eid: peid }, None, None);
-                return true;
             }
             false
         }
         Kind::Llama => {
-            // aas.b(aed, aip): 밀(296) 성장 10·길들임 3·회복 2 / 건초(170) 90·6·10. 먹었으면 소리 entity.llama.eat
-            let Some(it) = held else { return false };
-            let (grow, temper, heal) = match it.id {
-                296 => (10, 3, 2.0f32),
-                170 => (90, 6, 10.0),
-                _ => return false,
-            };
-            let m = &mut srv.mobs.list[mi];
-            let mut ate = false;
-            if m.health < m.max_health() {
-                m.health = (m.health + heal).min(m.max_health());
-                m.meta_dirty = true;
-                ate = true;
-            }
-            if m.child() && grow > 0 {
-                if let Extra::Animal(a) = &mut m.x {
-                    a.age = (a.age + grow * 20).min(0);
-                }
-                m.refresh_size();
-                ate = true;
-            }
-            if let Extra::Animal(a) = &mut m.x {
-                if temper > 0 && (ate || !a.tamed) && a.temper < 30 {
-                    a.temper = (a.temper + temper).min(100);
+            // 1) 밀(296) / 건초(170): 먹이 · 성장 · 길들임 · 번식(건초)
+            if let Some(it) = held.as_ref().filter(|it| matches!(it.id, 296 | 170)) {
+                let (grow, temper, heal) = if it.id == 296 { (10, 3, 2.0f32) } else { (90, 6, 10.0) };
+                let m = &mut srv.mobs.list[mi];
+                let mut ate = false;
+                let mut became_tamed = false;
+                let mut entered_love = false;
+                if m.health < m.max_health() {
+                    m.health = (m.health + heal).min(m.max_health());
+                    m.meta_dirty = true;
                     ate = true;
                 }
+                if m.child() && grow > 0 {
+                    if let Extra::Animal(a) = &mut m.x {
+                        a.age = (a.age + grow * 20).min(0);
+                    }
+                    m.refresh_size();
+                    ate = true;
+                }
+                let is_child = m.child();
+                if let Extra::Animal(a) = &mut m.x {
+                    if it.id == 170 && a.tamed && !is_child && a.age == 0 && a.in_love == 0 {
+                        a.in_love = 600;
+                        a.love_cause = Some(puuid);
+                        entered_love = true;
+                        ate = true;
+                    }
+                    if temper > 0 && (ate || !a.tamed) && a.temper < 30 {
+                        a.temper = (a.temper + temper).min(100);
+                        ate = true;
+                        if !a.tamed && a.temper >= 30 {
+                            a.tamed = true;
+                            a.owner = Some(puuid);
+                            became_tamed = true;
+                            m.meta_dirty = true;
+                        }
+                    }
+                }
+                if became_tamed {
+                    crate::v1122::advance::queue(crate::v1122::advance::Who::Uuid(puuid), crate::v1122::advance::Ev::Tamed(crate::v1122::advance::Ent::mob(m)));
+                }
+                if ate {
+                    let p = 1.0 + (m.rng.next_float() - m.rng.next_float()) * 0.2;
+                    let (x, y, z) = (m.b.pos.x, m.b.pos.y, m.b.pos.z);
+                    take_one(srv);
+                    super::sound(srv, "entity.llama.eat", x, y, z, 1.0, p);
+                    if became_tamed || entered_love {
+                        let mut o = Out::id(0x1A);
+                        o.i32(target).i8(if became_tamed { 7 } else { 18 });
+                        super::living::watchers_send(srv, target, &o, None);
+                    }
+                }
+                return ate;
             }
-            if ate {
-                let p = 1.0 + (m.rng.next_float() - m.rng.next_float()) * 0.2;
-                let (x, y, z) = (m.b.pos.x, m.b.pos.y, m.b.pos.z);
-                take_one(srv);
-                super::sound(srv, "entity.llama.eat", x, y, z, 1.0, p);
+            let is_child = srv.mobs.list[mi].child();
+            if is_child {
+                return false;
             }
-            ate
+            // 2) 길들인 라마에 상자(54) 장착
+            if let Some(it) = held.as_ref().filter(|it| it.id == 54) {
+                let _ = it;
+                let can_chest = matches!(&srv.mobs.list[mi].x, Extra::Animal(a) if a.tamed && !a.chest);
+                if can_chest {
+                    let (x, y, z) = {
+                        let m = &mut srv.mobs.list[mi];
+                        if let Extra::Animal(a) = &mut m.x {
+                            a.chest = true;
+                        }
+                        m.meta_dirty = true;
+                        (m.b.pos.x, m.b.pos.y, m.b.pos.z)
+                    };
+                    take_one(srv);
+                    super::sound(srv, "entity.donkey.chest", x, y, z, 1.0, 1.0);
+                    return true;
+                }
+            }
+            // 3) 길들인 라마에 깔개(171) 장착 (기존 깔개는 드롭)
+            if let Some(it) = held.as_ref().filter(|it| it.id == 171) {
+                let tamed = matches!(&srv.mobs.list[mi].x, Extra::Animal(a) if a.tamed);
+                if tamed {
+                    let color = (it.damage as i32).clamp(0, 15);
+                    let (old_decor, x, y, z) = {
+                        let m = &mut srv.mobs.list[mi];
+                        let old = if let Extra::Animal(a) = &mut m.x {
+                            let prev = a.m12.decor;
+                            a.m12.decor = color;
+                            prev
+                        } else {
+                            -1
+                        };
+                        m.meta_dirty = true;
+                        (old, m.b.pos.x, m.b.pos.y, m.b.pos.z)
+                    };
+                    if old_decor >= 0 {
+                        crate::entity::spawn_item_delay(srv, x, y + 0.5, z, Item::new(171, 1, old_decor as i16), 10);
+                    }
+                    take_one(srv);
+                    super::sound(srv, "entity.llama.swag", x, y, z, 0.5, 1.0);
+                    return true;
+                }
+            }
+            // 4) 탑승 (길들지 않았으면 길들이기 진행 후 탑승)
+            let can_ride = matches!(&srv.mobs.list[mi].x, Extra::Animal(a) if a.rider.is_none());
+            if can_ride && srv.players[i].vehicle.is_none() {
+                let mut became_tamed = false;
+                let (x, z) = {
+                    let m = &mut srv.mobs.list[mi];
+                    if let Extra::Animal(a) = &mut m.x {
+                        a.rider = Some(peid);
+                        if !a.tamed {
+                            a.temper = (a.temper + 10).min(100);
+                            if a.temper >= 30 {
+                                a.tamed = true;
+                                a.owner = Some(puuid);
+                                became_tamed = true;
+                            }
+                        }
+                    }
+                    m.meta_dirty = true;
+                    (m.b.pos.x, m.b.pos.z)
+                };
+                if became_tamed {
+                    let m = &srv.mobs.list[mi];
+                    crate::v1122::advance::queue(crate::v1122::advance::Who::Uuid(puuid), crate::v1122::advance::Ev::Tamed(crate::v1122::advance::Ent::mob(m)));
+                    let mut s = Out::id(0x1A);
+                    s.i32(target).i8(7);
+                    super::living::watchers_send(srv, target, &s, None);
+                }
+                srv.players[i].vehicle = Some(target);
+                srv.players[i].steer = (0.0, 0.0, false);
+                let mut o = Out::id(0x1B);
+                o.i32(peid).i32(target).u8(0);
+                super::broadcast_near(srv, x, z, &o);
+                return true;
+            }
+            false
         }
         _ => false,
     }

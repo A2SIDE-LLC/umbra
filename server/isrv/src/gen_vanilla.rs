@@ -40,8 +40,11 @@ impl VanillaGen {
         let kind = world_type(generator, options);
         // ---- 버전 사슬 ---- 1.7.10 서버면 1.8 전용 장식(석재 변종 광맥·바다 유적)을 끈 생성기 (적재 스레드의 서버 버전)
         let legacy17 = crate::ver::current() == crate::ver::SrvVer::V1_7_10;
+        // ---- fix12s-struct ---- 1.12.2 이상 서버는 1.12 구조물 (이글루·화석·삼림 대저택)
+        let v112 = crate::ver::current().v19();
+        crate::v1122::structgen::init();
         let mk = || {
-            let mut g = Generator::new_ver(seed, kind.clone(), legacy17);
+            let mut g = Generator::new_ver2(seed, kind.clone(), legacy17, v112);
             g.map_features = map_features;
             g
         };
@@ -103,6 +106,15 @@ pub fn tile_nbt(x: i32, y: i32, z: i32, t: &Tile) -> Compound {
         Tile::Chest(_) => "Chest",
         Tile::Dispenser(_) => "Trap",
         Tile::Spawner(_) => "MobSpawner",
+        Tile::EndGateway { .. } => "EndGateway",
+        // ---- fix12s-struct ---- 1.12 틀 블록 엔티티 그대로
+        Tile::Nbt(n) => {
+            let mut c = crate::v1122::structgen::tile_compound(n);
+            c.set("x", Tag::Int(x));
+            c.set("y", Tag::Int(y));
+            c.set("z", Tag::Int(z));
+            return c;
+        }
     };
     c.set("id", Tag::Str(id.into()));
     c.set("x", Tag::Int(x));
@@ -123,6 +135,21 @@ pub fn tile_nbt(x: i32, y: i32, z: i32, t: &Tile) -> Compound {
             c.set("RequiredPlayerRange", Tag::Short(16));
             c.set("SpawnRange", Tag::Short(4));
         }
+        // ---- fix12s-content ---- awf.b(fy)
+        Tile::EndGateway { exit, exact, age } => {
+            c.set("Age", Tag::Long(*age));
+            if let Some((x, y, z)) = exit {
+                let mut e = Compound::new();
+                e.set("X", Tag::Int(*x));
+                e.set("Y", Tag::Int(*y));
+                e.set("Z", Tag::Int(*z));
+                c.set("ExitPortal", Tag::Compound(e));
+            }
+            if *exact {
+                c.set("ExactTeleport", Tag::Byte(1));
+            }
+        }
+        Tile::Nbt(_) => {}
     }
     c
 }
@@ -155,7 +182,7 @@ fn slot_nbt(s: &Slot) -> Compound {
 impl ChunkGen for VanillaGen {
     fn generate(&self, cx: i32, cz: i32) -> GenChunk {
         let c = self.terrain.lock().unwrap().gen_chunk(cx, cz);
-        GenChunk { blocks: c.blocks.to_vec(), biomes: c.biomes }
+        GenChunk { blocks: c.blocks.to_vec(), biomes: c.biomes, keep: Vec::new(), tiles: Vec::new() }
     }
     fn populate(&self, cx: i32, cz: i32, w: &mut dyn BlockAccess) {
         let mut g = self.main.lock().unwrap();
@@ -172,6 +199,9 @@ impl ChunkGen for VanillaGen {
     }
     fn inside_stronghold(&self, x: i32, y: i32, z: i32) -> bool {
         self.terrain.lock().unwrap().inside_stronghold(x, y, z)
+    }
+    fn locate12(&self, name: &str, x: i32, z: i32) -> Option<(i32, i32, i32)> {
+        self.terrain.lock().unwrap().locate12(name, x, z)
     }
     fn name(&self) -> &'static str {
         match self.kind {
@@ -198,6 +228,12 @@ impl ChunkGen for VanillaGen {
     fn inside_monument(&self, x: i32, y: i32, z: i32) -> bool {
         self.main.lock().map(|mut g| g.inside_monument(x, y, z)).unwrap_or(false)
     }
+    fn take_entity_spawns(&self) -> Vec<isrv_worldgen::structure::endcity::EntSpawn> {
+        self.main.lock().map(|mut g| g.take_entity_spawns()).unwrap_or_default()
+    }
+    fn locate12_mut(&self, name: &str, x: i32, z: i32) -> Option<(i32, i32, i32)> {
+        self.terrain.lock().unwrap().locate12_mut(name, x, z)
+    }
     fn take_hut_spawns(&self) -> Vec<(i32, i32, i32)> {
         self.main.lock().map(|mut g| g.take_hut_spawns()).unwrap_or_default()
     }
@@ -223,7 +259,7 @@ struct TerrainOnly {
 impl ChunkGen for TerrainOnly {
     fn generate(&self, cx: i32, cz: i32) -> GenChunk {
         let c = self.g.lock().unwrap().gen_chunk(cx, cz);
-        GenChunk { blocks: c.blocks.to_vec(), biomes: c.biomes }
+        GenChunk { blocks: c.blocks.to_vec(), biomes: c.biomes, keep: Vec::new(), tiles: Vec::new() }
     }
     fn name(&self) -> &'static str {
         match self.kind {

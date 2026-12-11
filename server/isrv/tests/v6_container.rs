@@ -2,7 +2,7 @@
 //! 플레이어 패킷만으로 달빛 화로(mods-examples/moon_furnace)를 놓고 연다 —
 //! gesshoku:win → S2D minecraft:chest(9칸) · C0E 클릭으로 연료 넣기 · 호퍼(정품 alj)가 위에서 광석을 넣기 · S31 진행값 ·
 //! 결과 칸에 철 주괴 · 서버를 껐다 켜도 내용물이 남고 쉬프트 클릭(정품 xu.b)으로 꺼내기.
-//! 127.0.0.1, 포트 26467~26468.
+//! 127.0.0.1, 포트 0 (OS 가 고름 — isplug2).
 mod common;
 
 use common::Bot;
@@ -16,7 +16,7 @@ fn server(world: &Path, mods: &Path, port: u16) -> mc189_isrv::Handle {
     // lx.h: 치트 켜진 싱글에서 명령 권한은 주인(host)만 — 봇 이름 tester 가 주인
     o.host = Some("tester".into());
     o.create = Some(mc189_isrv::NewWorld { name: "v6c".into(), seed: 6, game_mode: 1, hardcore: false, cheats: true, generator: "flat".into(), generator_options: String::new(), map_features: false, difficulty: 1 });
-    o.port = port;
+    o.port = port; // ---- isplug2 ---- 부르는 쪽이 0 (빈 포트를 OS 가 고른다 — 고정 포트 충돌)
     o.view_distance = 2;
     o.work_threads = 1;
     o.login_ticks = 200;
@@ -135,7 +135,7 @@ fn 플레이어_패킷으로_열고_넣고_호퍼로_굽고_저장_왕복() {
     std::fs::create_dir_all(&mods).unwrap();
     std::fs::write(mods.join("moon_furnace.wasm"), example_wasm("moon_furnace")).unwrap();
     let w = d.join("w");
-    let h = server(&w, &mods, 26467);
+    let h = server(&w, &mods, 0);
     let (mut b, nums) = enter(h.port, "tester");
     let num = nums["moon_furnace:moon_furnace"];
     let (px, pz) = (b.pos.0.floor() as i32, b.pos.2.floor() as i32);
@@ -205,7 +205,7 @@ fn 플레이어_패킷으로_열고_넣고_호퍼로_굽고_저장_왕복() {
     drop(b);
     h.stop();
     // 6. 다시 켜기: 타일 내용물·불 상태가 저장돼 있다
-    let h = server(&w, &mods, 26468);
+    let h = server(&w, &mods, 0);
     let (mut b, _) = enter(h.port, "tester");
     b.creative_slot(36, None);
     b.pump(0.2);

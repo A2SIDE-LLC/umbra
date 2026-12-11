@@ -143,7 +143,7 @@ pub fn setup_tasks(m: &mut Mob) -> bool {
     let wander = |speed: f64| Task::Wander { speed, chance: 120, t: DVec3::ZERO, must: false };
     let watch = |range: f32| Task::Watch { range, chance: 0.02, target: None, time: 0 };
     let idle = || Task::LookIdle { dx: 0.0, dz: 0.0, time: 0 };
-    let melee = |speed: f64, long: bool, players_only: bool| Task::Melee { speed, long_memory: long, only: if players_only { Some(ai::is_player) } else { None }, delay: 0, cooldown: 0, last: DVec3::ZERO, spider: false };
+    let melee = |speed: f64, long: bool, players_only: bool| Task::Melee { speed, long_memory: long, only: if players_only { Some(ai::is_player) } else { None }, delay: 0, cooldown: 0, last: DVec3::ZERO, spider: false, checked: 0, ticks: 0 };
     let hurt = |call_help: bool| Task::HurtBy { call_help, seq: 0, t: ai::TargetBase { check_sight: false, unseen: 0 } };
     let nearest = |check_sight: bool, filter: Option<fn(&super::Ent) -> bool>| Task::Nearest { chance: 10, check_sight, spider: false, sheep: false, filter, found: None, t: ai::TargetBase { check_sight, unseen: 0 } };
     let (t, g) = (&mut m.tasks, &mut m.targets);
@@ -830,6 +830,42 @@ pub fn update(t: &mut MoreTask, m: &mut Mob, c: &Ctx, fx: &mut Vec<Fx>) {
                     set_squid_dir(m, (dx, dy, dz));
                 }
             }
+            // ---- bug1165 ---- 1.16.5 bav.a (SquidFleeGoal, 우선 1 — 0 의 무작위 헤엄 뒤에 같은 틱에 돌아 방향을 덮는다):
+            // canUse = wasTouchingWater(aE) && getLastHurtByMob(cZ) != null && 거리² < 100.
+            // tick: 맞힌 쪽 → 나 벡터 v, 나+v 칸이 물(aef.b)이거나 공기(g)면 길이 l>0 일 때 v × (3 − (l>5 이면 (l−5)/5)) (양수일 때만),
+            // 공기면 v = v.multiply(0, v.y, 0) (정품 그대로 y 가 제곱됨), 방향 = v/20. 10틱마다 거품 입자(서버 입자 길 없음 — 남은 것)
+            if crate::flat::on() && m.b.in_water {
+                if let Some(e) = m.revenge.and_then(|r| c.ent(r)) {
+                    let p = m.b.pos;
+                    let (mut vx, mut vy, mut vz) = (p.x - e.pos.x, p.y - e.pos.y, p.z - e.pos.z);
+                    if vx * vx + vy * vy + vz * vz < 100.0 {
+                        let (bx, by, bz) = (floor(p.x + vx), floor(p.y + vy), floor(p.z + vz));
+                        let raw = c.block(bx, by, bz);
+                        let air = raw >> 4 == 0;
+                        if air || super::blocks::table().info(raw).mat == super::blocks::MAT_WATER {
+                            let l = (vx * vx + vy * vy + vz * vz).sqrt();
+                            if l > 0.0 {
+                                // 정품은 ☃x.d() (normalize) 결과를 버린다 (dcn 은 불변) → 정규화 없이 곱하기만
+                                let mut k = 3.0f32;
+                                if l > 5.0 {
+                                    k = (k as f64 - (l - 5.0) / 5.0) as f32;
+                                }
+                                if k > 0.0 {
+                                    vx *= k as f64;
+                                    vy *= k as f64;
+                                    vz *= k as f64;
+                                }
+                            }
+                            if air {
+                                vx = 0.0;
+                                vy *= vy;
+                                vz = 0.0;
+                            }
+                            set_squid_dir(m, (vx as f32 / 20.0, vy as f32 / 20.0, vz as f32 / 20.0));
+                        }
+                    }
+                }
+            }
         }
         MoreTask::TowardsTarget { .. } => {}
         MoreTask::OfferRose { villager, timer } => {
@@ -1348,7 +1384,15 @@ pub fn on_block_added(srv: &mut Server, x: i32, y: i32, z: i32, state: u16) {
             *player_created = kind == Kind::IronGolem;
         }
         m.meta_dirty = true;
+        let ent = crate::v1122::advance::Ent::mob(&m);
+        let (gx, gy, gz) = (m.b.pos.x, m.b.pos.y, m.b.pos.z);
         super::add(srv, m);
+        for pi in 0..srv.players.len() {
+            let p = &srv.players[pi];
+            if (p.x - gx).abs() <= 5.0 && (p.y - gy).abs() <= 5.0 && (p.z - gz).abs() <= 5.0 {
+                crate::v1122::advance::summoned(srv, pi, crate::v1122::advance::Ent { name: ent.name, pos: ent.pos });
+            }
+        }
     };
     if g(srv, x, y - 1, z) == 80 && g(srv, x, y - 2, z) == 80 {
         for (bx, by, bz) in [(x, y, z), (x, y - 1, z), (x, y - 2, z)] {
@@ -1560,6 +1604,11 @@ pub fn forget_player(eid: i32) {
     MEMO.with(|m| m.borrow_mut().remove(&eid));
 }
 
+/// ---- sp1165b ---- 1.16 고양이 앉기(catgift)도 같은 주인 정보를 씀
+pub(super) fn owner_info_pub(m: &Mob) -> Option<PInfo> {
+    owner_info(m)
+}
+
 fn owner_info(m: &Mob) -> Option<PInfo> {
     let Extra::Animal(a) = &m.x else { return None };
     let o = a.owner?;
@@ -1634,7 +1683,7 @@ pub fn wolf_tasks(m: &mut Mob) {
     t.add(1, Task::Swim);
     t.add(2, Task::More(MoreTask::Sit { order: false }));
     t.add(3, Task::Leap { vy: 0.4, target: None });
-    t.add(4, Task::Melee { speed: 1.0, long_memory: true, only: None, delay: 0, cooldown: 0, last: DVec3::ZERO, spider: false });
+    t.add(4, Task::Melee { speed: 1.0, long_memory: true, only: None, delay: 0, cooldown: 0, last: DVec3::ZERO, spider: false, checked: 0, ticks: 0 });
     t.add(5, Task::More(MoreTask::FollowOwner { speed: 1.0, min: 10.0, max: 2.0, timer: 0, saved_avoid: true, owner: None }));
     t.add(6, Task::Mate { speed: 1.0, partner: None, delay: 0 });
     t.add(7, Task::Wander { speed: 1.0, chance: 120, t: DVec3::ZERO, must: false });
@@ -1753,6 +1802,10 @@ fn trade_stop_should(m: &Mob, c: &Ctx) -> bool {
 
 /// st.a(pr, false) (집 안 검사 포함). 미확인: nearbyOnly 의 길 찾기 검사(st.a(pr))는 다른 대상 작업처럼 생략
 fn defend_suitable(m: &mut Mob, c: &Ctx, e: &super::Ent) -> bool {
+    // ty.a(Class) canAttackClass: 플레이어가 만든 철 골렘은 플레이어를 공격하지 않는다
+    if e.player && matches!(m.x, Extra::More(MoreExtra::Golem { player_created: true, .. })) {
+        return false;
+    }
     ai::suitable(m, c, e, false, false)
 }
 

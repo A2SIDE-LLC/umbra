@@ -47,13 +47,23 @@ impl Item {
         c
     }
     /// zx.c(dn) readFromNBT: id 는 문자열(1.8) 또는 숫자(옛 저장)
+    ///
+    /// ---- itemalias ---- 세계·플레이어 데이터를 읽는 길은 모두 여기를 지난다 (상자·화로·호퍼·모드 컨테이너 타일, 떨어진 아이템,
+    /// 액자, 갑옷 거치대, 플레이어 인벤토리·엔더상자, 몹 장비, 수레 …). 모드가 `mc_reg.item_alias` 로 낸 옛 이름이면
+    /// 새 번호로 바꾸고 damage 를 덮는다 — 옛 이름이 아직 등록돼 있어도 별칭이 이긴다. `tag` 는 그대로
     pub fn from_nbt(c: &Compound) -> Option<Item> {
-        let id = match c.get("id")? {
-            nbt::Tag::Str(s) => match crate::block::item_by_name(s) {
+        let tid = c.get("id")?;
+        let alias = match tid {
+            nbt::Tag::Str(s) => crate::v5::item::alias(Some(s), 0),
+            t => t.int().and_then(|n| crate::v5::item::alias(None, n as i16)),
+        };
+        let id = match (alias, tid) {
+            (Some((n, _)), _) => n,
+            (None, nbt::Tag::Str(s)) => match crate::block::item_by_name(s) {
                 Some(r) => r.id as i16,
                 None => s.parse().ok()?,
             },
-            t => t.int()? as i16,
+            (None, t) => t.int()? as i16,
         };
         // 정품 zx.a(dn): 아이템 종류(b() != null)만 본다 — Count 가 0 이하여도 스택이다
         // (원커맨드의 Equipment:[{id:..}] 처럼 Count 를 안 쓰면 0개짜리로 거치대 머리에 그대로 그려진다)
@@ -61,7 +71,10 @@ impl Item {
         if id <= 0 {
             return None;
         }
-        let damage = (c.int("Damage") as i16).max(0);
+        let mut damage = (c.int("Damage") as i16).max(0);
+        if let Some(a) = alias {
+            damage = crate::v5::item::apply_alias(a, damage).1;
+        }
         Some(Item { id, count, damage, tag: c.compound("tag").cloned() })
     }
 }

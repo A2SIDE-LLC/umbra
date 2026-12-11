@@ -57,16 +57,24 @@ pub fn normal_cube(state: u16) -> bool {
 
 /// afh.i() canProvidePower — 이 블록이 전력을 낼 수 있는가 (레드스톤 부품)
 pub fn can_provide_power(id: u16) -> bool {
+    // ---- bug1165 ---- 1.16.5 모드 확장 블록 (단추·압력판·과녁)
+    if id >= crate::flat::EXT_FIRST && crate::flat::on() {
+        return crate::flat::redstone::is_source_id(id);
+    }
     // ---- mods v5 3단계 ---- 정의 power_source
     if id >= crate::v5::block::BLOCK_FIRST {
         return crate::v5::logic::power_source(id);
     }
-    matches!(id, 28 | 55 | 69 | 70 | 72 | 75 | 76 | 77 | 93 | 94 | 131 | 143 | 147 | 148 | 149 | 150 | 151 | 152 | 178)
+    matches!(id, 28 | 55 | 69 | 70 | 72 | 75 | 76 | 77 | 93 | 94 | 131 | 143 | 147 | 148 | 149 | 150 | 151 | 152 | 178) || (id == crate::v1122::blocks::OBSERVER && crate::v1122::blocks::on())
 }
 
 /// afh.a(adq, cj, alz, cq) getWeakPower — 블록이 `side` 쪽으로 내는 약한 전력
 pub fn weak_power(srv: &Server, x: i32, y: i32, z: i32, state: u16, side: u8) -> i32 {
     let id = state >> 4;
+    // ---- bug1165 ---- 1.16.5 모드 확장 블록
+    if let Some(v) = crate::flat::redstone::weak(state, side) {
+        return v;
+    }
     let m = state & 15;
     match id {
         // 레버·버튼: 켜지면 모든 면 15 (ahu/afn a)
@@ -79,6 +87,8 @@ pub fn weak_power(srv: &Server, x: i32, y: i32, z: i32, state: u16, side: u8) ->
         }
         // 켜진 횃불: 모든 면 15 (ajd a)
         76 => 15,
+        // ---- fix12s-content ---- 1.12 관찰자 asl.b
+        218 if crate::v1122::blocks::on() => crate::v1122::block_tick::observer_power(state, side),
         // 레드스톤 블록 (air a)
         152 => 15,
         // 가루 (ajb.a(adq,cj,alz,cq) getWeakPower). 정품 side = 소비 블록→가루 방향 = opposite(side).
@@ -208,6 +218,10 @@ fn wire_weak_power(srv: &Server, x: i32, y: i32, z: i32, m: u16, side: u8) -> i3
 /// afh.b(adq, cj, alz, cq) getStrongPower — `side` 쪽(그 방향의 블록)으로 내는 강한 전력
 pub fn strong_power_from(srv: &Server, x: i32, y: i32, z: i32, state: u16, side: u8) -> i32 {
     let id = state >> 4;
+    // ---- bug1165 ---- 1.16.5 모드 확장 블록
+    if let Some(v) = crate::flat::redstone::strong(state, side) {
+        return v;
+    }
     let m = state & 15;
     match id {
         // 레버: 붙은 블록 쪽 (ahu b)
@@ -226,6 +240,8 @@ pub fn strong_power_from(srv: &Server, x: i32, y: i32, z: i32, state: u16, side:
                 0
             }
         }
+        // ---- fix12s-content ---- 1.12 관찰자 asl.c = b
+        218 if crate::v1122::blocks::on() => crate::v1122::block_tick::observer_power(state, side),
         // 횃불: 위 블록 (ajd b)
         76 => {
             if side == 1 {

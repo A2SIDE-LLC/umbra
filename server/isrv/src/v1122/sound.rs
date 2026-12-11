@@ -91,6 +91,10 @@ const CODE: &[(&str, &str)] = &[
     ("mob.silverfish.hit", "entity.silverfish.hurt"),
     ("mob.silverfish.kill", "entity.silverfish.death"),
     ("mob.silverfish.step", "entity.silverfish.step"),
+    ("random.click", "block.stone_button.click_on"),
+    ("mob.slime.big", "entity.slime.squish"),
+    ("mob.slime.small", "entity.small_slime.squish"),
+    ("mob.chickenplop", "entity.donkey.chest"),
 ];
 
 const SOUNDS_TXT: &str = include_str!("../../../../data/sounds1122.txt");
@@ -116,6 +120,40 @@ pub fn name_1122(old: &str) -> Option<&'static str> {
     table().get_key_value(old).map(|(k, _)| *k)
 }
 
+/// ---- isrv12c ---- qg 이름 (qg.a(String) — 글자 그대로 찾음)
+pub const CATEGORIES: [&str; 10] = ["master", "music", "record", "weather", "block", "hostile", "neutral", "player", "ambient", "voice"];
+
+/// ---- isrv12c ---- dr CommandStopSound: stopsound <player> [source] [sound] → iw "MC|StopSound" (분류 · 소리 이름, 빈 글자 = 전부)
+pub fn stopsound(srv: &mut crate::server::Server, me: Option<usize>, src: (f64, f64, f64), a: &[&str]) -> Vec<String> {
+    use crate::cmd_tr::{err, ok, s, usage};
+    if a.is_empty() || a.len() > 3 {
+        return vec![usage("commands.stopsound.usage")];
+    }
+    let t = match crate::cmd_sel::one_player(srv, me, src, a[0]) {
+        Ok(t) => t,
+        Err(e) => return vec![e],
+    };
+    let mut cat = "";
+    if a.len() >= 2 {
+        let Some(c) = CATEGORIES.iter().find(|c| **c == a[1]) else {
+            return vec![err("commands.stopsound.unknownSoundSource", &[s(a[1])])];
+        };
+        cat = c;
+    }
+    let sound = a.get(2).copied().unwrap_or("");
+    let mut o = crate::proto::Out::id(0x18);
+    o.string("MC|StopSound").string(cat).string(sound);
+    srv.players[t].conn.send(super::wire::raw12(o));
+    let name = srv.players[t].name.clone();
+    if cat.is_empty() && sound.is_empty() {
+        vec![ok("commands.stopsound.success.all", &[s(&name)])]
+    } else if sound.is_empty() {
+        vec![ok("commands.stopsound.success.soundSource", &[s(cat), s(&name)])]
+    } else {
+        vec![ok("commands.stopsound.success.individualSound", &[s(sound), s(cat), s(&name)])]
+    }
+}
+
 /// SoundCategory (qg: 0 master 1 music 2 record 3 weather 4 block 5 hostile 6 neutral 7 player 8 ambient 9 voice).
 /// 정품은 부르는 자리마다 정한다 — 여기선 이름 앞부분으로 고른다 (미확인, 음량 슬라이더에만 영향).
 pub fn category(name: &str) -> i32 {
@@ -128,6 +166,8 @@ pub fn category(name: &str) -> i32 {
         (Some("record"), _) => 2,
         (Some("music"), _) => 1,
         (Some("entity"), Some("player")) => 7,
+        // ---- ely165 ---- 폭죽 로켓: 1.12 aem.B_ playSound(…, qf.bI, qg.i AMBIENT, 3, 1) · 1.16 bgh.j adq.ee adr.i 도 AMBIENT
+        (Some("entity"), Some("firework" | "firework_rocket")) => 8,
         (Some("entity"), Some(m)) if HOSTILE.contains(&m) => 5,
         _ => 6,
     }
@@ -143,14 +183,20 @@ mod tests {
         assert_eq!(name_1122("dig.stone"), Some("block.stone.break"));
         assert_eq!(name_1122("game.player.hurt"), Some("entity.player.hurt"));
         assert_eq!(name_1122("ambient.cave"), Some("ambient.cave"));
-        assert_eq!(name_1122("random.click"), None);
+        assert_eq!(name_1122("random.click"), Some("block.stone_button.click_on"));
+        assert_eq!(name_1122("mob.slime.big"), Some("entity.slime.squish"));
+        assert_eq!(name_1122("mob.slime.small"), Some("entity.small_slime.squish"));
+        assert_eq!(name_1122("mob.chickenplop"), Some("entity.donkey.chest"));
+        assert_eq!(name_1122("mob.chicken.plop"), Some("entity.chicken.egg"));
         // 1.8.9 isrv 가 흔히 내는 소리는 전부 번호가 있어야 한다
-        for n in ["random.pop", "random.orb", "random.bow", "random.bowhit", "game.player.hurt", "random.eat", "random.burp", "random.drink", "random.successful_hit", "mob.zombie.hurt", "dig.stone", "step.stone", "random.explode", "mob.endermen.portal"] {
+        for n in ["random.pop", "random.orb", "random.bow", "random.bowhit", "game.player.hurt", "random.eat", "random.burp", "random.drink", "random.successful_hit", "mob.zombie.hurt", "dig.stone", "step.stone", "random.explode", "mob.endermen.portal", "random.click", "mob.slime.big", "mob.slime.small", "mob.chickenplop"] {
             let m = name_1122(n).unwrap_or_else(|| panic!("{n} 짝 없음"));
             assert!(id_of(m).is_some(), "{n} → {m} 번호 없음");
         }
         assert_eq!(category("entity.player.hurt"), 7);
         assert_eq!(category("entity.zombie.hurt"), 5);
         assert_eq!(category("block.stone.break"), 4);
+        assert_eq!(category("entity.firework.launch"), 8, "1.12 aem 은 AMBIENT");
+        assert_eq!(category("entity.firework_rocket.launch"), 8, "1.16 bgh 은 AMBIENT");
     }
 }

@@ -17,6 +17,8 @@ const TABLE: &[(&str, &str, Option<(&str, i32)>)] = &[
     ("leash_knot", "LeashKnot", None),
     ("painting", "Painting", None),
     ("arrow", "Arrow", None),
+    // ---- fix12s-mob ---- aeu (1.9~1.10 저장 이름 SpectralArrow)
+    ("spectral_arrow", "SpectralArrow", None),
     ("snowball", "Snowball", None),
     ("fireball", "Fireball", None),
     ("small_fireball", "SmallFireball", None),
@@ -87,6 +89,9 @@ const TABLE: &[(&str, &str, Option<(&str, i32)>)] = &[
     ("vex", "Vex", None),
     ("parrot", "Parrot", None),
     ("illusion_illager", "IllusionIllager", None),
+    ("shulker_bullet", "ShulkerBullet", None),
+    ("llama_spit", "LlamaSpit", None),
+    ("dragon_fireball", "DragonFireball", None),
 ];
 
 /// ---- isrv12b ---- vi 등록 번호 ↔ 1.12 이름 (몹만 — 생성 알 383 의 손상값 ↔ EntityTag.id)
@@ -120,8 +125,8 @@ pub fn name_of_saved(t: &crate::nbt::Compound) -> Option<&'static str> {
         .map(|(n, _, _)| *n)
 }
 
-/// 1.12 에 있지만 isrv 에 아직 없는 엔티티 (`/summon` 이 실패 — 미구현, 정품은 성공)
-pub const MISSING: &[&str] = &["area_effect_cloud", "spectral_arrow", "shulker_bullet", "dragon_fireball", "evocation_fangs", "llama_spit"];
+/// 1.12 전용 엔티티 (1.8 저장 경로 대신 cmd_item.rs only12 갈래에서 직접 생성)
+pub const MISSING: &[&str] = &["area_effect_cloud", "shulker_bullet", "dragon_fireball", "evocation_fangs", "llama_spit"];
 
 /// `/summon` 이름 → (1.8.9 저장 이름, 넣을 NBT). 정품 nf(String): `minecraft:` 없으면 붙이고 소문자로
 pub fn entity(name: &str) -> Option<(&'static str, Option<(&'static str, Tag)>)> {
@@ -141,8 +146,27 @@ mod tests {
         assert_eq!(super::entity("zombie_pigman").unwrap().0, "PigZombie");
         assert_eq!(super::entity("minecraft:shulker").unwrap().0, "Shulker");
         assert_eq!(super::entity("vindication_illager").unwrap().0, "VindicationIllager");
-        assert!(super::entity("shulker_bullet").is_none());
+        assert_eq!(super::entity("shulker_bullet").unwrap().0, "ShulkerBullet");
+        assert_eq!(super::entity("minecraft:llama_spit").unwrap().0, "LlamaSpit");
+        assert_eq!(super::entity("dragon_fireball").unwrap().0, "DragonFireball");
         assert_eq!(super::num_name(69), Some("shulker"));
         assert_eq!(super::name_num("minecraft:polar_bear"), Some(102));
+    }
+
+    #[test]
+    fn summon_1122_projectiles() {
+        let mut srv = crate::server::test_server("v12summon_proj", 2);
+        srv.props.ver = crate::ver::SrvVer::V1_12_2;
+        crate::ver::set_current(crate::ver::SrvVer::V1_12_2);
+        srv.world.load_chunk(0, 0);
+        let r1 = crate::cmd_item::summon(&mut srv, None, (0.5, 65.0, 0.5), &["shulker_bullet"]);
+        assert!(r1.iter().any(|s| s.contains("commands.summon.success")), "{r1:?}");
+        let r2 = crate::cmd_item::summon(&mut srv, None, (0.5, 65.0, 0.5), &["llama_spit"]);
+        assert!(r2.iter().any(|s| s.contains("commands.summon.success")), "{r2:?}");
+        assert_eq!(srv.dims.here.proj12.len(), 2);
+        let r3 = crate::cmd_item::summon(&mut srv, None, (0.5, 65.0, 0.5), &["dragon_fireball"]);
+        assert!(r3.iter().any(|s| s.contains("commands.summon.success")), "{r3:?}");
+        assert_eq!(srv.dims.here.fireballs.len(), 1);
+        assert!(srv.dims.here.fireballs[0].dragon);
     }
 }

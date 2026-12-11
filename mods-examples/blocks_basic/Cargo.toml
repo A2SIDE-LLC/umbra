@@ -1,0 +1,21 @@
+[package]
+name = "blocks_basic"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+# 메인 워크스페이스와 분리
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+mc189-mod-sdk = { path = "../../mods-sdk" }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

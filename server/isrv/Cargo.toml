@@ -22,11 +22,13 @@ wasmtime = { version = "=49.0.2", default-features = false, features = ["craneli
 zip = { version = "9", default-features = false, features = ["deflate"], optional = true }
 # modpack.rs 의 O_NOFOLLOW (심링크 거부)
 libc = { version = "0.2", optional = true }
+# ---- regfix ---- 마감에 끊긴 호출의 모드 함수 이름 (클라와 같은 판)
+rustc-demangle = { version = "0.1.28", optional = true }
 
 [features]
 default = ["mods"]
 # v5 모드 실행기 (wasmtime). 끄면 v5 등록표 읽기·보존만 남고 모드는 안 돈다
-mods = ["dep:wasmtime", "dep:zip", "dep:libc"]
+mods = ["dep:wasmtime", "dep:zip", "dep:libc", "dep:rustc-demangle"]
 
 [dev-dependencies]
 # v5 시험: 텍스트(wat)로 작은 모드를 만든다 (루트와 같은 판)

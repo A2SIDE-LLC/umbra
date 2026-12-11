@@ -573,3 +573,36 @@ fn name_tag_names_mob_and_makes_it_persistent() {
     assert!(get(&srv, eid).persistent);
     assert_eq!(srv.players[i].inv.main[0].as_ref().map(|i| i.count), Some(1));
 }
+
+/// ---- bug1165 ---- 1.16.5 오징어: aqe.aD 크기 0.8 · bav.a SquidFleeGoal (때린 몹에게서 물속으로 멀어짐)
+#[test]
+fn squid16_size_and_flee() {
+    crate::ver::set_current(crate::ver::SrvVer::V1_16_5);
+    let mut srv = test_server("squid16", 2);
+    // 돌 벽 안 물 웅덩이 (14×5×14)
+    for x in -1..15 {
+        for z in -1..15 {
+            for y in 3..10 {
+                let wall = x == -1 || x == 14 || z == -1 || z == 14 || y == 3;
+                srv.world.set(x, y, z, if wall { 1 << 4 } else if y < 9 { 9 << 4 } else { 0 });
+            }
+        }
+    }
+    let s = mob(&mut srv, Kind::Squid, 7.0, 5.0, 7.0, true);
+    let z = mob(&mut srv, Kind::Zombie, 5.0, 5.0, 7.0, false);
+    let (w, h) = (get(&srv, s).b.width, get(&srv, s).b.height);
+    let start = get(&srv, s).b.pos.x;
+    srv.mobs.list.iter_mut().find(|m| m.eid == s).unwrap().revenge = Some(z);
+    let mut far = 0.0f64;
+    for _ in 0..60 {
+        if let Some(m) = srv.mobs.list.iter_mut().find(|m| m.eid == s) {
+            m.revenge = Some(z);
+        }
+        tick(&mut srv);
+        far = far.max(get(&srv, s).b.pos.x - start);
+    }
+    crate::ver::set_current(crate::ver::SrvVer::V1_8_9);
+    eprintln!("[수치] 1.16 오징어 크기 {w}×{h}, 좀비 반대(+x)로 최대 {far:.2}");
+    assert_eq!((w, h), (0.8, 0.8));
+    assert!(far > 2.0, "도망 안 감: {far}");
+}

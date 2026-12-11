@@ -26,10 +26,10 @@ fn alloc(n: i32) -> i32 {
     NEXT.fetch_add(n, Ordering::Relaxed)
 }
 
-fn sqrt_f(v: f64) -> f32 {
+pub(crate) fn sqrt_f(v: f64) -> f32 {
     v.sqrt() as f32
 }
-fn wrap_d(mut v: f64) -> f64 {
+pub(crate) fn wrap_d(mut v: f64) -> f64 {
     v %= 360.0;
     if v >= 180.0 {
         v -= 360.0;
@@ -39,7 +39,7 @@ fn wrap_d(mut v: f64) -> f64 {
     }
     v
 }
-fn wrap_f(v: f32) -> f32 {
+pub(crate) fn wrap_f(v: f32) -> f32 {
     crate::mob::phys::wrap180(v)
 }
 fn ang(f: f32) -> i8 {
@@ -51,7 +51,7 @@ fn fl32(v: f64) -> i32 {
 fn vel(v: f64) -> i16 {
     (v.clamp(-3.9, 3.9) * 8000.0) as i16
 }
-fn normalize(x: f64, y: f64, z: f64) -> (f64, f64, f64) {
+pub(crate) fn normalize(x: f64, y: f64, z: f64) -> (f64, f64, f64) {
     // aui.a() normalize: 길이 < 1e-4 면 0
     let l = (x * x + y * y + z * z).sqrt();
     if l < 1.0e-4 {
@@ -152,11 +152,16 @@ pub struct Crystal {
     health: i32,
     pub dead: bool,
     watch: Watch,
+    /// ---- fix12s-content ---- 1.12 abc: BeamTarget(6)·ShowBottom(7)·Invulnerable (vg.at)
+    pub beam: Option<(i32, i32, i32)>,
+    pub show_bottom: bool,
+    pub invulnerable: bool,
+    pub meta_dirty: bool,
 }
 
 impl Crystal {
-    fn new(x: f64, y: f64, z: f64, yaw: f32, r: &mut JRand) -> Crystal {
-        Crystal { eid: alloc(1), x, y, z, yaw, age: r.next_int_n(100000), health: 5, dead: false, watch: Watch::default() }
+    pub(crate) fn new(x: f64, y: f64, z: f64, yaw: f32, r: &mut JRand) -> Crystal {
+        Crystal { eid: alloc(1), x, y, z, yaw, age: r.next_int_n(100000), health: 5, dead: false, watch: Watch::default(), beam: None, show_bottom: true, invulnerable: false, meta_dirty: false }
     }
     /// 크기 2×2 (pk.a(2,2))
     pub fn bb(&self) -> Aabb {
@@ -179,7 +184,7 @@ impl Part {
         let r = self.w / 2.0;
         Aabb::new(self.x - r, self.y, self.z - r, self.x + r, self.y + self.h, self.z + r)
     }
-    fn set(&mut self, x: f64, y: f64, z: f64) {
+    pub(crate) fn set(&mut self, x: f64, y: f64, z: f64) {
         self.x = x;
         self.y = y;
         self.z = z;
@@ -206,33 +211,36 @@ pub struct Dragon {
     pub yaw: f32,
     pub pitch: f32,
     pub health: f32,
-    rng: JRand,
+    pub(crate) rng: JRand,
     /// ug.bk / bl (yaw, y) 고리 64
-    ring: [[f64; 3]; 64],
-    ring_i: i32,
+    pub(crate) ring: [[f64; 3]; 64],
+    pub(crate) ring_i: i32,
     /// ug.a/b/c 목표 자리
     pub target_pos: (f64, f64, f64),
     /// ug.bA 쫓는 플레이어 eid
     pub target: Option<i32>,
     /// ug.bw 새 목표 고르기
-    new_target: bool,
+    pub(crate) new_target: bool,
     /// ug.bx 블록에 막혀 느려짐
-    slowed: bool,
+    pub(crate) slowed: bool,
     /// pr.bb randomYawVelocity
-    yaw_vel: f32,
+    pub(crate) yaw_vel: f32,
     /// ug.by 죽는 틱
     pub death: i32,
     pub hurt_time: i32,
-    hurt_resist: i32,
-    last_damage: f32,
+    pub(crate) hurt_resist: i32,
+    pub(crate) last_damage: f32,
     /// ug.bz 고쳐 주는 수정 eid
     pub healing: Option<i32>,
-    ticks: i32,
-    living_sound: i32,
-    pub parts: [Part; 7],
-    meta_dirty: bool,
+    pub(crate) ticks: i32,
+    pub(crate) living_sound: i32,
+    /// 1.8.9 는 앞 7개 (머리·몸·꼬리 3·날개 2), 1.12 는 8개 (머리·목·몸·꼬리 3·날개 2 — v1122::dragon12)
+    pub parts: [Part; 8],
+    /// ---- fix12s-content ---- 1.12 단계 AI (abu PhaseManager) — v19 서버에서만
+    pub p12: Option<Box<crate::v1122::dragon12::St>>,
+    pub(crate) meta_dirty: bool,
     watch: Watch,
-    track_tick: i32,
+    pub(crate) track_tick: i32,
 }
 
 impl Dragon {
@@ -241,7 +249,8 @@ impl Dragon {
         let uuid = ((rng.next_long() as u64 as u128) << 64) | rng.next_long() as u64 as u128;
         let p = |w: f64| Part { x, y, z, w, h: w };
         Dragon {
-            eid: alloc(8),
+            // 1.12 는 조각 8개 (머리·목·몸·꼬리 3·날개 2) — 1.8.9 는 7개라 한 칸 남는다
+            eid: alloc(9),
             uuid,
             x,
             y,
@@ -267,7 +276,8 @@ impl Dragon {
             healing: None,
             ticks: 0,
             living_sound: 0,
-            parts: [p(6.0), p(8.0), p(4.0), p(4.0), p(4.0), p(4.0), p(4.0)],
+            parts: [p(6.0), p(8.0), p(4.0), p(4.0), p(4.0), p(4.0), p(4.0), p(4.0)],
+            p12: None,
             meta_dirty: false,
             watch: Watch::default(),
             track_tick: 0,
@@ -275,7 +285,7 @@ impl Dragon {
     }
 
     /// ug.b(int, float) — 몸 자세 고리 (부분 틱 1.0 → 고리 값 그대로)
-    fn ring_at(&self, n: i32) -> [f64; 3] {
+    pub(crate) fn ring_at(&self, n: i32) -> [f64; 3] {
         let f = if self.health <= 0.0 { 0.0 } else { 1.0 };
         let f = 1.0 - f;
         let i = ((self.ring_i - n) & 63) as usize;
@@ -314,13 +324,26 @@ impl Dragon {
         o.u8(8).i8(0);
         o.u8(9).i8(0);
         o.u8(15).i8(0);
+        // ---- fix12s-content ---- abd.a 단계 번호 (isrv 안 16 → 1.12 12 VarInt)
+        if let Some(p) = &self.p12 {
+            o.u8((2 << 5) | 16).i32(p.phase as i32);
+        }
         o.u8(0x7F);
     }
 
     /// 조각 eid → 색인
     pub fn part_of(&self, eid: i32) -> Option<usize> {
         let k = eid - self.eid - 1;
-        (0..7).contains(&k).then_some(k as usize)
+        (0..nparts()).contains(&k).then_some(k as usize)
+    }
+}
+
+/// 조각 수: 1.12 는 목까지 8, 1.8.9 는 7
+pub(crate) fn nparts() -> i32 {
+    if crate::ver::current().v19() {
+        8
+    } else {
+        7
     }
 }
 
@@ -333,10 +356,12 @@ pub struct Fight {
     /// 엔티티를 꺼낸 청크
     ingested: HashSet<(i32, i32)>,
     rng: Option<JRand>,
+    /// ---- fix12s-content ---- 1.12 싸움 관리자 (ayr DragonFightManager) — v19 서버 엔드에서만
+    pub mgr12: Option<Box<crate::v1122::endfight::Mgr>>,
 }
 
 impl Fight {
-    fn rng(&mut self) -> &mut JRand {
+    pub(crate) fn rng(&mut self) -> &mut JRand {
         self.rng.get_or_insert_with(|| JRand::new(0x5DEECE66D ^ 0x0E4D))
     }
 }
@@ -351,6 +376,10 @@ pub fn tick(srv: &mut Server) {
     }
     take_spawns(srv);
     ingest(srv);
+    // ---- fix12s-content ---- 1.12 싸움 관리자 ayr·끝 관문 awf
+    if crate::ver::current().v19() {
+        crate::v1122::endfight::tick(srv);
+    }
     tick_crystals(srv);
     if let Some(mut d) = srv.dims.here.end.dragon.take() {
         let k = ((d.x.floor() as i32) >> 4, (d.z.floor() as i32) >> 4);
@@ -380,6 +409,8 @@ fn take_spawns(srv: &mut Server) {
                 let c = Crystal::new(x, y, z, yaw, f.rng());
                 f.crystals.push(c);
             }
+            // ---- fix12s-struct ---- 엔드 도시 셜커·겉날개 액자
+            isrv_worldgen::end::Spawn::Entity(e) => crate::v1122::structgen::spawn(srv, &e),
             isrv_worldgen::end::Spawn::Dragon(x, y, z, yaw) => {
                 let seed = srv.dims.here.end.rng().next_long();
                 if srv.dims.here.end.dragon.is_none() {
@@ -401,7 +432,15 @@ fn tick_crystals(srv: &mut Server) {
         }
         let cc = c.clone();
         let spawn = move || crystal_spawn(&cc);
-        track(srv, &mut c.watch, c.eid, c.x, c.z, 256, &spawn);
+        let who = track(srv, &mut c.watch, c.eid, c.x, c.z, 256, &spawn);
+        if c.meta_dirty {
+            c.meta_dirty = false;
+            let mut m = Out::id(0x1C);
+            m.varint(c.eid);
+            crystal_meta12(c, &mut m);
+            m.u8(0x7F);
+            send_to(srv, &who, &m);
+        }
     }
     // 그 사이 (불 놓기 등) 새로 생긴 수정
     list.append(&mut srv.dims.here.end.crystals);
@@ -420,8 +459,25 @@ fn crystal_spawn(c: &Crystal) -> Vec<Out> {
     m.u8(3).i8(0);
     m.u8(4).i8(0);
     m.u8((2 << 5) | 8).i32(c.health);
+    crystal_meta12(c, &mut m);
     m.u8(0x7F);
     vec![o, m]
+}
+
+/// ---- fix12s-content ---- 1.12 abc 메타 (isrv 안 번호 → v1122/meta.rs 가 6 BeamTarget·7 ShowBottom 으로)
+fn crystal_meta12(c: &Crystal, m: &mut Out) {
+    if !crate::ver::current().v19() {
+        return;
+    }
+    match c.beam {
+        Some((x, y, z)) => {
+            m.u8((6 << 5) | 9).i32(x).i32(y).i32(z);
+        }
+        None => {
+            m.u8(11).i8(0);
+        }
+    }
+    m.u8(10).i8(c.show_bottom as i8);
 }
 
 /// 플레이어 (i) 가 이 차원에 새로 들어옴: 다음 틱에 이 차원 엔티티를 다시 보낸다
@@ -464,7 +520,12 @@ fn tick_dragon(srv: &mut Server, d: &mut Dragon) -> bool {
             crate::mob::sound(srv, "mob.enderdragon.growl", d.x, d.y, d.z, 5.0, pitch);
         }
     }
-    living_update(srv, d);
+    // ---- fix12s-content ---- 1.12 abd.n (단계 AI)
+    if crate::ver::current().v19() {
+        crate::v1122::dragon12::living_update(srv, d);
+    } else {
+        living_update(srv, d);
+    }
     true
 }
 
@@ -677,7 +738,7 @@ fn choose_target(srv: &Server, d: &mut Dragon) {
 }
 
 /// ug.a(List): 날개 상자 안 생물을 몸 가운데에서 밀어낸다 (pk.g addVelocity(dx/d²×4, 0.2, dz/d²×4))
-fn wing_push(srv: &mut Server, area: Aabb, cx: f64, cz: f64) {
+pub(crate) fn wing_push(srv: &mut Server, area: Aabb, cx: f64, cz: f64) {
     for k in 0..srv.players.len() {
         let p = &srv.players[k];
         if !p.joined || p.dead || p.spectator() {
@@ -716,7 +777,7 @@ fn wing_push(srv: &mut Server, area: Aabb, cx: f64, cz: f64) {
 }
 
 /// ug.b(List): 머리 상자 (+1) 안 생물에게 몹 공격 10 — 플레이어만 (몹 피해는 미확인·안 함)
-fn head_attack(srv: &mut Server, d: &Dragon, area: Aabb) {
+pub(crate) fn head_attack(srv: &mut Server, d: &Dragon, area: Aabb) {
     let hits: Vec<usize> = srv
         .players
         .iter()
@@ -789,13 +850,17 @@ fn death_update(srv: &mut Server, d: &mut Dragon) -> bool {
         }
     }
     let loot = srv.level.rule_bool("doMobLoot");
+    // ---- fix12s-content ---- 1.12 abd.bO: 500 (처음 잡을 때 12000) × 0.08 / × 0.2 (rk.d 내림)
+    let v12 = crate::ver::current().v19();
+    let base = if v12 && !crate::v1122::endfight::previously_killed(srv) { 12000.0f32 } else { 500.0 };
     if d.death > 150 && d.death % 5 == 0 && loot {
-        orbs(srv, d, 1000);
+        orbs(srv, d, if v12 { (base * 0.08).floor() as i32 } else { 1000 });
     }
     if d.death == 1 {
         // 1018 드래곤 죽음 소리 (모든 차원 모든 플레이어 — playBroadcastSound)
         let mut o = Out::id(0x28);
-        o.i32(1018).pos(d.x.floor() as i32, d.y.floor() as i32, d.z.floor() as i32).i32(0).bool(true);
+        // ---- fix12s-content ---- 1.12 abd.bO: 1028
+        o.i32(if v12 { 1028 } else { 1018 }).pos(d.x.floor() as i32, d.y.floor() as i32, d.z.floor() as i32).i32(0).bool(true);
         for p in crate::dim::all_players(srv) {
             if p.joined {
                 p.conn.send_raw(o.0.clone());
@@ -806,9 +871,14 @@ fn death_update(srv: &mut Server, d: &mut Dragon) -> bool {
     d.yaw += 20.0;
     if d.death == 200 {
         if loot {
-            orbs(srv, d, 2000);
+            orbs(srv, d, if v12 { (base * 0.2).floor() as i32 } else { 2000 });
         }
-        exit_portal(srv, d.x.floor() as i32, 64, d.z.floor() as i32);
+        if v12 {
+            // ayr.a(abd): 귀환 포탈 켜기·끝 관문·(처음이면) 알
+            crate::v1122::endfight::dragon_killed(srv, d.uuid);
+        } else {
+            exit_portal(srv, d.x.floor() as i32, 64, d.z.floor() as i32);
+        }
         return false;
     }
     true
@@ -865,7 +935,7 @@ pub fn exit_portal(srv: &mut Server, x: i32, y: i32, z: i32) {
     crate::tick::set_block(srv, x, y + 4, z, 122 << 4);
 }
 
-fn track_dragon(srv: &mut Server, d: &mut Dragon) {
+pub(crate) fn track_dragon(srv: &mut Server, d: &mut Dragon) {
     let dc = d.clone();
     let spawn = move || dc.spawn_packets();
     let who = track(srv, &mut d.watch, d.eid, d.x, d.z, 160, &spawn);
@@ -922,7 +992,7 @@ fn part_hurt(srv: &mut Server, d: &mut Dragon, part: usize, mut amount: f32, src
 }
 
 /// pr.a(ow, float) attackEntityFrom (드래곤: 갑옷 0)
-fn living_hurt(srv: &mut Server, d: &mut Dragon, amount: f32, src: Src) -> bool {
+pub(crate) fn living_hurt(srv: &mut Server, d: &mut Dragon, amount: f32, src: Src) -> bool {
     if d.health <= 0.0 {
         return false;
     }
@@ -980,12 +1050,30 @@ fn living_hurt(srv: &mut Server, d: &mut Dragon, amount: f32, src: Src) -> bool 
     true
 }
 
+thread_local! {
+    /// ---- fix12s-content ---- 지금 맞힌 것이 화살이면 그 eid (1.12 앉은 단계 abg 가 튕기고 불붙임)
+    static ARROW: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+}
+
+/// 화살이 드래곤 조각·수정을 맞힘 (bow.rs) — 1.12 abg 가 화살을 알아야 해서 따로
+pub fn hurt_arrow(srv: &mut Server, eid: i32, amount: f32, src: Src, arrow: i32) -> Option<bool> {
+    ARROW.with(|a| a.set(Some(arrow)));
+    let r = hurt(srv, eid, amount, src);
+    ARROW.with(|a| a.set(None));
+    r
+}
+
 /// 드래곤 조각·수정이면 피해 처리 (때리기·화살·눈덩이·폭발). 이 차원 엔드 엔티티가 아니면 None, 받으면 Some(받았나)
 pub fn hurt(srv: &mut Server, eid: i32, amount: f32, src: Src) -> Option<bool> {
     if let Some(k) = srv.dims.here.end.crystals.iter().position(|c| c.eid == eid) {
         // uf.a(ow, float): 아무 피해든 체력 0 → 사라지고 폭발 6 (블록 부숨)
         let c = &mut srv.dims.here.end.crystals[k];
         if c.dead {
+            return Some(false);
+        }
+        // ---- fix12s-content ---- 1.12 abc.a(ur, float): 무적(vg.b — 되살리기 중 기둥 수정)이면 안 받음 (창작 플레이어 예외는 미확인)
+        let v12 = crate::ver::current().v19();
+        if v12 && c.invulnerable {
             return Some(false);
         }
         c.dead = true;
@@ -996,8 +1084,15 @@ pub fn hurt(srv: &mut Server, eid: i32, amount: f32, src: Src) -> Option<bool> {
         srv.dims.here.end.crystals.retain(|c| c.eid != ceid);
         // uf.a: this.o.a(null, s, t, u, 6.0F, true) — World.createExplosion(6번째 인자는 isSmoking).
         // 정품 createExplosion 은 isFlaming=false 로 넘기므로 불은 안 붙는다 (adm.java:1508-1510). 폭발 주체는 null.
-        crate::v5::event::set_boom("EnderCrystal"); // ---- mods v6 서버 ----
-        let _ = crate::mob::explode::explode(srv, None, x, y, z, 6.0, true);
+        // 1.12: 폭발로 부서지면 (ur.c isExplosion) 또 터지지 않는다
+        if !(v12 && matches!(src, Src::Explosion)) {
+            crate::v5::event::set_boom("EnderCrystal"); // ---- mods v6 서버 ----
+            let _ = crate::mob::explode::explode(srv, None, x, y, z, 6.0, true);
+        }
+        if v12 {
+            crate::v1122::endfight::crystal_destroyed(srv, ceid);
+            crate::v1122::dragon12::crystal_destroyed(srv, ceid, (x, y, z), src);
+        }
         return Some(true);
     }
     let part = srv.dims.here.end.dragon.as_ref().and_then(|d| if d.eid == eid { Some(None) } else { d.part_of(eid).map(Some) })?;
@@ -1006,9 +1101,21 @@ pub fn hurt(srv: &mut Server, eid: i32, amount: f32, src: Src) -> Option<bool> {
         return Some(false);
     };
     let mut d = srv.dims.here.end.dragon.take()?;
-    let r = part_hurt(srv, &mut d, part, amount, src);
+    let r = if crate::ver::current().v19() { crate::v1122::dragon12::part_hurt(srv, &mut d, part, amount, src, ARROW.with(|a| a.get())) } else { part_hurt(srv, &mut d, part, amount, src) };
     srv.dims.here.end.dragon = Some(d);
     Some(r)
+}
+
+/// ---- fix12s-content ---- 드래곤을 세계에서 빼고 보던 플레이어에게 지우기 (ayr 훑기 «포탈 없는 드래곤»)
+pub fn untrack_dragon(srv: &mut Server, d: &mut Dragon, eid: i32) {
+    untrack(srv, &mut d.watch, eid);
+}
+
+/// ---- fix12s-content ---- 수정 하나를 조용히 없앤다 (ayq d 의 abc.X setDead)
+pub fn remove_crystal(srv: &mut Server, eid: i32) {
+    let Some(k) = srv.dims.here.end.crystals.iter().position(|c| c.eid == eid) else { return };
+    let mut c = srv.dims.here.end.crystals.remove(k);
+    untrack(srv, &mut c.watch, eid);
 }
 
 /// 화살·폭발 후보 상자: (eid, 상자) — 드래곤 조각 + 수정 (ad() canBeCollidedWith)
@@ -1016,7 +1123,7 @@ pub fn boxes(srv: &Server) -> Vec<(i32, Aabb)> {
     let f = &srv.dims.here.end;
     let mut v = Vec::new();
     if let Some(d) = f.dragon.as_ref() {
-        for (k, p) in d.parts.iter().enumerate() {
+        for (k, p) in d.parts.iter().enumerate().take(nparts() as usize) {
             v.push((d.eid + 1 + k as i32, p.bb()));
         }
     }
@@ -1378,7 +1485,7 @@ fn base_tag(id: &str, x: f64, y: f64, z: f64, v: (f64, f64, f64), yaw: f32, pitc
 }
 
 /// 새로 올라온 청크에서 드래곤·수정을 꺼낸다
-fn ingest(srv: &mut Server) {
+pub(crate) fn ingest(srv: &mut Server) {
     let keys: Vec<(i32, i32)> = srv.world.chunks.keys().filter(|k| !srv.dims.here.end.ingested.contains(k)).copied().collect();
     for k in keys {
         srv.dims.here.end.ingested.insert(k);
@@ -1399,7 +1506,15 @@ fn ingest(srv: &mut Server) {
             let yaw = rot.first().copied().unwrap_or(0.0) as f32;
             let f = &mut srv.dims.here.end;
             if t.str("id") == "EnderCrystal" {
-                let c = Crystal::new(pos[0], pos[1], pos[2], yaw, f.rng());
+                let mut c = Crystal::new(pos[0], pos[1], pos[2], yaw, f.rng());
+                // ---- fix12s-content ---- abc.a(fy) BeamTarget·ShowBottom, vg Invulnerable
+                if let Some(b) = t.compound("BeamTarget") {
+                    c.beam = Some((b.int("X") as i32, b.int("Y") as i32, b.int("Z") as i32));
+                }
+                if t.has("ShowBottom") {
+                    c.show_bottom = t.boolean("ShowBottom");
+                }
+                c.invulnerable = t.boolean("Invulnerable");
                 f.crystals.push(c);
             } else if f.dragon.is_none() {
                 let seed = f.rng().next_long();
@@ -1411,6 +1526,11 @@ fn ingest(srv: &mut Server) {
                 d.health = if t.has("HealF") { t.float("HealF") as f32 } else { t.int("Health") as f32 };
                 if t.has("UUIDMost") {
                     d.uuid = ((t.int("UUIDMost") as u64 as u128) << 64) | t.int("UUIDLeast") as u64 as u128;
+                }
+                // ---- fix12s-content ---- abd.a(fy) DragonPhase
+                if crate::ver::current().v19() {
+                    let ph = if t.has("DragonPhase") { t.int("DragonPhase") as i32 } else { crate::v1122::dragon12::HOVER };
+                    crate::v1122::dragon12::set_phase(&mut d, ph);
                 }
                 f.dragon = Some(d);
             }
@@ -1433,10 +1553,26 @@ pub fn store_all(srv: &mut Server) {
         t.set("HurtTime", Tag::Short(d.hurt_time as i16));
         t.set("DeathTime", Tag::Short(0));
         t.set("PersistenceRequired", Tag::Byte(0));
+        if let Some(p) = &d.p12 {
+            t.set("DragonPhase", Tag::Int(p.phase as i32));
+        }
         tags.push((((d.x.floor() as i32) >> 4, (d.z.floor() as i32) >> 4), t));
     }
     for c in f.crystals.iter().filter(|c| !c.dead) {
-        tags.push((((c.x.floor() as i32) >> 4, (c.z.floor() as i32) >> 4), base_tag("EnderCrystal", c.x, c.y, c.z, (0.0, 0.0, 0.0), c.yaw, 0.0, c.eid as u128)));
+        let mut t = base_tag("EnderCrystal", c.x, c.y, c.z, (0.0, 0.0, 0.0), c.yaw, 0.0, c.eid as u128);
+        if crate::ver::current().v19() {
+            // ---- fix12s-content ---- abc.b(fy)
+            if let Some((x, y, z)) = c.beam {
+                let mut b = Compound::new();
+                b.set("X", Tag::Int(x));
+                b.set("Y", Tag::Int(y));
+                b.set("Z", Tag::Int(z));
+                t.set("BeamTarget", Tag::Compound(b));
+            }
+            t.set("ShowBottom", Tag::Byte(c.show_bottom as i8));
+            t.set("Invulnerable", Tag::Byte(c.invulnerable as i8));
+        }
+        tags.push((((c.x.floor() as i32) >> 4, (c.z.floor() as i32) >> 4), t));
     }
     for (k, t) in tags {
         if let Some(c) = srv.world.chunks.get_mut(&k) {

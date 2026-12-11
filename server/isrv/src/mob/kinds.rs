@@ -50,6 +50,8 @@ pub enum Kind {
     Illusioner,
     // ---- mods v5 5단계 ---- 모드 몹 (정의는 Extra::V5 — v5/ent.rs). ALL 에 넣지 않는다 (정품 이름으로 찾지 않음)
     V5,
+    // ---- mob1165 ---- 1.16.5 서버에만 있는 1.13~1.16 몹 (mob/m16.rs). ALL16 — 1.16.5 서버에서만 찾는다
+    M16(super::m16::N16),
 }
 
 pub const ALL: [Kind; 31] = [
@@ -91,8 +93,9 @@ pub const ALL12: [Kind; 8] = [Kind::Shulker, Kind::PolarBear, Kind::Llama, Kind:
 
 /// 이 서버에서 이름·번호로 찾을 수 있는 종류 (1.12.2 서버면 ALL + ALL12)
 pub fn all_here() -> impl Iterator<Item = Kind> {
-    let v12 = crate::ver::current() == crate::ver::SrvVer::V1_12_2;
-    ALL.iter().copied().chain(ALL12.iter().copied().filter(move |_| v12))
+    let v12 = crate::ver::current().v19();
+    let v16 = crate::flat::on();
+    ALL.iter().copied().chain(ALL12.iter().copied().filter(move |_| v12)).chain(super::m16::ALL16.iter().copied().filter(move |_| v16))
 }
 
 /// 속성 기본값 (vy: a 최대 체력, b 따라가는 거리, c 넉백 저항, d 이동 속도, e 공격력)
@@ -150,6 +153,7 @@ impl Kind {
             Kind::Illusioner => 37,
             // pm 30 ArmorStand (운반 엔티티 — 실제로는 S0E 78 로 보낸다, v5/ent.rs)
             Kind::V5 => 30,
+            Kind::M16(n) => n.net_id(),
         }
     }
     /// 저장 id (청크 Entities 의 "id")
@@ -196,14 +200,22 @@ impl Kind {
             Kind::Parrot => "Parrot",
             Kind::Illusioner => "IllusionIllager",
             Kind::V5 => crate::v5::ent::SAVE_ID,
+            Kind::M16(n) => n.save_id(),
         }
     }
     pub fn from_name(s: &str) -> Option<Kind> {
-        all_here().find(|k| k.name().eq_ignore_ascii_case(s))
+        all_here().find(|k| k.name().eq_ignore_ascii_case(s)).or_else(|| Self::from_name16(s))
+    }
+    /// ---- mob1165 ---- 1.16 이름은 minecraft: 없이도 (1.16.5 서버에서만)
+    fn from_name16(s: &str) -> Option<Kind> {
+        if !crate::flat::on() {
+            return None;
+        }
+        super::m16::by_name(&s.to_ascii_lowercase()).map(Kind::M16)
     }
     /// 정품 /summon 이름 그대로 (대소문자 구분)
     pub fn from_save_id(s: &str) -> Option<Kind> {
-        all_here().find(|k| k.name() == s)
+        all_here().find(|k| k.name() == s).or_else(|| if s.contains(':') { None } else { Self::from_name16(s) })
     }
     /// ---- isrv12b ---- 1.12.2 서버에만 있는 몹
     pub fn only_1122(self) -> bool {
@@ -211,7 +223,7 @@ impl Kind {
     }
     /// 청크 Entities 에서 몹 목록에 끌어올 종류인지
     pub fn hostile(self) -> bool {
-        matches!(self, Kind::Creeper | Kind::Skeleton | Kind::Spider | Kind::Zombie | Kind::Enderman | Kind::Slime | Kind::CaveSpider | Kind::Silverfish | Kind::Endermite | Kind::PigZombie | Kind::LavaSlime | Kind::Blaze | Kind::Ghast | Kind::Guardian | Kind::Wither) || self.only_1122()
+        matches!(self, Kind::Creeper | Kind::Skeleton | Kind::Spider | Kind::Zombie | Kind::Enderman | Kind::Slime | Kind::CaveSpider | Kind::Silverfish | Kind::Endermite | Kind::PigZombie | Kind::LavaSlime | Kind::Blaze | Kind::Ghast | Kind::Guardian | Kind::Wither) || self.only_1122() || matches!(self, Kind::M16(_))
     }
     /// 슬라임 몸 (wb: 슬라임·마그마 큐브)
     pub fn slimy(self) -> bool {
@@ -227,11 +239,11 @@ impl Kind {
     }
     /// pt.b 동물 (EntityAnimal = 평화 몹 상한 10)
     pub fn animal(self) -> bool {
-        matches!(self, Kind::Pig | Kind::Sheep | Kind::Cow | Kind::Chicken | Kind::Wolf | Kind::Mooshroom | Kind::Ocelot | Kind::Rabbit | Kind::Horse | Kind::PolarBear | Kind::Llama | Kind::Parrot)
+        matches!(self, Kind::Pig | Kind::Sheep | Kind::Cow | Kind::Chicken | Kind::Wolf | Kind::Mooshroom | Kind::Ocelot | Kind::Rabbit | Kind::Horse | Kind::PolarBear | Kind::Llama | Kind::Parrot) || matches!(self, Kind::M16(n) if n.animal())
     }
     /// EntityMob (vv): 평화로움에서 사라짐, 빛 검사 (슬라임은 ps 바로 아래라 아님)
     pub fn is_monster(self) -> bool {
-        matches!(self, Kind::Creeper | Kind::Skeleton | Kind::Spider | Kind::Zombie | Kind::Enderman | Kind::CaveSpider | Kind::Silverfish | Kind::Endermite | Kind::PigZombie | Kind::Blaze | Kind::Witch | Kind::Guardian | Kind::Wither | Kind::Giant | Kind::Vindicator | Kind::Evoker | Kind::Vex | Kind::Illusioner)
+        matches!(self, Kind::Creeper | Kind::Skeleton | Kind::Spider | Kind::Zombie | Kind::Enderman | Kind::CaveSpider | Kind::Silverfish | Kind::Endermite | Kind::PigZombie | Kind::Blaze | Kind::Witch | Kind::Guardian | Kind::Wither | Kind::Giant | Kind::Vindicator | Kind::Evoker | Kind::Vex | Kind::Illusioner) || matches!(self, Kind::M16(n) if n.monster())
     }
     /// tq EntityGolem (낙하 피해 없음, 안 사라짐, 소리 "none")
     pub fn golem(self) -> bool {
@@ -240,7 +252,7 @@ impl Kind {
     /// vq IMob (철 골렘·눈 골렘이 노리는 것). 슬라임도 IMob
     pub fn imob(self) -> bool {
         // adi 셜커는 zz(골렘) 이지만 acw(IMob) 를 이음
-        self.is_monster() || self.slimy() || self == Kind::Ghast || self == Kind::Shulker
+        self.is_monster() || self.slimy() || self == Kind::Ghast || self == Kind::Shulker || matches!(self, Kind::M16(n) if n.enemy())
     }
     /// ---- isrv12b ---- aco AbstractIllager (vu.d ILLAGER — 서로 같은 편)
     pub fn illager(self) -> bool {
@@ -263,6 +275,8 @@ impl Kind {
             Kind::CaveSpider => (0.7, 0.5),
             Kind::Silverfish | Kind::Endermite => (0.4, 0.3),
             Kind::Mooshroom => (0.9, 1.3),
+            // ---- bug1165 ---- 1.16.5 aqe.aD squid 는 a(0.8F, 0.8F) (1.8 tf 0.95)
+            Kind::Squid if crate::flat::on() => (0.8, 0.8),
             Kind::Squid => (0.95, 0.95),
             Kind::Bat => (0.5, 0.9),
             Kind::IronGolem => (1.4, 2.9),
@@ -289,6 +303,7 @@ impl Kind {
             Kind::Parrot => (0.5, 0.9),
             // 정의 크기는 Mob::refresh_size 가 Extra::V5 에서 (pk 기본)
             Kind::V5 => (0.6, 1.8),
+            Kind::M16(n) => n.size(),
         }
     }
     pub fn attrs(self) -> Attrs {
@@ -463,6 +478,7 @@ impl Kind {
             }
             // 정의 값은 v5::ent::new_mob 이 덮는다
             Kind::V5 => {}
+            Kind::M16(n) => return n.attrs(),
         }
         a
     }
@@ -494,6 +510,7 @@ impl Kind {
             // adi.by 0.5 · aac.by 키×0.6 · aco 계열은 vg 기본 (키×0.85)
             Kind::Shulker => 0.5,
             Kind::Parrot => height * 0.6,
+            Kind::M16(n) => n.eye(height),
             _ => height * 0.85,
         }
     }
@@ -531,6 +548,7 @@ impl Kind {
             Kind::Giant => return None,
             // 정의 living_sound (living.rs)
             Kind::V5 => return None,
+            Kind::M16(n) => return n.ambient(),
             Kind::Creeper | Kind::Slime | Kind::Squid | Kind::LavaSlime => return None,
             // ---- isrv12b ---- 1.12 이름 그대로 (와이어 sound.rs 가 1.12 이름은 그대로 번호로). 아기 북극곰·닫힌 셜커 등은 m12::living_sound
             Kind::Shulker => "entity.shulker.ambient",
@@ -586,6 +604,7 @@ impl Kind {
             Kind::Giant => "game.hostile.hurt",
             // pr.bo (정의 hurt_sound 는 living.rs 가)
             Kind::V5 => "game.neutral.hurt",
+            Kind::M16(n) => n.hurt(),
             Kind::Shulker => "entity.shulker.hurt",
             Kind::PolarBear => "entity.polar_bear.hurt",
             Kind::Llama => "entity.llama.hurt",
@@ -631,6 +650,7 @@ impl Kind {
             // vv.bp
             Kind::Giant => "game.hostile.die",
             Kind::V5 => "game.neutral.die",
+            Kind::M16(n) => n.death(),
             Kind::Shulker => "entity.shulker.death",
             Kind::PolarBear => "entity.polar_bear.death",
             Kind::Llama => "entity.llama.death",
@@ -643,6 +663,9 @@ impl Kind {
     }
     /// ps.w getTalkInterval (동물 120, 나머지 80)
     pub fn talk_interval(self) -> i32 {
+        if let Kind::M16(n) = self {
+            return n.talk_interval();
+        }
         if self.animal() || self.golem() || self == Kind::Squid {
             120
         } else if self == Kind::Guardian {
@@ -654,6 +677,9 @@ impl Kind {
     }
     /// 번역 키 (죽음 메시지 "death.attack.mob")
     pub fn lang(self) -> String {
+        if let Kind::M16(n) = self {
+            return format!("entity.minecraft.{}", n.name());
+        }
         format!("entity.{}.name", self.name())
     }
 }

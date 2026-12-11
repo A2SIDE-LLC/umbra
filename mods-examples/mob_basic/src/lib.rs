@@ -1,3 +1,5 @@
+//! [예제 · 판 5 · 보통] 몹 하나 (모델·애니·떨굼). 전체 표: mods-examples/README.md
+//!
 //! v5 5단계 예제 — 몹 하나 `puff` (docs/lanes/mods-v5.md §14).
 //! - 등록(`common`, 양쪽 같음): 히트박스 0.6×0.9, 체력 8, 공격 2, 경험치 3, 떨굼은 정품 아이템(슬라임볼 0..2·실 50%).
 //! - 모양(`client`): 직접 만든 puff.bbmodel + puff.png(파이썬으로 칠함) + puff.animation.json(쉬기·걷기). 정품 에셋 없음.

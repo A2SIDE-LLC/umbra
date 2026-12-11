@@ -108,6 +108,8 @@ pub struct Options {
     pub props: crate::props::Props,
     /// ---- mods v5 ---- 모드 폴더 (None = v5 모드 안 올림). 싱글은 클라 mods 폴더, serve 는 `--mods` (docs/lanes/mods-v5.md)
     pub mods_dir: Option<PathBuf>,
+    /// ---- isplug ---- 서버 플러그인 폴더 (`plugins/`, docs/lanes/isplug.md). 안 주면 플러그인 없음 (예전 그대로)
+    pub plugins_dir: Option<PathBuf>,
     /// v5 REGISTER 기다림 틱 (0 = 기본 200). 시험에서 줄인다
     #[doc(hidden)]
     pub v5_register_ticks: u64,
@@ -123,7 +125,7 @@ const REQ_PER_TICK: usize = 512;
 
 impl Options {
     pub fn new(world_dir: impl Into<PathBuf>) -> Options {
-        Options { world_dir: world_dir.into(), bind: "127.0.0.1".into(), port: 0, create: None, view_distance: 10, max_players: 8, motd: "A Minecraft Server".into(), host: None, gen: None, cheats: None, progress: None, online_mode: false, session_url: crate::online::MOJANG_SESSION.into(), profiles_url: crate::online::MOJANG_PROFILES.into(), compression_threshold: crate::proto::COMPRESSION, login_ticks: 0, mob_seed: None, work_threads: 0, gen_budget_ms: 45.0, packet_cache: true, props: crate::props::Props::integrated(), mods_dir: None, v5_register_ticks: 0, limits: Default::default() }
+        Options { world_dir: world_dir.into(), bind: "127.0.0.1".into(), port: 0, create: None, view_distance: 10, max_players: 8, motd: "A Minecraft Server".into(), host: None, gen: None, cheats: None, progress: None, online_mode: false, session_url: crate::online::MOJANG_SESSION.into(), profiles_url: crate::online::MOJANG_PROFILES.into(), compression_threshold: crate::proto::COMPRESSION, login_ticks: 0, mob_seed: None, work_threads: 0, gen_budget_ms: 45.0, packet_cache: true, props: crate::props::Props::integrated(), mods_dir: None, plugins_dir: None, v5_register_ticks: 0, limits: Default::default() }
     }
 }
 
@@ -137,8 +139,12 @@ struct Shared {
     save_req: AtomicBool,
     /// LAN 공개 (bpo.a(adp.a, boolean)): 새로 들어오는 사람의 게임 모드(lx.s)·모두에게 명령 허용(lx.t)
     lan: Mutex<Option<(i32, bool)>>,
+    /// LAN 공개로 권한이 바뀜 — 서버 스레드가 다음 틱에 모두에게 권한 사건 + 명령 나무를 다시 보낸다 (Handle::set_lan)
+    lan_perm_dirty: AtomicBool,
     /// LAN 포트 (0 = 아직 공개 안 함)
     lan_port: std::sync::atomic::AtomicU16,
+    /// ---- lanmods ---- LAN 공개 중 새로 들어오는 사람에게 보낼 모드 정책 (None = 안 보냄). 기본 [`crate::v6::Policy::lan_default`]
+    lan_policy: Mutex<Option<crate::v6::Policy>>,
     /// 틱 길이 (us) — 성능 측정용 (docs/lanes/rs-mt.md). 최대·합계·표본 수
     tick_us_max: AtomicU64,
     tick_us_sum: AtomicU64,
@@ -223,5 +229,9 @@ pub struct Server {
     pub slow_ticks: Vec<(u64, u64)>,
     /// mods v5 (v5/srv.rs): 모드 실행기·번호표·접속 절차. v5 모드도 번호표도 없으면 None (동작 그대로)
     pub v5: Option<crate::v5::srv::V5>,
+    /// ---- isrv12c ---- 1.12.2 함수 (nt)
+    pub func12: crate::v1122::function::Functions,
+    /// ---- isdpack ---- 1.13+ 데이터팩 (datapack/)
+    pub dpack: crate::datapack::DataPacks,
 }
 

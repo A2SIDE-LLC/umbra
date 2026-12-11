@@ -75,7 +75,7 @@ pub mod kind {
     pub const TICK_END: i32 = 20;
     /// [화살 eid, 쏜 eid, 맞은 eid(-1), bx,by,bz, 1 엔티티/2 블록]
     pub const PROJECTILE_HIT: i32 = 21;
-    /// [주인 eid, x,y,z, size, 부수기 ✎(0/1)] list=부서질 칸 ✎(부분집합)
+    /// [주인 eid(TNT=점화자), x,y,z, size, 부수기 ✎(0/1), 일으킨 eid] list=부서질 칸 ✎(부분집합)
     pub const EXPLOSION: i32 = 22;
     /// (구독 없이 이 모드에만) [eid, 내 명령 번호] data=인수 줄
     pub const CMD_RUN: i32 = 23;
@@ -83,6 +83,12 @@ pub mod kind {
     pub const CMD_COMPLETE: i32 = 24;
     /// (구독 없이 이 모드에만) [eid] data=클라 쪽이 보낸 바이트 (mc_net)
     pub const NET_RECV: i32 = 25;
+    /// (구독 없이 클립을 튼 모드에만) [eid, 칸, 사건 시각(초), 종류 0 timeline·1 sound·2 particle] data=사건 이름 — [`crate::animlib::srv::event_of`]
+    pub const ANIM_EVENT: i32 = 26;
+    /// [flush 0·1] 세계 저장 직전 (POST 만). 여기서 `store` 에 쓴 값은 이번 저장에 같이 들어간다.
+    /// 자동 저장(900틱)·`/save-all`·서버 끄기 때 온다. flush=1 은 디스크까지 다 쓰고 끝나는 저장(끄기·`/save-all flush`).
+    /// 호스트 0.46.17 까지는 이 종류를 구독하면 -1 (EK-08)
+    pub const WORLD_SAVE: i32 = 29;
 }
 
 /// 한 사건 (Umbra 가 준 바이트를 푼 것)

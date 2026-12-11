@@ -116,9 +116,12 @@ pub fn tick(srv: &mut Server) {
         if !(0..256).contains(&y) || !srv.world.is_loaded(x >> 4, z >> 4) {
             continue;
         }
-        let id = srv.world.get(x, y, z) >> 4;
+        let raw = srv.world.get(x, y, z);
+        let id = raw >> 4;
         match id {
             70 | 72 | 147 | 148 => update_plate(srv, x, y, z),
+            // ---- bug1165 ---- 1.16.5 새 압력판 (buf.entityInside)
+            _ if crate::flat::redstone::is_plate(raw) => crate::flat::redstone::plate_touch(srv, x, y, z),
             _ => {}
         }
     }
@@ -156,6 +159,17 @@ fn any_entity_in(srv: &Server, x: i32, y: i32, z: i32, players_only: bool) -> bo
         }
     }
     false
+}
+
+/// ---- bug1165 ---- byy.getSignalStrength: 압력판 위 상자 안에 (living_only 면 살아 있는 것 = 플레이어·몹만, 아니면 모든 엔티티) 있나
+pub(crate) fn plate_occupied(srv: &Server, x: i32, y: i32, z: i32, living_only: bool) -> bool {
+    let b = (x as f64 + 0.125, y as f64, z as f64 + 0.125, x as f64 + 0.875, y as f64 + 0.25, z as f64 + 0.875);
+    if living_only {
+        srv.players.iter().any(|p| !p.dead && p.joined && p.mode != 3 && player_intersects(p, b))
+            || srv.mobs.list.iter().any(|m| !m.removed && m.b.bb.max.x > b.0 && m.b.bb.min.x < b.3 && m.b.bb.max.y > b.1 && m.b.bb.min.y < b.4 && m.b.bb.max.z > b.2 && m.b.bb.min.z < b.5)
+    } else {
+        any_entity_in(srv, x, y, z, false)
+    }
 }
 
 fn count_entities(srv: &Server, x: i32, y: i32, z: i32) -> i32 {

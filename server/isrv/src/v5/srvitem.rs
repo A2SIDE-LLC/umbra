@@ -123,9 +123,73 @@ pub fn on_hit_entity(srv: &mut Server, i: usize, target: i32) {
     fire(srv, hook::HIT_ENTITY, held.id, [eid, 0, 0, 0, target, held.damage as i32]);
 }
 
+// ---- eng3 ---- 조합 훅 동안의 조합칸 (craft_slot·craft_nbt 가 읽는다)
+thread_local! {
+    static CRAFT_GRID: std::cell::RefCell<Option<Vec<Option<Item>>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// ---- eng3 ---- container::update_result 에서 맞은 결과가 `craft` 훅을 받는 v5 아이템이면 모드가 손상값을 정한다
+/// (원본 SBW SeaMineUpgradeRecipe.assemble — 재료 손상값을 보고 결과 손상값). None = 결과 없음
+pub fn on_craft(srv: &mut Server, i: usize, grid: &[Option<Item>], n: usize, out: Item) -> Option<Item> {
+    if !wants(out.id, hook::CRAFT) {
+        return Some(out);
+    }
+    let eid = srv.players[i].eid;
+    CRAFT_GRID.with(|g| *g.borrow_mut() = Some(grid.to_vec()));
+    let r = fire(srv, hook::CRAFT, out.id, [eid, n as i32, out.count as i32, 0, 0, out.damage as i32]);
+    CRAFT_GRID.with(|g| *g.borrow_mut() = None);
+    craft_result(out, r)
+}
+
+/// 훅이 돌려준 값 → 결과 (0 그대로 · n > 0 손상값 n − 1 (32767 까지) · 음수 없음)
+pub fn craft_result(mut out: Item, r: i32) -> Option<Item> {
+    match r {
+        0 => Some(out),
+        r if r > 0 => {
+            out.damage = (r - 1).min(32767) as i16;
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
+fn craft_slot_of(slot: i32) -> Option<Option<Item>> {
+    CRAFT_GRID.with(|g| g.borrow().as_ref().and_then(|v| usize::try_from(slot).ok().and_then(|k| v.get(k).cloned())))
+}
+
 pub fn link(l: &mut Linker<SState>) {
+    use crate::v5::hosttrace::HostLink;
+    // ---- eng3 ---- craft_slot(칸, ptr) -> 0 / -1: craft 훅 안에서 조합칸 하나 (왼→오·위→아래, 2×2 는 0..3). held 와 같은 8 바이트 (빈칸이면 id -1).
+    // 훅 밖·칸 밖이면 -1
+    l.host(M, "craft_slot", |mut c: Caller<'_, SState>, slot: i32, p: i32| -> i32 {
+        let Some(it) = craft_slot_of(slot) else { return -1 };
+        let (id, count, dmg) = it.map(|h| (h.id, h.count, h.damage)).unwrap_or((-1, 0, 0));
+        let Some((mem, _)) = mem_of(&mut c) else { return -1 };
+        let p = p as u32 as usize;
+        let Some(dst) = p.checked_add(8).and_then(|e| mem.get_mut(p..e)) else { return -1 };
+        dst[0..2].copy_from_slice(&id.to_le_bytes());
+        dst[2] = count as u8;
+        dst[3] = 0;
+        dst[4..6].copy_from_slice(&dmg.to_le_bytes());
+        dst[6] = 0;
+        dst[7] = 0;
+        0
+    })
+    .unwrap();
+    // ---- eng3 ---- craft_nbt(칸, ptr, cap) -> 전체 길이 / -1: 그 칸 아이템의 tag (이름 없는 NBT 바이너리, nbt_get 과 같은 꼴). 태그 없으면 0
+    l.host(M, "craft_nbt", |mut c: Caller<'_, SState>, slot: i32, p: i32, cap: i32| -> i32 {
+        let Some(it) = craft_slot_of(slot) else { return -1 };
+        let b = it.and_then(|h| h.tag).map(|t| crate::nbt::write(&t)).unwrap_or_default();
+        let Some((mem, _)) = mem_of(&mut c) else { return -1 };
+        let n = b.len().min(cap.max(0) as usize);
+        let p = p as u32 as usize;
+        let Some(dst) = p.checked_add(n).and_then(|e| mem.get_mut(p..e)) else { return -1 };
+        dst.copy_from_slice(&b[..n]);
+        b.len() as i32
+    })
+    .unwrap();
     // held(eid, ptr) -> 0 / -1: 8바이트 = 아이템 id i16le · 개수 i8 · 0 · 손상값 i16le · 0 0 (빈손이면 id -1)
-    l.func_wrap(M, "held", |mut c: Caller<'_, SState>, eid: i32, p: i32| -> i32 {
+    l.host(M, "held", |mut c: Caller<'_, SState>, eid: i32, p: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         let Some(i) = player(srv, eid) else { return -1 };
         let (id, count, dmg) = srv.players[i].inv.held_item().map(|h| (h.id, h.count, h.damage)).unwrap_or((-1, 0, 0));
@@ -142,7 +206,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // damage_held(eid, n) -> 1 부서짐 / 0 / -1: zx.a(int, pr) damageItem — 창작은 안 닳음, 내구성(unbreaking) 건너뛰기, 부서지면 없앰 + stat.breakItem
-    l.func_wrap(M, "damage_held", |mut c: Caller<'_, SState>, eid: i32, n: i32| -> i32 {
+    l.host(M, "damage_held", |mut c: Caller<'_, SState>, eid: i32, n: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         let Some(i) = player(srv, eid) else { return -1 };
         if !(0..=32767).contains(&n) {
@@ -167,7 +231,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // consume_held(eid, n) -> 남은 개수 / -1: 창작은 안 줄어듦 (정품 아이템들의 `if (!wn.bA.d) --zx.b`)
-    l.func_wrap(M, "consume_held", |mut c: Caller<'_, SState>, eid: i32, n: i32| -> i32 {
+    l.host(M, "consume_held", |mut c: Caller<'_, SState>, eid: i32, n: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         let Some(i) = player(srv, eid) else { return -1 };
         if !(0..=64).contains(&n) {
@@ -188,7 +252,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // give(eid, item, count, meta) -> 0 / -1: 인벤토리에 넣고 남으면 발밑에 떨굼 (wn.a(zx) addItemStackToInventory → 못 넣으면 dropPlayerItem)
-    l.func_wrap(M, "give", |mut c: Caller<'_, SState>, eid: i32, item: i32, count: i32, meta: i32| -> i32 {
+    l.host(M, "give", |mut c: Caller<'_, SState>, eid: i32, item: i32, count: i32, meta: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         let Some(i) = player(srv, eid) else { return -1 };
         if !(1..=64).contains(&count) || !(0..=32767).contains(&meta) || crate::block::item(item).is_none() || super::item::def(item).is_some_and(|d| d.missing) || !srv.props.ver.has_item(item, meta) {
@@ -203,7 +267,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // num(이름) -> 내 아이템 이름 → 이 세계 번호 (-1 = 없음)
-    l.func_wrap(M, "num", |mut c: Caller<'_, SState>, p: i32, n: i32| -> i32 {
+    l.host(M, "num", |mut c: Caller<'_, SState>, p: i32, n: i32| -> i32 {
         let Some((mem, st)) = mem_of(&mut c) else { return -1 };
         let Some(name) = slice(mem, p, n).and_then(|b| std::str::from_utf8(b).ok()) else { return -1 };
         let full = format!("{}:{name}", st.id);

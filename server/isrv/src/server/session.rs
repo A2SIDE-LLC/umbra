@@ -31,11 +31,11 @@ impl Server {
             }
             None => {
                 p.mode = default_mode;
-                let (sx, sy, sz) = self.level.spawn();
-                let y = self.world.top_y(sx, sz).max(sy);
-                p.x = sx as f64 + 0.5;
-                p.y = y as f64;
-                p.z = sz as f64 + 0.5;
+                // ---- fix12s-core ---- 1.9 이후 서버는 규칙 spawnRadius 로 흩뿌림 (v1122::spawn12), 1.8.9 는 스폰 칸 그대로
+                let (x, y, z) = crate::v1122::spawn12::spawn_pos(self);
+                p.x = x;
+                p.y = y;
+                p.z = z;
             }
         }
         // lx.a(lf, lf=null, adm): LAN 으로 연 뒤엔 저장된 모드보다 고른 모드(lx.s)가 먼저
@@ -68,6 +68,14 @@ impl Server {
         // ---- isrv12 ---- np 생성 (oq.bY): 1.12 서버만 발전 과제 파일을 읽는다
         if self.props.ver == crate::ver::SrvVer::V1_12_2 {
             p.adv12 = crate::v1122::advance::load(self, p.uuid);
+            // ---- isrv12c ---- oq.a(fy) recipeBook 읽기 → pl: 들고 있는 칸(kb) 다음 qm.a(oq) 처음 보내기 (사이의 점수판·통계는 isrv 가 뒤에 보냄 — 순서 차이)
+            p.rbook = crate::v1122::recipe::Book::from_nbt(p.extra.compound("recipeBook"));
+            o.send(crate::v1122::wire::raw12(p.rbook.init_packet()));
+        }
+        // ---- sp1165b ---- aah.a(md) recipeBook 읽기 → PlayerList.placeNewPlayer: adv.a(aah) INIT (wire 가 접속 묶음 0x35 자리로 놓음)
+        if self.props.ver == crate::ver::SrvVer::V1_16_5 {
+            p.rbook16 = crate::v1165::rbook::Book16::from_nbt(p.extra.compound("recipeBook"));
+            o.send(crate::v1165::wire::raw16(p.rbook16.init_packet()));
         }
         self.players.push(p);
         let i = self.players.len() - 1;
@@ -87,6 +95,10 @@ impl Server {
         }
         let tp = self.time_packet();
         self.players[i].conn.send(tp);
+        // ---- isflat ---- 1.16.5: 석재 절단 조합법 (DeclareRecipes)
+        crate::flat::send_recipes(self, i);
+        // ---- iscmd2 ---- acu.a(aah, aag) … sendPlayerPermissionLevel: 권한 사건 + 그 권한으로 거른 명령 나무 (wire 가 접속 묶음 순서로 다시 놓는다)
+        crate::cmd13::declare::send_perm(self, i);
         // lx.b(lf, le): 그 세계에 비가 오면 S2B 1 + 7 + 8
         for r in crate::weather::join_packets(self) {
             self.players[i].conn.send(r);
@@ -199,6 +211,7 @@ impl Server {
         }
         p.fall = 0.0;
         p.teleport_pending = Some((p.x, p.y, p.z));
+        p.v12.tp_id = p.v12.tp_id.wrapping_add(1);
         let mut o = Out::id(0x08);
         o.f64(p.x).f64(p.y).f64(p.z).f32(p.yaw).f32(p.pitch).i8(0);
         p.conn.send(o);

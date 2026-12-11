@@ -8,6 +8,9 @@
 //! - 수축: 끈끈이는 앞 두 칸 블록을 당긴다. 피스톤 본체도 36 으로 잠깐 바뀌었다 돌아온다.
 //! - 블록 이벤트 S24 (0 확장 / 1 수축) + 소리 tile.piston.out/in.
 //! - 블록별 이동성·타일·단단함은 `data/piston189.txt` (정품 jar 덤프, 클라 `src/tile/piston.rs` 와 같은 표).
+//! - ---- fix12s-core ---- 1.9 이후 서버(1.12.2·1.16.5)는 `data/piston1122.txt` (1.12.2 jar 덤프 — 198~255 콘크리트·테라코타·셜커 상자·관찰자…
+//!   예전엔 1.8.9 표뿐이라 이 블록들이 공기로 보여 밀면 사라졌다). 1.12 awj.a canPush 는 피스톤 방향 인수가 하나 더 있어
+//!   유약 테라코타(PUSH_ONLY, bdc.e)는 미는 방향 = 피스톤 방향일 때만 밀린다(끈끈이로 안 당김·슬라임 옆으로 안 붙음).
 
 use crate::nbt::{Compound, Tag};
 use crate::proto::Out;
@@ -20,7 +23,8 @@ pub const PISTON: u16 = 33;
 pub const HEAD: u16 = 34;
 pub const MOVING: u16 = 36;
 
-/// data/piston189.txt: id mobility air container hardness
+/// data/piston189.txt · piston1122.txt: id mobility air container hardness
+/// mobility: 0 보통(bdc.a NORMAL) 1 부서짐(b DESTROY) 2 못 밂(c BLOCK) 3 무시(d IGNORE) 4 밀기만(e PUSH_ONLY — 1.12 표에만)
 struct PistonTab {
     mob: [u8; 256],
     air: [bool; 256],
@@ -28,23 +32,32 @@ struct PistonTab {
     hard: [f32; 256],
 }
 
-fn tab() -> &'static PistonTab {
-    static T: std::sync::OnceLock<PistonTab> = std::sync::OnceLock::new();
-    T.get_or_init(|| {
-        let mut t = PistonTab { mob: [0; 256], air: [true; 256], cont: [false; 256], hard: [0.0; 256] };
-        for l in include_str!("../../../data/piston189.txt").lines() {
-            if l.starts_with('#') {
-                continue;
-            }
-            let v: Vec<&str> = l.split_whitespace().collect();
-            let Ok(id) = v[0].parse::<usize>() else { continue };
-            t.mob[id] = v[1].parse().unwrap_or(0);
-            t.air[id] = v[2] == "1";
-            t.cont[id] = v[3] == "1";
-            t.hard[id] = v[4].parse().unwrap_or(0.0);
+fn parse_tab(src: &str) -> PistonTab {
+    let mut t = PistonTab { mob: [0; 256], air: [true; 256], cont: [false; 256], hard: [0.0; 256] };
+    for l in src.lines() {
+        if l.starts_with('#') {
+            continue;
         }
-        t
-    })
+        let v: Vec<&str> = l.split_whitespace().collect();
+        // `id:meta` 줄(메타마다 다른 값)은 1.12.2 덤프에 하나도 없다 — 있으면 건너뛴다
+        let Ok(id) = v[0].parse::<usize>() else { continue };
+        t.mob[id] = v[1].parse().unwrap_or(0);
+        t.air[id] = v[2] == "1";
+        t.cont[id] = v[3] == "1";
+        t.hard[id] = v[4].parse().unwrap_or(0.0);
+    }
+    t
+}
+
+/// 지금 서버 버전의 표 (1.8.9·1.7.10 = 1.8.9 덤프, 1.12.2·1.16.5 = 1.12.2 덤프)
+fn tab() -> &'static PistonTab {
+    static T189: std::sync::OnceLock<PistonTab> = std::sync::OnceLock::new();
+    static T1122: std::sync::OnceLock<PistonTab> = std::sync::OnceLock::new();
+    if crate::ver::current().v19() {
+        T1122.get_or_init(|| parse_tab(include_str!("../../../data/piston1122.txt")))
+    } else {
+        T189.get_or_init(|| parse_tab(include_str!("../../../data/piston189.txt")))
+    }
 }
 
 fn is_piston(id: u16) -> bool {
@@ -79,22 +92,78 @@ fn should_be_extended(srv: &Server, x: i32, y: i32, z: i32, facing: u8) -> bool 
     false
 }
 
-/// afh.k() getMobilityFlag: 0 보통, 1 부서짐, 2 못 밀음
+/// ---- engfix ---- 번호 256 이상 v5 모드 블록의 정의 (정품 표는 0..255 뿐 — 예전 `id & 255` 는 엉뚱한 정품 줄을 읽었다:
+/// 용치 521 → 9 물 → 부서짐). v5 묶음이 없거나 없는 번호면 None
+fn v5_def(id: u16) -> Option<std::sync::Arc<crate::v5::block::BlockDef>> {
+    if id < crate::v5::BLOCK_MIN {
+        return None;
+    }
+    crate::v5::block::def(id)
+}
+
+/// afh.k() getMobilityFlag: 0 보통, 1 부서짐, 2 못 밀음 (v5 = 정의 `push`, 정품 Material 기본 NORMAL)
 fn mobility(id: u16) -> u8 {
-    tab().mob[(id & 255) as usize]
+    // ---- bug1165 ---- 1.16.5 모드 확장 블록(1.13+ 새 블록): 정품 cva PushReaction (표 St.push) — 예전엔 v5 갈래로 가서 공기 취급
+    if let Some(st) = ext_st(id) {
+        return match st.push() {
+            3 => 0,
+            n => n,
+        };
+    }
+    if id >= crate::v5::BLOCK_MIN {
+        return v5_def(id).map(|d| d.push as u8).unwrap_or(0);
+    }
+    tab().mob[id as usize]
 }
 
+/// ---- bug1165 ---- 1.16.5 모드 확장 블록이면 그 번호 첫 상태 값
+fn ext_st(id: u16) -> Option<&'static crate::flat::St> {
+    if id < crate::flat::EXT_FIRST || !crate::flat::on() {
+        return None;
+    }
+    crate::flat::st(id << 4)
+}
+
+/// getMaterial() == Material.air (v5 블록은 공기가 아니다 — 묶음이 없는 번호만 공기 취급, block::row 의 UNKNOWN 과 같음)
 fn is_air(id: u16) -> bool {
-    tab().air[(id & 255) as usize]
+    if ext_st(id).is_some() {
+        return false;
+    }
+    if id >= crate::v5::BLOCK_MIN {
+        return v5_def(id).is_none();
+    }
+    tab().air[id as usize]
 }
 
-/// 타일 엔티티를 스스로 만드는 블록 (ITileEntityProvider)
+/// 타일 엔티티를 스스로 만드는 블록 (ITileEntityProvider) — v5 는 정의 `tile`·`inventory`
 fn has_tile(id: u16) -> bool {
-    tab().cont[(id & 255) as usize]
+    // ---- bug1165 ---- cea.a isPushable: 블록 엔티티가 있는 블록(isEntityBlock)은 못 민다 — 확장 블록 중 블록 엔티티 있는 것
+    if ext_st(id).is_some() {
+        return crate::flat::ext(id << 4).is_some_and(|(b, _)| {
+            let n = b.local();
+            n.ends_with("_sign") || n.ends_with("campfire") || matches!(n, "barrel" | "smoker" | "blast_furnace" | "lectern" | "bell" | "beehive" | "bee_nest" | "jigsaw" | "conduit")
+        });
+    }
+    if id >= crate::v5::BLOCK_MIN {
+        return v5_def(id).is_some_and(|d| d.tile || d.inventory.is_some());
+    }
+    tab().cont[id as usize]
 }
 
-/// als.a(afh, adm, cj, cq, boolean) canPush
-fn can_push(srv: &Server, x: i32, y: i32, z: i32, direction: u8, allow_destroy: bool) -> bool {
+/// getBlockHardness (v5 = 정의 `hardness`, 자리표시는 -1)
+fn hardness(id: u16) -> f32 {
+    if let Some(st) = ext_st(id) {
+        return st.hardness;
+    }
+    if id >= crate::v5::BLOCK_MIN {
+        return v5_def(id).map(|d| d.hardness).unwrap_or(0.0);
+    }
+    tab().hard[id as usize]
+}
+
+/// als.a(afh, adm, cj, cq, boolean) canPush · 1.12 awj.a(awt, amu, et, fa 미는 방향, boolean, fa 피스톤 방향)
+/// `facing` 은 1.12 PUSH_ONLY(유약 테라코타) 에만 쓰인다 — 1.8.9 표엔 4 가 없어 1.8.9 동작은 그대로
+fn can_push(srv: &Server, x: i32, y: i32, z: i32, direction: u8, allow_destroy: bool, facing: u8) -> bool {
     let s = srv.world.get(x, y, z);
     let id = s >> 4;
     if id == 49 {
@@ -111,12 +180,14 @@ fn can_push(srv: &Server, x: i32, y: i32, z: i32, direction: u8, allow_destroy: 
             return false;
         }
     } else {
-        if tab().hard[(id & 255) as usize] < 0.0 {
+        if hardness(id) < 0.0 {
             return false;
         }
         match mobility(id) {
             2 => return false,
             1 => return allow_destroy,
+            // 1.12 awj.a 의 `case e: return ☃ == ☃` (미는 방향 == 피스톤 방향)
+            4 => return direction == facing,
             _ => {}
         }
     }
@@ -150,14 +221,14 @@ impl Helper {
         self.destroy.clear();
         let (sx, sy, sz) = self.start;
         let s = srv.world.get(sx, sy, sz);
-        if !can_push(srv, sx, sy, sz, self.direction, false) {
+        if !can_push(srv, sx, sy, sz, self.direction, false, self.direction) {
             if mobility(s >> 4) != 1 {
                 return false;
             }
             self.destroy.push(self.start);
             return true;
         }
-        if !self.add_block_line(srv, self.start) {
+        if !self.add_block_line(srv, self.start, self.direction) {
             return false;
         }
         // alw.a(): 밀리는 것 중 슬라임 블록은 옆으로 번지는 블록까지 확인한다.
@@ -165,7 +236,8 @@ impl Helper {
         let mut i = 0;
         while i < self.moving.len() {
             let p = self.moving[i];
-            if srv.world.get(p.0, p.1, p.2) >> 4 == 165 && !self.branch(srv, p) {
+            // ---- bug1165 ---- 1.16 cee.a(buo) isSticky: 슬라임 + 꿀 블록
+            if crate::flat::redstone::sticky(srv.world.get(p.0, p.1, p.2)) && !self.branch(srv, p) {
                 return false;
             }
             i += 1;
@@ -177,14 +249,14 @@ impl Helper {
         self.moving.contains(&p)
     }
 
-    /// alw.a(cj) addBlockLine
-    fn add_block_line(&mut self, srv: &Server, pos: (i32, i32, i32)) -> bool {
+    /// alw.a(cj) addBlockLine · 1.12 awn.a(et, fa) — `facing` 은 이 줄을 찾은 방향 (처음 = 미는 방향, 슬라임 옆 = 옆 방향)
+    fn add_block_line(&mut self, srv: &Server, pos: (i32, i32, i32), facing: u8) -> bool {
         let s = srv.world.get(pos.0, pos.1, pos.2);
         let mut id = s >> 4;
         if is_air(id) {
             return true;
         }
-        if !can_push(srv, pos.0, pos.1, pos.2, self.direction, false) {
+        if !can_push(srv, pos.0, pos.1, pos.2, self.direction, false, facing) {
             return true;
         }
         if pos == self.piston || self.contains(pos) {
@@ -195,11 +267,15 @@ impl Helper {
             return false;
         }
         // 슬라임 블록이면 뒤로 이어지는 슬라임도 같이 (alw.a 의 while (block == afi.cE))
-        while id == 165 {
+        // ---- bug1165 ---- 1.16 cee: while isSticky(앞) — 뒤 블록과 canStickToEachOther 가 아니면 멈춤 (꿀·슬라임끼리 안 붙음)
+        let mut cur = s;
+        while crate::flat::redstone::sticky(cur) {
             let p = off(pos, rp::opposite(self.direction), count as i32);
             let ps = srv.world.get(p.0, p.1, p.2);
             id = ps >> 4;
-            if is_air(id) || !can_push(srv, p.0, p.1, p.2, self.direction, false) || p == self.piston {
+            let prev = cur;
+            cur = ps;
+            if is_air(id) || !crate::flat::redstone::can_stick(prev, ps) || !can_push(srv, p.0, p.1, p.2, self.direction, false, rp::opposite(self.direction)) || p == self.piston {
                 break;
             }
             count += 1;
@@ -224,7 +300,7 @@ impl Helper {
                 let mut l = 0;
                 while l <= idx + behind && l < self.moving.len() {
                     let q = self.moving[l];
-                    if srv.world.get(q.0, q.1, q.2) >> 4 == 165 && !self.branch(srv, q) {
+                    if crate::flat::redstone::sticky(srv.world.get(q.0, q.1, q.2)) && !self.branch(srv, q) {
                         return false;
                     }
                     l += 1;
@@ -236,7 +312,7 @@ impl Helper {
             if is_air(nid) {
                 return true;
             }
-            if !can_push(srv, next.0, next.1, next.2, self.direction, true) || next == self.piston {
+            if !can_push(srv, next.0, next.1, next.2, self.direction, true, self.direction) || next == self.piston {
                 return false;
             }
             if mobility(nid) == 1 {
@@ -270,8 +346,11 @@ impl Helper {
 
     /// alw.b(cj): 슬라임 블록 옆(같은 축 제외)으로 번지는 블록도 같이 민다
     fn branch(&mut self, srv: &Server, p: (i32, i32, i32)) -> bool {
+        // ---- bug1165 ---- 1.16 cee.a(fx): 옆 블록과 canStickToEachOther 일 때만 (1.8 은 끈끈한 쪽이 늘 슬라임이라 같은 결과)
+        let here = srv.world.get(p.0, p.1, p.2);
         for d in 0..6u8 {
-            if d >> 1 != self.direction >> 1 && !self.add_block_line(srv, off(p, d, 1)) {
+            let n = off(p, d, 1);
+            if d >> 1 != self.direction >> 1 && crate::flat::redstone::can_stick(srv.world.get(n.0, n.1, n.2), here) && !self.add_block_line(srv, n, d) {
                 return false;
             }
         }
@@ -453,7 +532,7 @@ pub fn run_event(srv: &mut Server, x: i32, y: i32, z: i32, event: u8) {
                 if !pulled {
                     let tid = ts >> 4;
                     let target_ok = !is_air(tid)
-                        && can_push(srv, tx, ty, tz, rp::opposite(facing), false)
+                        && can_push(srv, tx, ty, tz, rp::opposite(facing), false, facing)
                         && (mobility(tid) == 0 || is_piston(tid));
                     if target_ok {
                         do_move(srv, x, y, z, facing, false);
@@ -507,6 +586,17 @@ fn do_move(srv: &mut Server, x: i32, y: i32, z: i32, facing: u8, extending: bool
             for it in crate::drops::drops(st, None, srv.rand()) {
                 crate::entity::spawn_item(srv, bx as f64 + 0.5, by as f64 + 0.5, bz as f64 + 0.5, it, true);
             }
+        }
+        // ---- fix12s-core ---- 1.12 셜커 상자(부서짐): atr.a(…, float, int) dropBlockAsItem 은 비었고, 공기로 바뀔 때
+        // atr.b breakBlock 이 내용물을 담은 셜커 상자 하나를 떨군다 (tick/mine.rs 와 같은 길, 창작 아님)
+        if crate::v1122::blocks::is_shulker(st >> 4) {
+            crate::container::tiles::ensure(srv, (bx, by, bz));
+            if let Some(t) = crate::container::tiles::with(|t| t.map.remove(&(bx, by, bz))) {
+                if let Some(it) = crate::v1122::blocks::shulker_item(st >> 4, &t.items, t.name.as_deref(), false).filter(|_| srv.level.rule_bool("doTileDrops")) {
+                    crate::entity::spawn_item(srv, bx as f64 + 0.5, by as f64 + 0.5, bz as f64 + 0.5, it, true);
+                }
+            }
+            crate::container::on_break(srv, bx, by, bz);
         }
         crate::tile::remove(srv, bx, by, bz);
         tick::set_block_quiet(srv, bx, by, bz, 0);

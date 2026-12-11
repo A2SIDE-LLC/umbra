@@ -38,6 +38,14 @@ pub const FIRST_FREE: u16 = 512;
 /// v5 블록 번호로 쓸 수 있나 (256..4095 중 정품 아이템 id·여유 칸이 아닌 것)
 pub fn block_num_ok(n: u16) -> bool {
     (super::BLOCK_MIN..=super::BLOCK_MAX).contains(&n) && !VANILLA_ITEMS.iter().any(|(a, b)| (*a..=*b).contains(&n))
+        // ---- isflat ---- 1.16.5 모드: 3072.. 은 1.16 새 블록·아이템 확장 번호 (docs/lanes/isflat.md §1)
+        // ---- content1165 ---- 1.16.5 모드: 256..1024 는 클라 엔진의 1.16 새 블록 id (src/ver/v1165/newblocks.rs) — 와이어로 옮길 수 있는 것만 (v5map)
+        && (!crate::flat::on() || crate::v1165::v5map::is_block(n))
+}
+
+/// ---- content1165 ---- v5 아이템 번호로 쓸 수 있나 — 1.16.5 모드에선 30000.. 이 클라 엔진의 1.16 새 아이템 자리 (v5map::ITEM_LAST)
+pub fn item_num_ok(n: u16) -> bool {
+    (super::ITEM_MIN..=super::ITEM_MAX).contains(&n) && (!crate::flat::on() || n <= crate::v1165::v5map::ITEM_LAST)
 }
 
 /// 도구 종류 (정품 ItemTool 갈래)
@@ -165,6 +173,89 @@ pub struct BlockDef {
     /// ---- rtmb 파편 ---- 부수기·캐는 중 파편(EntityDiggingFX) 그림을 이 정품 블록(`minecraft:gravel` 같은 이름)의 것으로.
     /// 없으면 모드 모델 텍스처 (RTM BlockLargeRail* 는 setBlockTextureName("gravel") 이라 투명 모델이어도 자갈 파편). None 이면 정규 바이트 그대로
     pub particle: Option<String>,
+    /// ---- sbwengine ---- 블록 아이템의 display 변환 (정품 1.8.9 ItemCameraTransforms 키별: rotation 도·translation 화소·scale).
+    /// None 이면 정품 돌(block/block.json) 그대로 — 정규 바이트 그대로
+    pub item_display: Option<Box<ItemDisplay>>,
+    /// ---- engfix ---- 피스톤 반응 (정품 afh.k() getMobilityFlag / Material.getMaterialMobility: 0 보통·1 부서짐·2 못 밂).
+    /// JSON `"push":"normal"|"destroy"|"block"`, 기본 normal (정품 Material 기본 = NORMAL). normal 이면 정규 바이트 그대로
+    pub push: Push,
+    /// ---- engfix ---- 불 성질 (정품 agv BlockFire.a(afh, int encouragement, int flammability) setFireInfo — 나무판자 5·20, TNT 15·100).
+    /// JSON `"fire_spread"`(불을 북돋움 = encouragement)·`"flammability"`(타 없어짐). 둘 다 0 이면 안 탐 · 정규 바이트 그대로
+    pub fire_spread: i32,
+    pub flammability: i32,
+    /// ---- bug26 ---- 블록 아이템 표시 이름 (JSON `"display"`, 1..64 글자 — 아이템 정의 display 와 같은 규칙).
+    /// 리소스 팩 `tile.<모드id>:<이름>.name` 번역이 있으면 그것이 먼저. None 이면 등록 이름 · 정규 바이트 그대로
+    pub display: Option<String>,
+}
+
+/// ---- engfix ---- 피스톤 반응 (정품 1.8 Material.getMaterialMobility 의 0·1·2 그대로)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Push {
+    #[default]
+    Normal = 0,
+    Destroy = 1,
+    Block = 2,
+}
+
+impl Push {
+    pub fn parse(s: &str) -> Result<Push, String> {
+        Ok(match s {
+            "normal" => Push::Normal,
+            "destroy" => Push::Destroy,
+            "block" => Push::Block,
+            _ => return Err(format!("push `{s}` 를 모른다 (normal·destroy·block)")),
+        })
+    }
+}
+
+/// ---- sbwengine ---- 블록 아이템 display: [`ItemDisplay::KEYS`] 순서로 키마다 (rotation, translation, scale). None 인 키는 정품 돌 것
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ItemDisplay(pub [Option<[[f32; 3]; 3]>; 6]);
+
+impl ItemDisplay {
+    /// 정품 1.8.9 ItemCameraTransforms.TransformType (NONE 제외) — 클라 item.rs TRANSFORM_KEYS[1..] 와 같은 순서
+    pub const KEYS: [&'static str; 6] = ["thirdperson", "firstperson", "head", "gui", "ground", "fixed"];
+
+    /// `{"gui": {"rotation": [30, 225, 0], "translation": [0, 0, 0], "scale": [0.625, 0.625, 0.625]}, …}`.
+    /// 정품 ItemTransformVec3f.Deserializer 처럼 빠진 칸은 rotation 0·translation 0·scale 1, translation 은 화소(/16 해서 ±1.5 블록), scale ±4
+    pub fn parse(v: &serde_json::Value) -> Result<ItemDisplay, String> {
+        let o = v.as_object().ok_or("item_display 는 객체 ({\"gui\": {...}})")?;
+        let mut d = ItemDisplay::default();
+        for (k, t) in o {
+            let i = Self::KEYS.iter().position(|x| x == k).ok_or_else(|| format!("item_display 키 `{k}` 를 모른다 ({})", Self::KEYS.join("·")))?;
+            let t = t.as_object().ok_or_else(|| format!("item_display.{k} 는 객체"))?;
+            let v3 = |n: &str, def: f32, lim: f32| -> Result<[f32; 3], String> {
+                match t.get(n) {
+                    None => Ok([def; 3]),
+                    Some(a) => {
+                        let a = a.as_array().filter(|a| a.len() == 3).ok_or_else(|| format!("item_display.{k}.{n} 는 숫자 셋"))?;
+                        let mut r = [0f32; 3];
+                        for (j, x) in a.iter().enumerate() {
+                            let f = x.as_f64().filter(|f| f.is_finite()).ok_or_else(|| format!("item_display.{k}.{n} 는 숫자 셋"))? as f32;
+                            r[j] = f.clamp(-lim, lim);
+                        }
+                        Ok(r)
+                    }
+                }
+            };
+            if let Some(x) = t.keys().find(|x| !["rotation", "translation", "scale"].contains(&x.as_str())) {
+                return Err(format!("item_display.{k}.{x} 를 모른다 (rotation·translation·scale)"));
+            }
+            d.0[i] = Some([v3("rotation", 0.0, 360.0)?, v3("translation", 0.0, 24.0)?, v3("scale", 1.0, 4.0)?]);
+        }
+        Ok(d)
+    }
+
+    fn canon(&self, o: &mut Vec<u8>) {
+        let mask = self.0.iter().enumerate().fold(0u8, |m, (i, t)| m | (t.is_some() as u8) << i);
+        o.push(mask);
+        for t in self.0.iter().flatten() {
+            for x in t.iter().flatten() {
+                o.extend(x.to_bits().to_be_bytes());
+            }
+        }
+    }
 }
 
 /// 3단계 서버 훅 사건 번호 (`mc_block_hook(ev, …)`) 와 정의 JSON `hooks` 이름. 비트 = 1 << 번호
@@ -187,7 +278,10 @@ pub mod hook {
     pub const PLACED_BY: i32 = 8;
     /// afh.a(adm, cj, alz, wn) onBlockHarvested — 플레이어가 부수기 직전 (a = eid)
     pub const HARVESTED: i32 = 9;
-    pub const NAMES: [(&str, i32); 9] = [
+    /// ---- engfix ---- agv.a(adm,cj,int,Random,int) catchOnFire 가 이 블록을 태워 없앰 (정품은 TNT 에만 ake.d onBlockDestroyedByPlayer(explode=true)
+    /// 를 부르는 자리). 훅 때 칸은 이미 불·공기 — 상태 = 옛 상태. 용암이 놓은 불도 이 길로 온다
+    pub const CAUGHT_FIRE: i32 = 10;
+    pub const NAMES: [(&str, i32); 10] = [
         ("added", ADDED),
         ("removed", REMOVED),
         ("use", USE),
@@ -197,6 +291,7 @@ pub mod hook {
         ("entity_inside", ENTITY_INSIDE),
         ("placed_by", PLACED_BY),
         ("harvested", HARVESTED),
+        ("caught_fire", CAUGHT_FIRE),
     ];
     pub const fn bit(ev: i32) -> u16 {
         1 << ev
@@ -294,6 +389,11 @@ impl BlockDef {
             inventory: None,
             climbable: false,
             particle: None,
+            item_display: None,
+            push: Push::Normal,
+            fire_spread: 0,
+            flammability: 0,
+            display: None,
         }
     }
 
@@ -444,6 +544,30 @@ impl BlockDef {
             None | Some(serde_json::Value::Null) => None,
             Some(x) => Some(x.as_str().filter(|t| t.starts_with("minecraft:")).ok_or("`particle` 은 정품 블록 이름 (minecraft:…)")?.to_string()),
         };
+        // ---- sbwengine ---- 블록 아이템 display
+        d.item_display = match v.get("item_display") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(x) => Some(Box::new(ItemDisplay::parse(x)?)).filter(|d| d.0.iter().any(|t| t.is_some())),
+        };
+        // ---- engfix ---- 피스톤 반응
+        d.push = match v.get("push") {
+            None | Some(serde_json::Value::Null) => Push::Normal,
+            Some(x) => Push::parse(x.as_str().ok_or("`push` 는 normal·destroy·block 문자열")?)?,
+        };
+        // ---- engfix ---- 불 성질
+        d.fire_spread = num(&v, "fire_spread", 0.0, 300.0, 0.0)? as i32;
+        d.flammability = num(&v, "flammability", 0.0, 300.0, 0.0)? as i32;
+        // ---- bug26 ---- 표시 이름 (아이템 정의 display 와 같은 규칙)
+        d.display = match v.get("display") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(x) => {
+                let t = x.as_str().ok_or("display 는 문자열")?;
+                if t.is_empty() || t.chars().count() > 64 {
+                    return Err("display 는 1..64 글자".into());
+                }
+                Some(t.to_string())
+            }
+        };
         // ---- mods v6 컨테이너 ----
         d.inventory = match v.get("inventory") {
             None | Some(serde_json::Value::Null) => None,
@@ -508,6 +632,27 @@ impl BlockDef {
         if let Some(p) = &self.particle {
             o.extend(b"particle-v8");
             s(&mut o, p);
+        }
+        // ---- sbwengine ---- 블록 아이템 display: 있을 때만
+        if let Some(d) = &self.item_display {
+            o.extend(b"idisp-v14");
+            d.canon(&mut o);
+        }
+        // ---- engfix ---- 피스톤 반응: normal 이 아닐 때만 (없는 블록의 정규 바이트·등록 해시는 그대로)
+        if self.push != Push::Normal {
+            o.extend(b"push-v15");
+            o.push(self.push as u8);
+        }
+        // ---- engfix ---- 불 성질: 하나라도 0 이 아닐 때만
+        if self.fire_spread != 0 || self.flammability != 0 {
+            o.extend(b"fire-v15");
+            o.extend(self.fire_spread.to_be_bytes());
+            o.extend(self.flammability.to_be_bytes());
+        }
+        // ---- bug26 ---- 표시 이름: 있을 때만 (없는 블록의 정규 바이트·등록 해시는 그대로)
+        if let Some(t) = &self.display {
+            o.extend(b"disp-v26");
+            s(&mut o, t);
         }
         o
     }
@@ -755,6 +900,40 @@ pub fn drops(s: &BlockSet, num: u16, held: Option<i32>, mut rnd: impl FnMut() ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ---- sbwengine ---- 블록 아이템 display: 원본 SBW 탈것 조립대 (gui rotation 30·−135·0, scale 0.3). 빠진 칸은 정품 기본값,
+    /// 없으면 정규 바이트 그대로, 모르는 키·숫자 아닌 것은 거절, 범위는 정품 ItemTransformVec3f 처럼 자름
+    #[test]
+    fn sbw_블록_아이템_display() {
+        let a = BlockDef::parse("ex", br#"{"name":"t"}"#).unwrap();
+        let b = BlockDef::parse("ex", br#"{"name":"t","item_display":{"gui":{"rotation":[30,-135,0],"scale":[0.3,0.3,0.3]},"ground":{"translation":[0,99,0]}}}"#).unwrap();
+        assert!(a.item_display.is_none());
+        let d = b.item_display.as_ref().unwrap();
+        assert_eq!(d.0[3], Some([[30.0, -135.0, 0.0], [0.0; 3], [0.3; 3]]), "gui = KEYS[3]");
+        assert_eq!(d.0[4], Some([[0.0; 3], [0.0, 24.0, 0.0], [1.0; 3]]), "translation 은 ±24 화소로 자름");
+        assert!(d.0[0].is_none() && d.0[1].is_none());
+        assert!(!a.canon().windows(9).any(|w| w == b"idisp-v14") && b.canon().windows(9).any(|w| w == b"idisp-v14"));
+        assert_eq!(a.canon(), BlockDef::parse("ex", br#"{"name":"t","item_display":{}}"#).unwrap().canon(), "빈 객체 = 없음");
+        assert!(BlockDef::parse("ex", br#"{"name":"t","item_display":{"inventory":{}}}"#).is_err());
+        assert!(BlockDef::parse("ex", br#"{"name":"t","item_display":{"gui":{"rotate":[1,2,3]}}}"#).is_err());
+        assert!(BlockDef::parse("ex", br#"{"name":"t","item_display":{"gui":{"scale":[1,2]}}}"#).is_err());
+    }
+
+    /// ---- bug26 ---- 블록 정의 display: 아이템 정의 display 와 같은 규칙(1..64 글자 문자열), 없으면 정규 바이트 그대로, 있으면 해시가 달라짐
+    #[test]
+    fn bug26_블록_display_이름() {
+        let a = BlockDef::parse("rtm", br#"{"name":"marker_slope"}"#).unwrap();
+        let b = BlockDef::parse("rtm", "{\"name\":\"marker_slope\",\"display\":\"경사 마커\"}".as_bytes()).unwrap();
+        assert_eq!(a.display, None);
+        assert_eq!(b.display.as_deref(), Some("경사 마커"));
+        assert_eq!(a.canon(), BlockDef::parse("rtm", br#"{"name":"marker_slope","display":null}"#).unwrap().canon(), "null = 없음");
+        assert!(!a.canon().windows(8).any(|w| w == b"disp-v26") && b.canon().windows(8).any(|w| w == b"disp-v26"));
+        assert_ne!(a.canon(), b.canon());
+        assert!(BlockDef::parse("rtm", br#"{"name":"m","display":""}"#).is_err());
+        assert!(BlockDef::parse("rtm", br#"{"name":"m","display":3}"#).is_err());
+        assert!(BlockDef::parse("rtm", format!("{{\"name\":\"m\",\"display\":\"{}\"}}", "가".repeat(65)).as_bytes()).is_err());
+        assert!(BlockDef::parse("rtm", format!("{{\"name\":\"m\",\"display\":\"{}\"}}", "가".repeat(64)).as_bytes()).is_ok());
+    }
 
     #[test]
     fn rtmb_사다리와_damage_놓기() {

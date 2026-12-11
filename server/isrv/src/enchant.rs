@@ -13,10 +13,13 @@ pub const FIRE_PROTECTION: i16 = 1;
 pub const FEATHER_FALLING: i16 = 2;
 pub const BLAST_PROTECTION: i16 = 3;
 pub const PROJECTILE_PROTECTION: i16 = 4;
+pub const THORNS: i16 = 7;
 pub const DEPTH_STRIDER: i16 = 8;
 pub const SHARPNESS: i16 = 16;
+pub const BANE_OF_ARTHROPODS: i16 = 18;
 pub const KNOCKBACK: i16 = 19;
 pub const FIRE_ASPECT: i16 = 20;
+pub const LOOTING: i16 = 21;
 pub const EFFICIENCY: i16 = 32;
 pub const SILK_TOUCH: i16 = 33;
 pub const UNBREAKING: i16 = 34;
@@ -40,6 +43,9 @@ pub struct Ench {
     pub anvil: Vec<i16>,
     /// aci.a(aci): 같이 붙는 인챈트
     pub compat: Vec<i16>,
+    /// ---- fix12s-core ---- 1.12 alk.c() 보물 (인챈트 테이블에 안 나옴: 서리 걷기·수선·두 저주) · alk.d() 저주. 1.8.9 표는 늘 false
+    pub treasure: bool,
+    pub curse: bool,
 }
 
 pub struct ItemMagic {
@@ -47,6 +53,8 @@ pub struct ItemMagic {
     pub repair: Vec<(i16, i16)>,
     /// zx.q() 기본 이름 (en_US, meta 0..15)
     pub names: Vec<String>,
+    /// ---- fix12s-core ---- 1.12 ain.c() 인챈트 가능 수치 (1.8.9 표엔 없음 — craft::info 의 값을 쓴다)
+    pub ench: Option<i32>,
 }
 
 pub struct Tables {
@@ -56,44 +64,66 @@ pub struct Tables {
     pub json: Value,
 }
 
-pub fn tables() -> &'static Tables {
-    static T: OnceLock<Tables> = OnceLock::new();
-    T.get_or_init(|| {
-        let v: Value = serde_json::from_str(include_str!("../../../data/magic189.json")).expect("magic189.json");
-        let ids = |x: &Value| x.as_array().unwrap().iter().map(|n| n.as_i64().unwrap() as i16).collect::<Vec<_>>();
-        let arr5 = |x: &Value| {
-            let a: Vec<i32> = x.as_array().unwrap().iter().map(|n| n.as_i64().unwrap() as i32).collect();
-            [a[0], a[1], a[2], a[3], a[4]]
-        };
-        let list = v["enchantments"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|e| Ench {
-                id: e["id"].as_i64().unwrap() as i16,
-                weight: e["weight"].as_i64().unwrap() as i32,
-                min_level: e["min_level"].as_i64().unwrap() as i32,
-                max_level: e["max_level"].as_i64().unwrap() as i32,
-                min: arr5(&e["min"]),
-                max: arr5(&e["max"]),
-                table: ids(&e["table"]),
-                anvil: ids(&e["anvil"]),
-                compat: ids(&e["compat"]),
-            })
-            .collect();
-        let items = v["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|it| {
-                let repair = it["repair"].as_array().unwrap().iter().map(|p| (p[0].as_i64().unwrap() as i16, p[1].as_i64().unwrap() as i16)).collect();
-                let names = it["names"].as_array().unwrap().iter().map(|n| n.as_str().unwrap().to_string()).collect();
-                (it["id"].as_i64().unwrap() as i16, ItemMagic { enchantable: it["enchantable"].as_bool().unwrap(), repair, names })
-            })
-            .collect();
-        Tables { list, items, json: v }
-    })
+fn load(src: &str) -> Tables {
+    let v: Value = serde_json::from_str(src).expect("magic*.json");
+    let ids = |x: &Value| x.as_array().unwrap().iter().map(|n| n.as_i64().unwrap() as i16).collect::<Vec<_>>();
+    let arr5 = |x: &Value| {
+        let a: Vec<i32> = x.as_array().unwrap().iter().map(|n| n.as_i64().unwrap() as i32).collect();
+        [a[0], a[1], a[2], a[3], a[4]]
+    };
+    let list = v["enchantments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| Ench {
+            id: e["id"].as_i64().unwrap() as i16,
+            weight: e["weight"].as_i64().unwrap() as i32,
+            min_level: e["min_level"].as_i64().unwrap() as i32,
+            max_level: e["max_level"].as_i64().unwrap() as i32,
+            min: arr5(&e["min"]),
+            max: arr5(&e["max"]),
+            table: ids(&e["table"]),
+            anvil: ids(&e["anvil"]),
+            compat: ids(&e["compat"]),
+            treasure: e["treasure"].as_bool().unwrap_or(false),
+            curse: e["curse"].as_bool().unwrap_or(false),
+        })
+        .collect();
+    let items = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|it| {
+            let repair = it["repair"].as_array().unwrap().iter().map(|p| (p[0].as_i64().unwrap() as i16, p[1].as_i64().unwrap() as i16)).collect();
+            let names = it["names"].as_array().unwrap().iter().map(|n| n.as_str().unwrap().to_string()).collect();
+            let ench = it["ench"].as_i64().map(|n| n as i32);
+            (it["id"].as_i64().unwrap() as i16, ItemMagic { enchantable: it["enchantable"].as_bool().unwrap(), repair, names, ench })
+        })
+        .collect();
+    Tables { list, items, json: v }
 }
+
+/// 1.8.9 표 (물약·양조 json 은 늘 이것 — potion.rs)
+pub fn tables189() -> &'static Tables {
+    static T: OnceLock<Tables> = OnceLock::new();
+    T.get_or_init(|| load(include_str!("../../../data/magic189.json")))
+}
+
+/// 지금 서버 버전의 인챈트 표. ---- fix12s-core ---- 1.9 이후(1.12.2·1.16.5)는 정품 1.12.2 alk 30종
+/// (data/magic1122.json, tools/dump/MagicDump1122.java — 9 서리 걷기·10 귀속 저주·22 휩쓸기 날·70 수선·71 소실 저주 포함, 무게·수치도 1.9 값)
+pub fn tables() -> &'static Tables {
+    if crate::ver::current().v19() {
+        static T: OnceLock<Tables> = OnceLock::new();
+        return T.get_or_init(|| load(include_str!("../../../data/magic1122.json")));
+    }
+    tables189()
+}
+
+pub const FROST_WALKER: i16 = 9;
+pub const BINDING_CURSE: i16 = 10;
+pub const SWEEPING: i16 = 22;
+pub const MENDING: i16 = 70;
+pub const VANISHING_CURSE: i16 = 71;
 
 pub fn ench(id: i16) -> Option<&'static Ench> {
     list().find(|e| e.id == id)
@@ -143,6 +173,10 @@ pub fn enchantable(it: &Item) -> bool {
 
 /// zx.q() 의 기본 이름 (이름표 없을 때, 정품 서버의 en_US). 하위 종류 meta 16 이상(물약 등)은 미확인 → 0 번 이름
 pub fn default_name(it: &Item) -> String {
+    // 1.12 물약·투척·잔류·묻은 화살 이름은 Potion 태그로 (aip.b 등) — 손상값 표가 아님
+    if crate::ver::current().v19() && matches!(it.id, 373 | 438 | 440 | 441) {
+        return crate::v1122::cloud::display_name(it);
+    }
     let Some(m) = tables().items.get(&it.id) else { return String::new() };
     let k = if m.names.len() > 1 { (it.damage as usize).min(15) } else { 0 };
     m.names.get(k).or(m.names.first()).cloned().unwrap_or_default()
@@ -224,8 +258,11 @@ pub fn add_stored(it: &mut Item, id: i16, lvl: i32) {
     v.push(ench_tag(id, lvl));
 }
 
-/// zw.b() getItemEnchantability (recipes189.json items.ench)
+/// zw.b() getItemEnchantability (recipes189.json items.ench) · 1.12 ain.c() (magic1122.json items.ench)
 pub fn enchantability(id: i16) -> i32 {
+    if let Some(e) = tables().items.get(&id).and_then(|m| m.ench) {
+        return e;
+    }
     crate::craft::info(id).ench
 }
 
@@ -320,8 +357,64 @@ fn pick<R: EnchRng + ?Sized>(r: &mut R, v: &[(i16, i32)]) -> Option<(i16, i32)> 
     None
 }
 
+/// ---- fix12s-core ---- 1.12 alm.a(int, aip, boolean) getEnchantmentDatas: 등록 순서(id)대로, 보물은 `treasure` 일 때만,
+/// 대상(all.a(ain), 책이면 다)이고 그 수치가 들어가는 가장 높은 레벨 하나씩 (HashMap 이 아니라 목록)
+fn possible12(power: i32, it: &Item, treasure: bool) -> Vec<(i16, i32)> {
+    let book = it.id == 340;
+    let mut out = Vec::new();
+    for e in &tables().list {
+        if (e.treasure && !treasure) || !(e.table.contains(&it.id) || book) {
+            continue;
+        }
+        for l in (e.min_level..=e.max_level).rev() {
+            let k = (l - 1).clamp(0, 4) as usize;
+            if power >= e.min[k] && power <= e.max[k] {
+                out.push((e.id, l));
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// ---- fix12s-core ---- 1.12 alm.b(Random, aip, int, boolean) buildEnchantmentList
+pub fn build_list12<R: EnchRng + ?Sized>(r: &mut R, it: &Item, level: i32, treasure: bool) -> Vec<(i16, i32)> {
+    let mut out = Vec::new();
+    let e = enchantability(it.id);
+    if e <= 0 {
+        return out;
+    }
+    let mut level = level + 1 + r.next_int_n(e / 4 + 1) + r.next_int_n(e / 4 + 1);
+    let f = (r.next_float() + r.next_float() - 1.0) * 0.15;
+    // rk.a(Math.round(level + level × f), 1, MAX)
+    level = ((level as f32 + level as f32 * f + 0.5).floor() as i64).clamp(1, i32::MAX as i64) as i32;
+    let mut cand = possible12(level, it, treasure);
+    if cand.is_empty() {
+        return out;
+    }
+    let Some(x) = pick(r, &cand) else { return out };
+    out.push(x);
+    while r.next_int_n(50) <= level {
+        // alm.a(List, aln): 마지막에 고른 것과 같이 못 붙는 것을 뺀다 (alk.c(alk) — 양쪽 다 봄, 자기 자신도 빠짐)
+        let last = out.last().unwrap().0;
+        cand.retain(|&(id, _)| compatible(last, id));
+        if cand.is_empty() {
+            break;
+        }
+        let Some(x) = pick(r, &cand) else { break };
+        out.push(x);
+        level /= 2;
+    }
+    out
+}
+
 /// ack.b(Random, zx, int) buildEnchantmentList
 pub fn build_list<R: EnchRng + ?Sized>(r: &mut R, it: &Item, level: i32) -> Option<Vec<(i16, i32)>> {
+    // ---- fix12s-core ---- 1.9 이후는 1.12 알고리즘 (보물 없이 — 인챈트 테이블·주민·낚시 모두 같은 함수를 부른다. 낚시 보물은 미확인)
+    if crate::ver::current().v19() {
+        let v = build_list12(r, it, level, false);
+        return (!v.is_empty()).then_some(v);
+    }
     let e = enchantability(it.id);
     if e <= 0 {
         return None;

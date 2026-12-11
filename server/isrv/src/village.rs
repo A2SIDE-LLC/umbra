@@ -482,9 +482,9 @@ fn village_tick(srv: &mut Server, k: usize, t: i32) {
         get(srv).list[k].golems = n;
     }
     // 철 골렘: 골렘 < 주민/10, 문 > 20, rand(7000) == 0
-    let (golems, pop, doors, center) = {
+    let (vid, radius, golems, pop, doors, center) = {
         let v = &get(srv).list[k];
-        (v.golems, v.pop, v.doors.len(), v.center)
+        (v.id, v.radius, v.golems, v.pop, v.doors.len(), v.center)
     };
     if golems < pop / 10 && doors > 20 && srv.mobs.rng().next_int_n(7000) == 0 {
         if let Some(p) = golem_spot(srv, k, center) {
@@ -492,6 +492,10 @@ fn village_tick(srv: &mut Server, k: usize, t: i32) {
             let mut g = crate::mob::Mob::new(crate::mob::Kind::IronGolem, p.0 as f64, p.1 as f64, p.2 as f64, seed);
             // ty.b(x,y,z) setPosition 만 (onInitialSpawn 없음, 방향 0)
             g.place(p.0 as f64, p.1 as f64, p.2 as f64, 0.0, 0.0);
+            if let crate::mob::Extra::More(crate::mob::more::MoreExtra::Golem { village, .. }) = &mut g.x {
+                *village = Some(vid);
+            }
+            g.home = Some((center, ((radius as f32 * 0.6) as i32) as f32));
             crate::mob::add(srv, g);
             get(srv).list[k].golems += 1;
         }

@@ -31,6 +31,7 @@ fn main() {
                     temple::Kind::Desert { .. } => "사막사원",
                     temple::Kind::Jungle { .. } => "정글사원",
                     temple::Kind::Hut { .. } => "마녀오두막",
+                    temple::Kind::Igloo => "이글루",
                 };
                 out.push(format!("{name}[{},{}]", st.cx, st.cz));
             }

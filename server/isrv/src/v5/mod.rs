@@ -10,6 +10,10 @@
 //! v5 모드가 하나도 없는 서버·세계에서는 이 모듈이 아무것도 바꾸지 않는다 (add-only).
 
 pub mod block;
+// ---- regfix ---- 마감에 끊긴 호출 세기 · 마지막 호스트 호출 남기기
+pub mod cut;
+#[cfg(feature = "mods")]
+pub mod hosttrace;
 pub mod table;
 pub mod wire;
 #[cfg(feature = "mods")]
@@ -36,17 +40,32 @@ pub mod srvent;
 mod ent_tests;
 // ---- mods v6 서버 ---- 이벤트 버스·서버 상태 import·모드 패킷 (docs/lanes/mods-v6-server.md)
 pub mod event;
+// ---- eng3 ---- 클라 자리 허락 (서버 모드 → 클라 mc.pos_set)
+pub mod poslease;
 #[cfg(feature = "mods")]
 pub mod srvdata;
 #[cfg(feature = "mods")]
 pub mod srvevent;
 #[cfg(all(test, feature = "mods"))]
 mod v6_tests;
+// ---- engfix ---- SBW 포팅 엔진 대기 (모드 블록 폭발 저항·피스톤 반응·폭발 주인·정품 몹 대상·산 것 상태 sd 함수)
+#[cfg(all(test, feature = "mods"))]
+mod engfix_tests;
+// ---- eng3 ---- SBW 포팅 엔진 기능 (걸이 엔티티·클라 자리 허락·조합 훅·불화살)
+#[cfg(all(test, feature = "mods"))]
+mod eng3_tests;
+// ---- eng4 ---- SBW 포팅 엔진 기능 (아이템 하위 종류·TNT 불화살·화살 사건 값·화살 지우기·XPOrb Health)
+#[cfg(all(test, feature = "mods"))]
+mod eng4_tests;
 // ---- mods v6 컨테이너 ---- 상자식 인벤토리 정의(양쪽)·창/호퍼 연결·import mc_container·mc_store
 pub mod inv;
 // ---- ctab ---- 크리에이티브 탭 (모드 등록 → gesshoku:content TabDefs) · 소환 알
 pub mod ctab;
 pub mod store;
+// ---- sbwengine ---- 엔티티에 붙은 모드 상자 (mc_container.ent_*)
+pub mod entinv;
+#[cfg(all(test, feature = "mods"))]
+mod entinv_tests;
 #[cfg(feature = "mods")]
 pub mod container;
 #[cfg(all(test, feature = "mods"))]
@@ -78,7 +97,7 @@ pub const MOD_REG: &str = "mc_reg";
 /// 서버 전용 import 모듈 (isrv 만 링크, 클라에서 부르면 트랩)
 pub const MOD_SRV: &str = "mc_srv";
 /// `mc_reg` 함수 이름 (시그니처는 모두 (i32 ptr, i32 len) -> i32)
-pub const REG_IMPORTS: &[&str] = &["block", "item", "block_def", /* ---- mods v5 4단계 ---- */ "item_def", "recipe", /* ---- mods v5 5단계 ---- */ "entity_def", /* ---- ctab ---- */ "creative_tab"];
+pub const REG_IMPORTS: &[&str] = &["block", "item", "block_def", /* ---- mods v5 4단계 ---- */ "item_def", "recipe", /* ---- mods v5 5단계 ---- */ "entity_def", /* ---- ctab ---- */ "creative_tab", /* ---- itemalias ---- */ "item_alias"];
 /// `mc_srv` 함수 이름
 pub const SRV_IMPORTS: &[&str] = &["log", "file_read", "file_write"];
 /// 3단계 서버 전용 블록 동작 import 모듈 (isrv 만, 클라는 트랩) — v5/srvblock.rs
@@ -96,13 +115,15 @@ pub const SRV_ENT_IMPORTS: &[&str] = &[
 /// ---- mods v5 4단계 ---- 서버 전용 아이템 훅 import 모듈 (isrv 만, 클라는 트랩) — v5/srvitem.rs
 pub const MOD_SRV_ITEM: &str = "mc_srv_item";
 /// `mc_srv_item` 함수 이름
-pub const SRV_ITEM_IMPORTS: &[&str] = &["damage_held", "consume_held", "give", "num", "held"];
+pub const SRV_ITEM_IMPORTS: &[&str] = &["damage_held", "consume_held", "give", "num", "held", /* ---- eng3 ---- */ "craft_slot", "craft_nbt"];
 // ---- mods v6 서버 ---- 서버 상태·사건·모드 패킷 (묶음 `server`, docs/lanes/mods-v6-server.md). isrv 만 — 클라는 mc_srv_* 트랩
 pub const MOD_SRV_DATA: &str = "mc_srv_data";
 pub const SRV_DATA_IMPORTS: &[&str] = &[
-    "block", "set_block", "tile_get", "tile_merge", "near", "info", "type_name", "nbt_get", "nbt_merge", "spawn", "remove", "teleport", "motion", "damage", "heal", "effect", "set_name", "equip_get", "equip_set",
-    "players", "name", "by_name", "player", "slot_get", "slot_set", "xp_add", "food", "gamemode", "chat", "actionbar", "title", "title_times", "score", "team", "op_level", "op_set", "pdata_get", "pdata_set",
+    "block", "set_block", "tile_get", "tile_merge", "near", "info", "type_name", "nbt_get", "nbt_merge", "spawn", "remove", "teleport", "motion", "damage", "heal", "effect", /* ---- sbwengine 7 ---- */ "effect_ticks", /* ---- sbwengine 8 ---- */ "effects", "set_name", "equip_get", "equip_set",
+    "players", "name", "by_name", "player", "slot_get", "slot_set", "xp_add", "food", "gamemode", "chat", "actionbar", "title", "title_times", "score", "team", /* ---- sbwengine 11 ---- */ "team_get", "team_same", "op_level", "op_set", "pdata_get", "pdata_set",
     "ench_register", "ench_add", "ench_level", "time", "time_set", "weather", "gamerule", "gamerule_set", "spawn_get", "spawn_set", "explode", "sound", "particle", "cmd_register", "exec",
+    /* ---- engfix ---- */ "hurt_resist_reset", "fire_set", "fall_set", "absorb_get", "absorb_set", "weather_get",
+    /* ---- eng3 ---- */ "pos_lease",
 ];
 pub const MOD_SRV_EVENT: &str = "mc_srv_event";
 pub const SRV_EVENT_IMPORTS: &[&str] = &["subscribe", "unsubscribe", "get", "cancel", "cancelled", "set_num", "set_data", "set_list", "suggest"];
@@ -113,7 +134,7 @@ pub const NET_IMPORTS: &[&str] = &["send_to", "send"];
 pub const NET_CLIENT_GROUP: &str = "net";
 // ---- mods v6 컨테이너 ---- 서버 전용 컨테이너 모듈 (묶음 `container`, isrv 만 — 클라는 트랩) — v5/container.rs
 pub const MOD_CONTAINER: &str = "mc_container";
-pub const CONTAINER_IMPORTS: &[&str] = &["size", "get", "set", "prop", "prop_get", "viewers", "insert", "extract", "transfer", "smelt", "fuel", "max_stack"];
+pub const CONTAINER_IMPORTS: &[&str] = &["size", "get", "set", "prop", "prop_get", "viewers", "insert", "extract", "transfer", "smelt", "fuel", "max_stack", /* ---- sbwengine ---- 엔티티 상자 (v5/entinv.rs) */ "ent_make", "ent_open", "ent_size", "ent_get", "ent_set", "ent_viewers", "ent_close", "ent_spill", "ent_free", "ent_open_def", /* ---- sbwengine 6 ---- */ "ent_close_for", /* ---- rtmgaps ---- 칸 NBT 읽기·쓰기 */ "ent_get_item", "ent_set_item"];
 /// 모드마다 키-값 저장소 (묶음 `store`) — isrv 는 세계마다, 클라는 이 컴퓨터에서 모드마다 (v5/store.rs)
 pub const MOD_STORE: &str = "mc_store";
 pub const STORE_IMPORTS: &[&str] = &["get", "set", "del", "keys", "used", "quota"];
@@ -441,6 +462,8 @@ pub struct Reg {
     pub recipes: Vec<item::RecipeDef>,
     // ---- ctab ---- `mc_reg.creative_tab(json)` 으로 낸 탭 나누기 (없으면 모드마다 탭 하나 자동). 등록 해시에 안 넣는다 (보이기뿐)
     pub tabs: Vec<ctab::TabSpec>,
+    // ---- itemalias ---- `mc_reg.item_alias(json)` 로 낸 옛 이름 별칭. 등록 해시에 안 넣는다 (isrv 가 세계를 읽을 때만 쓴다)
+    pub aliases: Vec<item::AliasDef>,
 }
 
 /// 모드 하나가 등록할 수 있는 수 (블록·아이템 합)
@@ -521,6 +544,19 @@ impl Reg {
         }
         self.tabs.push(t);
         Ok(self.tabs.len() as i32 - 1)
+    }
+
+    // ---- itemalias ---- `mc_reg.item_alias(json)`: 옛 이름 별칭 하나. 돌려주는 값 = 이 모드 안 별칭 순번
+    pub fn add_item_alias(&mut self, mod_id: &str, json: &[u8]) -> Result<i32, String> {
+        if self.aliases.len() >= item::MAX_ALIASES {
+            return Err(format!("아이템 별칭이 {} 개를 넘는다", item::MAX_ALIASES));
+        }
+        let a = item::AliasDef::parse(mod_id, json)?;
+        if let Some(e) = item::alias_conflict(&self.aliases, &a) {
+            return Err(e);
+        }
+        self.aliases.push(a);
+        Ok(self.aliases.len() as i32 - 1)
     }
 
     pub fn item(&self, full: &str) -> Option<&item::ItemDef> {

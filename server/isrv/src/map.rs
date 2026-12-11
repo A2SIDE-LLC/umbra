@@ -761,6 +761,40 @@ pub fn on_created(srv: &Server, it: &Item) -> Option<i16> {
     }))
 }
 
+/// ---- fix12s-mob ---- 1.12 탐험 지도 (ady.h): aiw.a(amu, x, z, 크기 2, 추적, 무제한) 새 지도 + bev.a(aip, et, "+", 종류) Decorations 한 줄
+/// (+ 종류 c() 면 display.MapColor) + f("filled_map.<이름>") 번역 이름. `ty` = beu.a 번호 (8 대저택 · 9 해양 기념물), `color` = beu.a.d().
+/// 미확인: aiw.a(amu, aip) 의 생물군계 미리 그리기(renderBiomePreviewMap) 는 안 한다 — 지도 칸은 들고 다니며 그릴 때 채워진다
+pub fn explorer(srv: &Server, x: i32, z: i32, ty: u8, color: i32, name: &str) -> Item {
+    let dir = srv.level.dir.clone();
+    let dim = srv.world.dim as i8;
+    let id = with(&dir, |s| {
+        let id = new_id(s, &dir);
+        let mut m = MapData::new();
+        m.scale = 2;
+        m.center(x as f64, z as f64, 2);
+        m.dim = dim;
+        m.dirty = true;
+        s.maps.insert(id, m);
+        id
+    });
+    let mut it = Item::new(FILLED, 1, id);
+    let mut t = Compound::new();
+    let mut d = Compound::new();
+    d.set("type", Tag::Byte(ty as i8));
+    d.set("id", Tag::Str("+".into()));
+    d.set("x", Tag::Double(x as f64));
+    d.set("z", Tag::Double(z as f64));
+    d.set("rot", Tag::Double(180.0));
+    t.set("Decorations", Tag::List(10, vec![Tag::Compound(d)]));
+    let mut disp = Compound::new();
+    disp.set("MapColor", Tag::Int(color));
+    // aip.f(String) setTranslatableName: display.LocName
+    disp.set("LocName", Tag::Str(format!("filled_map.{}", name.to_ascii_lowercase())));
+    t.set("display", Tag::Compound(disp));
+    it.tag = Some(t);
+    it
+}
+
 #[cfg(test)]
 mod scale_tests {
     use super::*;

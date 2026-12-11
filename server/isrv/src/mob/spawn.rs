@@ -17,6 +17,8 @@ pub enum Type {
     Ambient,
     /// pt.d tz 오징어 (5, 물)
     Water,
+    /// ---- mob1165 ---- 1.16 aqo.e WATER_AMBIENT (20, 물 — 물고기). 1.16.5 서버에서만 돈다
+    WaterAmbient,
 }
 
 impl Type {
@@ -26,12 +28,23 @@ impl Type {
             Type::Creature => 10,
             Type::Ambient => 15,
             Type::Water => 5,
+            Type::WaterAmbient => 20,
         }
     }
 }
 
 /// 몹 분류 (pt 의 클래스: IMob / EntityAnimal / EntityAmbientCreature / EntityWaterMob). 골렘·주민은 어디에도 안 든다
 pub fn type_of(k: Kind) -> Option<Type> {
+    // ---- mob1165 ---- 1.16 몹은 aqe 등록 분류 그대로 (떠돌이 상인·라마는 동물 분류지만 정품은 MISC/CREATURE — m16::N16::cat)
+    if let Kind::M16(n) = k {
+        use super::m16::Cat;
+        return Some(match n.cat()? {
+            Cat::Monster => Type::Monster,
+            Cat::Creature => Type::Creature,
+            Cat::WaterCreature => Type::Water,
+            Cat::WaterAmbient => Type::WaterAmbient,
+        });
+    }
     Some(if k.animal() {
         Type::Creature
     } else if k == Kind::Bat {
@@ -108,6 +121,15 @@ pub fn apply_var(m: &mut Mob, var: u8) {
 /// 바이옴별 스폰 목록 (ady 생성자 + 바이옴 클래스가 지우고 더한 것). 돌연변이 바이옴(+128) 은 바탕 바이옴과 같다.
 /// None 은 이 서버에 아직 없는 몹 (토끼·마녀·말·오셀롯·버섯소·가스트 …) — 무게는 그대로 남겨 뽑기 확률을 정품과 같게 한다
 pub fn list(biome: u8, t: Type) -> Vec<Entry> {
+    let mut v = list18(biome, t);
+    // ---- mob1165 ---- 1.16.5 서버: 1.16 바이옴 표의 새 몹을 더함 (m16::add_spawns)
+    if crate::flat::on() {
+        super::m16::add_spawns(biome, t, &mut v);
+    }
+    v
+}
+
+fn list18(biome: u8, t: Type) -> Vec<Entry> {
     let b = if biome >= 128 { biome - 128 } else { biome };
     use Kind::*;
     match t {
@@ -132,7 +154,7 @@ pub fn list(biome: u8, t: Type) -> Vec<Entry> {
                 _ => {}
             }
             // ---- isrv12b ---- 1.12.2 동물 목록 (anh·anu·ano·aog·anr·anp·aod·anv)
-            if crate::ver::current() == crate::ver::SrvVer::V1_12_2 && !matches!(b, 8 | 9 | 14 | 15) {
+            if crate::ver::current().v19() && !matches!(b, 8 | 9 | 14 | 15) {
                 super::m12::creatures_1122(biome, &mut v);
             }
             v
@@ -147,6 +169,7 @@ pub fn list(biome: u8, t: Type) -> Vec<Entry> {
             8 | 9 | 14 | 15 => vec![],
             _ => vec![e(Some(Squid), 10, 4, 4)],
         },
+        Type::WaterAmbient => vec![],
         Type::Monster => {
             let mut v = match b {
                 14 | 15 => vec![],
@@ -165,7 +188,7 @@ pub fn list(biome: u8, t: Type) -> Vec<Entry> {
                 ],
             };
             // ---- isrv12 ----
-            if crate::ver::current() == crate::ver::SrvVer::V1_12_2 && !matches!(b, 8 | 9 | 14 | 15) {
+            if crate::ver::current().v19() && !matches!(b, 8 | 9 | 14 | 15) {
                 monsters_1122(b, &mut v);
             }
             match b {
@@ -270,6 +293,10 @@ fn list_at(hooks: &crate::dimgen::Hooks, nether: bool, gen: &dyn crate::gen::Chu
     if !nether && t == Type::Monster && gen.inside_hut(x, y, z) {
         return vec![e(Some(Kind::Witch), 1, 1, 1)];
     }
+    // ckj PillagerOutpostFeature.getSpecialEnemies: 약탈자 전초기지 안이면 약탈자 (1, 1~1)
+    if !nether && t == Type::Monster && gen.inside_outpost(x, y, z) {
+        return vec![e(Some(Kind::M16(super::m16::N16::Pillager)), 1, 1, 1)];
+    }
     list(biome, t)
 }
 
@@ -281,7 +308,7 @@ pub struct SpawnEnv {
 /// ps.bR getCanSpawnHere (몹별 덮어쓰기 포함)
 pub fn can_spawn_here(m: &mut Mob, c: &Ctx, env: &SpawnEnv) -> bool {
     let (x, y, z) = (floor(m.b.pos.x), floor(m.b.bb.min.y), floor(m.b.pos.z));
-    if let Some(v) = super::nether::can_spawn_here(m, c).or_else(|| super::more2::can_spawn_here(m, c)).or_else(|| super::more::can_spawn_here(m, c)).or_else(|| super::guardian::can_spawn_here(m, c)).or_else(|| super::m12::can_spawn_here(m, c)) {
+    if let Some(v) = super::nether::can_spawn_here(m, c).or_else(|| super::more2::can_spawn_here(m, c)).or_else(|| super::more::can_spawn_here(m, c)).or_else(|| super::guardian::can_spawn_here(m, c)).or_else(|| super::m12::can_spawn_here(m, c)).or_else(|| super::m16::can_spawn_here(m, c)) {
         return v;
     }
     match m.kind {
@@ -328,7 +355,7 @@ pub fn not_colliding(m: &Mob, c: &Ctx) -> bool {
         return false;
     }
     // tz.bS 물 몹(오징어)과 vt.bS 가디언은 엔티티 충돌만 본다 (블록·액체 무시)
-    if matches!(m.kind, Kind::Squid | Kind::Guardian) {
+    if matches!(m.kind, Kind::Squid | Kind::Guardian) || super::m16::ignore_liquid(m.kind) {
         return true;
     }
     let mut boxes = Vec::new();
@@ -404,6 +431,32 @@ pub(super) fn equip_armor(m: &mut Mob, cd: f32, difficulty: u8) {
     }
 }
 
+/// ps.b(ok) setEnchantmentBasedOnDifficulty (무기 0.25×cd, 갑옷 칸마다 0.5×cd)
+pub(super) fn enchant_equipment(m: &mut Mob, cd: f32) {
+    if let Some(ref mut weapon) = m.equipment[0] {
+        if m.rng.next_float() < 0.25 * cd {
+            let lvl = (5.0 + cd * m.rng.next_int_n(18) as f32) as i32;
+            if let Some(list) = crate::enchant::build_list(&mut m.rng, weapon, lvl) {
+                for (id, l) in list {
+                    crate::enchant::add(weapon, id, l);
+                }
+            }
+        }
+    }
+    for j in 0..4 {
+        if let Some(ref mut armor) = m.equipment[j + 1] {
+            if m.rng.next_float() < 0.5 * cd {
+                let lvl = (5.0 + cd * m.rng.next_int_n(18) as f32) as i32;
+                if let Some(list) = crate::enchant::build_list(&mut m.rng, armor, lvl) {
+                    for (id, l) in list {
+                        crate::enchant::add(armor, id, l);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// pu IEntityLivingData — 자연 스폰 한 무리(adt 의 세 무리 각각, 청크 생성 동물 한 무리)가 같이 쓰는 자료.
 /// 첫 몹이 만들고 다음 몹은 그대로 받는다
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -429,7 +482,7 @@ pub(crate) fn zombie_group(group: &mut Option<Group>, world_rng: &mut JRand) -> 
     if group.is_none() {
         let child = world_rng.next_float() < 0.05;
         // ---- isrv12 ---- 1.12 adt.a(ul, vq): GroupData(아기) 하나만 굴림 — 좀비 주민은 따로 된 종류(adu, 목록 항목)
-        let villager = crate::ver::current() != crate::ver::SrvVer::V1_12_2 && world_rng.next_float() < 0.05;
+        let villager = !crate::ver::current().v19() && world_rng.next_float() < 0.05;
         *group = Some(Group::Zombie { child, villager });
     }
     match group {
@@ -447,9 +500,11 @@ pub fn initial_spawn_group(m: &mut Mob, world_rng: &mut JRand, difficulty: u8, c
     };
     let nether_done = super::nether::initial_spawn(m, world_rng, difficulty, cd, group);
     let m2_done = super::more2::horse_initial_spawn(m, world_rng);
-    let m12_done = !nether_done && !m2_done && super::m12::initial_spawn(m, group);
+    let m12_done = !nether_done && !m2_done && super::m12::initial_spawn(m, cd, group);
+    // ---- mob1165 ----
+    let m16_done = !nether_done && !m2_done && !m12_done && super::m16::initial_spawn(m);
     match m.kind {
-        _ if nether_done || m2_done || m12_done => {}
+        _ if nether_done || m2_done || m12_done || m16_done => {}
         Kind::Rabbit => {
             let g = follow_gauss(m);
             m.attrs.follow *= 1.0 + g;
@@ -471,9 +526,14 @@ pub fn initial_spawn_group(m: &mut Mob, world_rng: &mut JRand, difficulty: u8, c
         Kind::Villager => {
             let g = follow_gauss(m);
             m.attrs.follow *= 1.0 + g;
-            super::more::set_profession(m, world_rng.next_int_n(5));
+            // ---- fix12s-mob ---- 1.12 ady.a(ua,vs,true): g(l.r.nextInt(6)) (nitwit 포함) → dw() → dx() 거래 처음 굴림
+            let v19 = crate::ver::current().v19();
+            super::more::set_profession(m, world_rng.next_int_n(if v19 { 6 } else { 5 }));
             // wi.cv: 농부 어른이면 rf
             super::villager::additional_tasks(m);
+            if v19 {
+                crate::trade::roll_at_spawn(m);
+            }
         }
         Kind::Slime | Kind::LavaSlime => {
             let mut i = m.rng.next_int_n(3);
@@ -513,6 +573,7 @@ pub fn initial_spawn_group(m: &mut Mob, world_rng: &mut JRand, difficulty: u8, c
                 let i = m.rng.next_int_n(3);
                 m.equipment[0] = Some(crate::proto::Item::new(if i == 0 { 267 } else { 256 }, 1, 0));
             }
+            enchant_equipment(m, cd);
             // 할로윈 호박은 날짜 의존 — 생략
             let add = m.rng.next_double() * 0.05f32 as f64;
             let mut follow = m.attrs.follow + add;
@@ -536,6 +597,7 @@ pub fn initial_spawn_group(m: &mut Mob, world_rng: &mut JRand, difficulty: u8, c
             m.attrs.follow *= 1.0 + g;
             equip_armor(m, cd, difficulty);
             m.equipment[0] = Some(crate::proto::Item::new(261, 1, 0));
+            enchant_equipment(m, cd);
             m.can_pick_up = m.rng.next_float() < 0.55 * cd;
         }
         Kind::Spider => {
@@ -626,6 +688,8 @@ pub fn on_initial_spawn(srv: &mut Server, m: &mut Mob) {
     let mut wr = JRand::new(srv.mobs.rng().next_long());
     initial_spawn(m, &mut wr, difficulty, cd);
     super::more2::after_initial_spawn(srv, m);
+    // ---- raid1165 ---- bdr/bhc finalizeSpawn: 순찰 대장 6%·canJoinRaid
+    super::raid::initial_spawn(m, false, super::raid::in_event());
 }
 
 /// ---- isrv12 ---- 그 자리 getAdditionalDifficulty (amu.D(et).b())
@@ -656,6 +720,9 @@ pub fn tick_spawning(srv: &mut Server) {
             (srv.props.spawn_monsters, srv.props.spawn_animals)
         };
         natural(srv, &ents, hostile, peaceful, animals);
+        // ---- mob1165 ---- ServerChunkCache.tickChunks → tickCustomSpawners: chu 팬텀 · bfq 떠돌이 상인 (1.16.5 서버만)
+        super::m16::phantom_spawner(srv, hostile);
+        super::trader_spawn::tick(srv);
     }
     chunk_animals(srv);
     spawners(srv);
@@ -706,11 +773,13 @@ fn natural(srv: &mut Server, ents: &[super::Ent], hostile: bool, peaceful: bool,
     let mut all: Vec<super::Ent> = ents.to_vec();
     // adm.a(x,y,z,24) 의 플레이어만 — 새로 만든 몹은 플레이어가 아니므로 이 틱 동안 바뀌지 않는다
     let players: Vec<DVec3> = ents.iter().filter(|e| e.player && e.alive).map(|e| e.pos).collect();
-    for t in [Type::Monster, Type::Creature, Type::Ambient, Type::Water] {
+    for t in [Type::Monster, Type::Creature, Type::Ambient, Type::Water, Type::WaterAmbient] {
         let ok = match t {
             Type::Monster => hostile,
             Type::Creature => peaceful && animals,
             Type::Ambient | Type::Water => peaceful,
+            // ---- mob1165 ---- 1.16.5 서버에서만
+            Type::WaterAmbient => peaceful && crate::flat::on(),
         };
         if !ok {
             continue;
@@ -763,7 +832,7 @@ fn natural(srv: &mut Server, ents: &[super::Ent], hostile: bool, peaceful: bool,
                     let en = entry.unwrap();
                     // adm.a(pt, ady.c, cj) canCreatureTypeSpawnHere: 그 자리 바이옴 목록에 들어 있어야
                     let here = list_at(&hooks, nether, &*srv.world.gen, &c, biome, t, px, py, pz);
-                    if !here.iter().any(|h| h.kind == en.kind && h.var == en.var && h.weight == en.weight && h.min == en.min && h.max == en.max) || !can_spawn_at_as(&c, px, py, pz, matches!(en.kind, Some(Kind::Squid | Kind::Guardian))) {
+                    if !here.iter().any(|h| h.kind == en.kind && h.var == en.var && h.weight == en.weight && h.min == en.min && h.max == en.max) || !can_spawn_at_as(&c, px, py, pz, matches!(en.kind, Some(Kind::Squid | Kind::Guardian)) || en.kind.is_some_and(super::m16::in_water_spawn)) {
                         continue;
                     }
                     let Some(kind) = en.kind else { continue };

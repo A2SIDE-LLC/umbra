@@ -35,8 +35,14 @@ pub struct Settings {
     pub use_mineshafts: bool,
     pub use_temples: bool,
     pub use_monuments: bool,
+    /// ---- fix12s-struct ---- 1.11+ useMansions (삼림 대저택)
+    pub use_mansions: bool,
     /// isrv 버전 사슬: 1.7.10 세계 (설정 JSON 에는 없음 — `Generator::new_ver` 가 켠다). 1.7 aia 장식기와 순서가 다른 곳을 가른다.
     pub legacy17: bool,
+    /// ---- fix12s-struct ---- 1.12.2 세계 (이글루·화석·삼림 대저택)
+    pub v112: bool,
+    /// ---- fix12s-struct ---- 세계 시드 (장식 때만 채움 — 화석 Chunk.getRandomWithSeed)
+    pub seed: i64,
     pub use_ravines: bool,
     pub use_water_lakes: bool,
     pub water_lake_chance: i32,
@@ -89,7 +95,10 @@ impl Default for Settings {
             use_mineshafts: true,
             use_temples: true,
             use_monuments: true,
+            use_mansions: true,
             legacy17: false,
+            v112: false,
+            seed: 0,
             use_ravines: true,
             use_water_lakes: true,
             water_lake_chance: 4,
@@ -207,6 +216,7 @@ impl Settings {
                 "useMineShafts" => st.use_mineshafts = b(st.use_mineshafts),
                 "useTemples" => st.use_temples = b(st.use_temples),
                 "useMonuments" => st.use_monuments = b(st.use_monuments),
+                "useMansions" => st.use_mansions = b(st.use_mansions),
                 "useRavines" => st.use_ravines = b(st.use_ravines),
                 "useWaterLakes" => st.use_water_lakes = b(st.use_water_lakes),
                 "waterLakeChance" => st.water_lake_chance = i(st.water_lake_chance),

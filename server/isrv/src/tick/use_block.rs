@@ -37,13 +37,22 @@ pub(super) fn activate(srv: &mut Server, i: usize, x: i32, y: i32, z: i32) -> bo
             }
             set_block(srv, lx, ly, lz, lower ^ 4);
             let mut fx = Out::id(0x28);
-            fx.i32(if lower & 4 == 0 { 1003 } else { 1006 }).pos(lx, ly, lz).i32(0).bool(false);
+            fx.i32(crate::v1122::wire::door_fx_id(id, lower & 4 == 0, crate::v1122::combat::on(srv)))
+                .pos(lx, ly, lz)
+                .i32(0)
+                .bool(false);
             srv.broadcast_except(i, &fx);
             true
         }
         // 나무 다락문·울타리 문: bit 4 / 레버: bit 8
         96 | 107 | 183..=187 => {
             set_block(srv, x, y, z, state ^ 4);
+            let mut fx = Out::id(0x28);
+            fx.i32(crate::v1122::wire::door_fx_id(id, state & 4 == 0, crate::v1122::combat::on(srv)))
+                .pos(x, y, z)
+                .i32(0)
+                .bool(false);
+            srv.broadcast_except(i, &fx);
             true
         }
         69 => {
@@ -56,15 +65,21 @@ pub(super) fn activate(srv: &mut Server, i: usize, x: i32, y: i32, z: i32) -> bo
             let delay = (state >> 2) & 3;
             let meta = (state & 3) | (((delay + 1) & 3) << 2);
             set_block(srv, x, y, z, ((state >> 4) << 4) | meta);
-            let mut o = Out::id(0x29);
-            o.string("random.click").i32((x * 8) as i32).i32((y * 8) as i32).i32((z * 8) as i32).f32(0.3).u8((0.5 * 63.0) as u8);
-            srv.broadcast(o);
+            // ---- rest165 ---- 1.16 bzi.a(RepeaterBlock.use): setBlock(DELAY 돌림) 뿐 — 소리 없음 (정품 1.16.5 클라 기록 J6 에도 없음).
+            // 1.8·1.12 는 예전 그대로 둔다 (1.8 ajf.a 도 소리가 없어 보이나 이 레인 범위 밖 — 미확인)
+            if !crate::flat::on() {
+                let mut o = Out::id(0x29);
+                o.string("random.click").i32((x * 8) as i32).i32((y * 8) as i32).i32((z * 8) as i32).f32(0.3).u8((0.5 * 63.0) as u8);
+                srv.broadcast(o);
+            }
             true
         }
         // 비교기: 비교/빼기 모드 (afx.a)
         149 | 150 => crate::redstone_diode::comparator_activate(srv, x, y, z),
         // 음 블록: 음 +1 (aii.a)
         25 => crate::noteblock::activate(srv, x, y, z),
+        // ---- engfix ---- TNT (ake.a onBlockActivated): 부싯돌·화염구면 그 플레이어가 점화자. 아니면 거짓 → 놓기로
+        46 => crate::tnt::activate(srv, i, x, y, z),
         77 | 143 => {
             if state & 8 == 0 {
                 set_block(srv, x, y, z, state | 8);
@@ -77,8 +92,12 @@ pub(super) fn activate(srv: &mut Server, i: usize, x: i32, y: i32, z: i32) -> bo
         54 | 146 | 58 | 61 | 62 | 116 | 117 | 130 | 138 | 145 | 154 | 23 | 158 => crate::container::open_block(srv, i, x, y, z) || true,
         // ---- isrv12 ---- 셜커 상자 (atr.a)
         b12::SHULKER_FIRST..=b12::SHULKER_LAST => crate::container::open_block(srv, i, x, y, z) || true,
+        // ---- isflat ---- 1.16.5 모드 작업 블록 (용광로·훈연기·석재 절단기·대장장이 작업대 — flat::work)
+        n if n >= crate::flat::EXT_FIRST && crate::flat::row(n).is_some() => crate::flat::work::activate(srv, i, x, y, z),
         // 커맨드 블록: 정품은 크리에이티브면 창을 연다 (우리는 타일 갱신만)
         137 | 210 | 211 => crate::commandblock::activate(srv, i, x, y, z),
+        // ---- fix12s-struct ---- 1.12 구조물 블록 (aul.a)
+        crate::v1122::structblock::BLOCK if crate::v1122::blocks::on() => crate::v1122::structblock::activate(srv, i, x, y, z),
         // 주크박스 (ahq.a) · 가마솥 (afr.a) · 화분 (agx.a) — clickable.rs. 거짓이면 아이템 쓰기·놓기로 이어진다
         84 => crate::clickable::jukebox(srv, x, y, z),
         118 => crate::clickable::cauldron(srv, i, x, y, z),
@@ -114,7 +133,7 @@ pub fn place(srv: &mut Server, i: usize, x: i32, y: i32, z: i32, face: u8, cur: 
     let limit = srv.props.build_limit;
     if !(y < limit - 1 || (face != 1 && y < limit)) {
         let mut o = Out::id(0x02);
-        o.string(&format!("{{\"translate\":\"build.tooHigh\",\"with\":[\"{limit}\"],\"color\":\"red\"}}")).u8(0);
+        o.string(&format!("{{\"translate\":\"build.tooHigh\",\"with\":[\"{limit}\"],\"color\":\"red\"}}")).u8(1); // ---- iscmd2 ---- S02(eu) 위치 1
         srv.players[i].conn.send(o);
         resend(srv);
         return;
@@ -172,7 +191,7 @@ pub fn place(srv: &mut Server, i: usize, x: i32, y: i32, z: i32, face: u8, cur: 
         resend(srv);
         return;
     }
-    if crate::vehicle::use_on_block(srv, i, &held, x, y, z) || crate::lead::use_on_block(srv, i, &held, x, y, z) || crate::hanging::use_item_on_block(srv, i, &held, x, y, z, face) || crate::armorstand::use_item_on_block(srv, i, &held, x, y, z, face) || crate::clickable::record_on_block(srv, i, &held, x, y, z) || crate::items::use_on_block(srv, i, &held, x, y, z, face) {
+    if crate::vehicle::use_on_block(srv, i, &held, x, y, z) || crate::lead::use_on_block(srv, i, &held, x, y, z) || crate::hanging::use_item_on_block(srv, i, &held, x, y, z, face) || crate::armorstand::use_item_on_block(srv, i, &held, x, y, z, face) || crate::clickable::record_on_block(srv, i, &held, x, y, z) || crate::flat::use16::item_on_block(srv, i, &held, (x, y, z)) || crate::items::use_on_block(srv, i, &held, x, y, z, face) {
         resend(srv);
         return;
     }
@@ -259,6 +278,11 @@ pub fn place(srv: &mut Server, i: usize, x: i32, y: i32, z: i32, face: u8, cur: 
             return;
         }
     }
+    // ---- blk1165 ---- 1.16 새 식물: BlockItem.canPlace → canSurvive (flat::survive16)
+    if crate::flat::on() && !crate::flat::survive16::can_place(srv, (px, py, pz), state) {
+        resend(srv);
+        return;
+    }
     if let Some((dx, dy, dz, _)) = pl.extra {
         let t = srv.world.get(px + dx, py + dy, pz + dz);
         if !block::replaceable(t >> 4) || !(0..256).contains(&(py + dy)) {
@@ -284,7 +308,13 @@ pub fn place(srv: &mut Server, i: usize, x: i32, y: i32, z: i32, face: u8, cur: 
             return;
         }
     }
+    if state == ((19 << 4) | 1) && srv.world.dim == -1 && crate::v1122::blocks::on() {
+        state = 19 << 4;
+        crate::v1122::block_tick::emit_sizzle(srv, px as f64 + 0.5, py as f64 + 0.5, pz as f64 + 0.5, 0.5, 0.5, 0.5, 8);
+    }
     set_block(srv, px, py, pz, state);
+    // ---- isflat ---- 1.16 새 아이템: 정품 getStateForPlacement 속성 규칙·벽 변형·물 잠김·문 위 칸
+    crate::flat::place::after(srv, i, held.id, (px, py, pz), state, there, face, cur);
     // ---- mods v5 3단계 ---- afh.a(adm, cj, alz, pr, zx) onBlockPlacedBy
     if state >> 4 >= crate::v5::block::BLOCK_FIRST {
         let eid = srv.players[i].eid;
@@ -300,12 +330,38 @@ pub fn place(srv: &mut Server, i: usize, x: i32, y: i32, z: i32, face: u8, cur: 
     crate::container::on_placed(srv, i, px, py, pz, &held);
     // ---- isrv12b ---- ItemBlock.a(…) 놓기 성공 → m.? placed_block
     crate::v1122::advance::placed(srv, i, state >> 4);
+    // ---- isrv12b ---- aip.a(…) onItemUse 성공(SUCCESS) → ☃.b(qs.b(this.e)) stat.useItem (1.12.2 는 블록 아이템도 센다, 창작도)
+    if crate::v1122::item::on() {
+        if let Some(r) = crate::block::item(held.id as i32) {
+            if !r.name.is_empty() {
+                srv.add_stat(i, &format!("stat.useItem.minecraft.{}", r.name), 1);
+            }
+        }
+    }
     // ---- isrv12b ---- apo.a(…, vp, aip) onBlockPlacedBy (1.12.2 명령 블록)
     if crate::v1122::blocks::on() && crate::commandblock::is_cb(state >> 4) {
         let p = crate::redstone_power::is_block_powered(srv, px, py, pz);
         crate::commandblock::placed12(srv, px, py, pz, &held, p);
     }
+    // ---- fix12s-struct ---- aul.a onBlockPlacedBy (1.12 구조물 블록 타일 + author)
+    if crate::v1122::blocks::on() && state >> 4 == crate::v1122::structblock::BLOCK {
+        crate::v1122::structblock::placed(srv, i, px, py, pz);
+    }
     crate::mob::wither::skull_placed(srv, i, px, py, pz, &held);
+    // ---- fin1165 ---- 현수막 타일 (alj TileEntityBanner.a(zx): Base = 아이템 손상값, 무늬 = BlockEntityTag.Patterns)
+    if held.id == 425 && matches!(srv.world.get(px, py, pz) >> 4, 176 | 177) {
+        let mut c = crate::nbt::Compound::new();
+        c.set("id", crate::nbt::Tag::Str("Banner".into()));
+        c.set("x", crate::nbt::Tag::Int(px));
+        c.set("y", crate::nbt::Tag::Int(py));
+        c.set("z", crate::nbt::Tag::Int(pz));
+        let bet = held.tag.as_ref().and_then(|t| t.compound("BlockEntityTag"));
+        c.set("Base", crate::nbt::Tag::Int(bet.and_then(|b| b.get("Base").and_then(|t| t.int())).map(|v| v as i32).unwrap_or(held.damage as i32 & 15)));
+        if let Some(pats) = bet.and_then(|b| b.get("Patterns")).cloned() {
+            c.set("Patterns", pats);
+        }
+        crate::tile::put_nbt(srv, px, py, pz, c);
+    }
     // ---- mods v6 서버 ---- BLOCK_PLACE POST
     if crate::v5::event::wants(srv, crate::v5::event::kind::BLOCK_PLACE, crate::v5::event::POST) {
         let eid = srv.players[i].eid;
@@ -331,12 +387,17 @@ pub fn place(srv: &mut Server, i: usize, x: i32, y: i32, z: i32, face: u8, cur: 
             if (door_r && !door_l) || left_solid > right_solid {
                 e |= 1;
             }
+            if crate::flat::on() {
+                e = (e & !1) | (crate::flat::place::hinge_old(srv, (px, py, pz), srv.players[i].yaw, face, cur, state >> 4) == "right") as u16;
+            }
         }
         set_block(srv, px + dx, py + dy, pz + dz, e);
     }
     if matches!(state >> 4, 63 | 68) {
         crate::tile::open_sign(srv, i, px, py, pz);
     }
+    // ---- fin1165 ---- 옛 번호 블록 아이템도 놓인 1.16 블록 이름 = 정품 BlockItem 의 블록 (색 침대·나무·머리·금 간 모루·돌 반 블록·화분 …)
+    crate::flat::place::after_old(srv, i, held.id, held.damage, (px, py, pz), pl.extra.map(|(dx, dy, dz, _)| (px + dx, py + dy, pz + dz)));
     // 놓는 소리 (정품 yo.java:38 ItemBlock.onItemUse → adm.a(x+.5,y+.5,z+.5, H.b(), (H.d()+1)/2, H.e()*0.8)
     // → lb.java:29 WorldManager: 놓은 사람 포함 16칸(음량>1 이면 16×음량) 안 모두에게 S29).
     // 정품 클라의 RenderGlobal.playSound(bfr.java:1964)는 비어 있어 놓은 사람도 서버 S29 로만 듣는다 (cmp1030 S4).

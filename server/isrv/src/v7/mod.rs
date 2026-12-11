@@ -23,7 +23,7 @@ pub const ABI_V7: u32 = 7;
 
 /// 서버 몸 import 모듈
 pub const MOD_SRV_BODY: &str = "mc_srv_body";
-pub const SRV_BODY_IMPORTS: &[&str] = &["set_pos", "set_physics", "mount", "dismount", "rider", "seat", "input", "overlap", "push", "blocked", "budget_left_us", "sound"];
+pub const SRV_BODY_IMPORTS: &[&str] = &["set_pos", "set_physics", "mount", "dismount", "rider", "vehicle", "seat", "input", "overlap", "push", "blocked", "budget_left_us", "sound"];
 /// 클라 소리 import 모듈
 pub const MOD_SOUND: &str = "mc_sound";
 pub const SOUND_IMPORTS: &[&str] = &["play", "loop_start", "loop_set", "loop_stop", "register"];

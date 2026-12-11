@@ -32,13 +32,17 @@ impl Server {
 
     pub fn chat(&self, i: usize, msg: &str) {
         let mut o = Out::id(0x02);
-        o.string(&proto::chat_json(msg)).i8(0);
+        // ---- iscmd2 ---- addChatMessage = 시스템(1)
+        o.string(&proto::chat_json(msg)).i8(1);
         self.players[i].conn.send(o);
     }
 
     pub fn chat_all_json(&self, json: &str) {
         let mut o = Out::id(0x02);
-        o.string(json).i8(0);
+        // ---- iscmd2 ---- 1.8 lx.a(eu, boolean) sendChatMsgImpl: 플레이어 말(lm 채팅, false)만 0, lx.a(eu) sendChatMsg(/say·/me·들어옴·죽음·업적)는 1.
+        // 1.12 PlayerList 도 같다 (SYSTEM/CHAT, 난독 이름 미확인). 정품 1.8.9·1.12.2 서버 봇 대조 (/say·/me 위치 1)
+        let player_chat = json.starts_with(r#"{"translate":"chat.type.text""#);
+        o.string(json).i8(if player_chat { 0 } else { 1 });
         self.broadcast_all(o);
     }
 
@@ -94,7 +98,7 @@ impl Server {
     /// 칸 하나를 이 플레이어에게 다시 알려 줌 (거절된 부수기/놓기 되돌리기)
     pub fn send_block(&self, i: usize, x: i32, y: i32, z: i32) {
         let mut o = Out::id(0x23);
-        o.pos(x, y, z).varint(self.world.get(x, y, z) as i32);
+        o.pos(x, y, z).varint(self.world.wire_state(x, y, z));
         self.players[i].conn.send(o);
     }
 }

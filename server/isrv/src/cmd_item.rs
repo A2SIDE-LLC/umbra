@@ -31,6 +31,24 @@ pub const EFFECTS: &[(i32, &str, &str)] = &[
     (23, "saturation", "Saturation"),
 ];
 
+/// ---- iscmd (audit712 #19) ---- 1.9~1.12 uz 등록에 생긴 효과 (1.12.2 uz.java:191~ — glowing·levitation·luck·unluck). 1.12 이상 서버만
+pub const EFFECTS_112: &[(i32, &str, &str)] = &[(24, "glowing", "Glowing"), (25, "levitation", "Levitation"), (26, "luck", "Luck"), (27, "unluck", "Bad Luck")];
+
+/// 이 서버 버전의 효과 표
+pub fn effects() -> Vec<(i32, &'static str, &'static str)> {
+    let mut v = EFFECTS.to_vec();
+    if crate::ver::current() >= crate::ver::SrvVer::V1_12_2 {
+        v.extend_from_slice(EFFECTS_112);
+    }
+    if crate::ver::current() >= crate::ver::SrvVer::V1_16_5 {
+        v.extend_from_slice(EFFECTS_116);
+    }
+    v
+}
+
+/// ---- iscmd2 ---- 1.13~1.16 효과 (apw MobEffects 등록 28~32). 효과 목록·클라 표시까지만 — 느린 낙하·돌고래 헤엄·전달체·흉조 습격·마을 영웅 동작은 미확인(isrv 에 없음)
+pub const EFFECTS_116: &[(i32, &str, &str)] = &[(28, "slow_falling", "Slow Falling"), (29, "conduit_power", "Conduit Power"), (30, "dolphins_grace", "Dolphin's Grace"), (31, "bad_omen", "Bad Omen"), (32, "hero_of_the_village", "Hero of the Village")];
+
 /// 정품 aci(Enchantment) 이름 (1.8.9)
 pub const ENCHANTS: &[(i16, &str, &str)] = &[
     (0, "protection", "Protection"),
@@ -62,6 +80,10 @@ pub const ENCHANTS: &[(i16, &str, &str)] = &[
 
 /// i.f(m, String) getItemByText: jy(이름공간 소문자) 로 minecraft: 표에서
 fn item_row(v: &str) -> Option<&'static crate::block::ItemRow> {
+    // Item.getByNameOrId: 숫자면 번호 (정품 1.8 i.f 그대로)
+    if let Ok(n) = v.parse::<i32>() {
+        return crate::block::item(n);
+    }
     let r = crate::cmd_tr::res_loc(v);
     match r.strip_prefix("minecraft:") {
         Some(n) => crate::block::item_by_name(n),
@@ -81,6 +103,13 @@ pub fn command(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&
         "replaceitem" => replaceitem(srv, me, src, args),
         "locate" => locate(srv, src, args),
         "advancement" => crate::v1122::advance::command(srv, me, src, args),
+        "recipe" => crate::v1122::recipe::command(srv, me, src, args),
+        "function" => crate::v1122::function::command(srv, me, src, args),
+        "reload" => crate::v1122::function::reload_command(srv, args),
+        // ---- isdpack ---- 1.13+ /datapack (임시 — iscmd 디스패처가 붙으면 그쪽으로)
+        "datapack" => crate::datapack::command(srv, me, args),
+        "stopsound" => crate::v1122::sound::stopsound(srv, me, src, args),
+        "teleport" => crate::cmd::teleport(srv, me, src, args),
         _ => return None,
     })
 }
@@ -92,15 +121,24 @@ const POTION_KEYS: [&str; 23] = [
     "potion.nightVision", "potion.hunger", "potion.weakness", "potion.poison", "potion.wither", "potion.healthBoost", "potion.absorption", "potion.saturation",
 ];
 
-pub fn potion_key(id: i32) -> &'static str {
-    POTION_KEYS.get((id - 1) as usize).copied().unwrap_or("")
+pub fn potion_key(id: i32) -> String {
+    // ---- iscmd2 ---- 1.9 부터 uz(Potion) 생성자 이름이 "effect.…" (1.12.2 uz.java: c("effect.harm") 꼴) · 24~27 glowing·levitation·luck·unluck
+    if crate::ver::current() >= crate::ver::SrvVer::V1_12_2 {
+        const MORE: [&str; 4] = ["effect.glowing", "effect.levitation", "effect.luck", "effect.unluck"];
+        return match id {
+            1..=23 => POTION_KEYS[(id - 1) as usize].replacen("potion.", "effect.", 1),
+            24..=27 => MORE[(id - 24) as usize].to_string(),
+            _ => String::new(),
+        };
+    }
+    POTION_KEYS.get((id - 1) as usize).copied().unwrap_or("").to_string()
 }
 
 /// pe.b(String): jy 로 읽어 (이름공간 소문자·경로 그대로) minecraft:<이름> 표에서
 fn potion_by_name(v: &str) -> Option<i32> {
     let r = crate::cmd_tr::res_loc(v);
     let path = r.strip_prefix("minecraft:")?;
-    EFFECTS.iter().find(|e| e.1 == path).map(|e| e.0)
+    effects().iter().find(|e| e.1 == path).map(|e| e.0)
 }
 
 /// z CommandEffect.a(m, String[])
@@ -145,7 +183,7 @@ fn effect(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&str])
             None => return vec![e],
         },
     };
-    if !EFFECTS.iter().any(|e| e.0 == id) {
+    if !effects().iter().any(|e| e.0 == id) {
         return vec![tr::err("commands.effect.notFound", &[tr::s(id)])];
     }
     // pe.b() isInstant: 즉시 치유·피해
@@ -169,7 +207,7 @@ fn effect(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&str])
         None => 0,
     };
     let particles = !a.get(4).is_some_and(|s| s.eq_ignore_ascii_case("true"));
-    let key = potion_key(id);
+    let key = &potion_key(id);
     if seconds > 0 {
         let e = crate::potion::Effect { id, amp, dur, ambient: false, particles };
         match t {
@@ -220,8 +258,9 @@ fn enchant(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&str]
     if a.len() < 2 {
         return vec![tr::usage("commands.enchant.usage")];
     }
-    let Ok(t) = crate::cmd_sel::one_player(srv, me, src, a[0]) else {
-        return vec![tr::player_not_found()];
+    let t = match crate::cmd_sel::one_player(srv, me, src, a[0]) {
+        Ok(t) => t,
+        Err(e) => return vec![e],
     };
     // 정품 ab.java: ☃.a(n.a.d, 0)
     crate::cmd::set_count(srv, 2, 0);
@@ -239,7 +278,9 @@ fn enchant(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&str]
         return vec![tr::err("commands.enchant.notFound", &[tr::s(id)])];
     };
     let id = id as i16;
-    if !e.table.contains(&it.id) {
+    // ---- iscmd ---- 정품 ab(1.8)·cd(1.12): aci.a(zx)/alk.a(aip) canApply = 모루 쪽 표 (보물·저주도 안 거른다 — cd.java:44).
+    // 예전엔 인챈트 테이블 표(acj.a)를 봐서 칼에 날카로움 외 도끼 등 canApply 덮어쓰기가 빠졌다
+    if !e.anvil.contains(&it.id) {
         return vec![tr::err("commands.enchant.cantEnchant", &[])];
     }
     let lvl = match a.get(2) {
@@ -269,8 +310,9 @@ fn give(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&str]) -
     if a.len() < 2 {
         return vec![crate::cmd_tr::usage("commands.give.usage")];
     }
-    let Ok(t) = crate::cmd_sel::one_player(srv, me, src, a[0]) else {
-        return vec![crate::cmd_tr::player_not_found()];
+    let t = match crate::cmd_sel::one_player(srv, me, src, a[0]) {
+        Ok(t) => t,
+        Err(e) => return vec![e],
     };
     // i.f(m, String): jy 이름으로만 (zw.e.a(jy) — 1.8 은 숫자 id 를 받지 않는다)
     let Some(row) = item_row(a[1]) else { return vec![crate::cmd_tr::item_not_found(a[1])] };
@@ -361,31 +403,66 @@ fn locate(srv: &mut Server, src: (f64, f64, f64), a: &[&str]) -> Vec<String> {
     }
     let name = a[0];
     let (x, y, z) = (src.0.floor() as i32, src.1.floor() as i32, src.2.floor() as i32);
+    // ---- wg1165 ---- 1.16.5 xk CommandLocate: 거리 = afm.d(sqrt(dx²+dz²)), 성공은 보낸 사람에게만 (sendSuccess false)
+    if srv.props.ver == crate::ver::SrvVer::V1_16_5 {
+        let key = name.to_ascii_lowercase();
+        return match srv.world.gen.locate116(&key, x, z) {
+            Some((lx, lz)) => {
+                let (dx, dz) = ((lx - x) as f32, (lz - z) as f32);
+                let dist = (dx * dx + dz * dz).sqrt().floor() as i32;
+                let coords = serde_json::json!({
+                    "translate": "chat.square_brackets",
+                    "with": [crate::cmd_tr::tr("chat.coordinates", &[crate::cmd_tr::s(lx), crate::cmd_tr::s("~"), crate::cmd_tr::s(lz)])],
+                    "color": "green",
+                    "clickEvent": { "action": "suggest_command", "value": format!("/tp @s {lx} ~ {lz}") },
+                    "hoverEvent": { "action": "show_text", "contents": crate::cmd_tr::tr("chat.coordinates.tooltip", &[]) },
+                });
+                vec![crate::cmd_tr::direct(crate::cmd_tr::tr("commands.locate.success", &[crate::cmd_tr::s(name), coords, crate::cmd_tr::s(dist)]))]
+            }
+            None => vec![crate::cmd_tr::err("commands.locate.failed", &[])],
+        };
+    }
+    // ---- iscmd ---- 1.12.2 cr: amu.a(이름, bn.c(), false) — 그 세계 생성기가 이름을 안다 (겉세계 aym·네더 ayt·엔드 ayv).
+    // Mansion·EndCity 는 isrv 생성기가 짓지 않아 늘 failure (정품은 찾는다 — 미구현)
     let found = match name {
         "Stronghold" if srv.world.dim == 0 => srv.world.gen.stronghold(x, y, z),
+        "Village" | "Temple" | "Monument" | "Mineshaft" if srv.world.dim == 0 => srv.world.gen.locate12(name, x, z),
+        "Fortress" if srv.world.dim == -1 => srv.world.gen.locate12(name, x, z),
+        // ---- fix12s-struct ---- 겉세계 bcc Mansion · 엔드 bbh EndCity (aym·ayv 가 그 이름만 안다)
+        "Mansion" if srv.world.dim == 0 => srv.world.gen.locate12_mut(name, x, z),
+        "EndCity" if srv.world.dim == 1 => srv.world.gen.locate12_mut(name, x, z),
         _ => None,
     };
     match found {
-        Some((sx, _, sz)) => vec![crate::cmd_tr::ok("commands.locate.success", &[crate::cmd_tr::s(name), crate::cmd_tr::s(&sx.to_string()), crate::cmd_tr::s(&sz.to_string())])],
+        // cr: bn.a(new hp("commands.locate.success", 이름, x, z)) — notifyOperators 가 아니라 보낸 사람에게 직접
+        Some((sx, _, sz)) => vec![crate::cmd_tr::direct(crate::cmd_tr::tr("commands.locate.success", &[crate::cmd_tr::s(name), crate::cmd_tr::s(sx), crate::cmd_tr::s(sz)]))],
         None => vec![crate::cmd_tr::err("commands.locate.failure", &[crate::cmd_tr::s(name)])],
     }
 }
 
-fn summon(srv: &mut Server, _me: Option<usize>, src: (f64, f64, f64), a: &[&str]) -> Vec<String> {
+pub(crate) fn summon(srv: &mut Server, _me: Option<usize>, src: (f64, f64, f64), a: &[&str]) -> Vec<String> {
     if a.is_empty() {
         return vec![crate::cmd_tr::usage("commands.summon.usage")];
     }
     // ---- isrv12 ---- 1.12.2 등록 이름(vi, `minecraft:소문자`) → 1.8.9 저장 이름 + 갈라진 종류 (v1122/names.rs).
     // 모드 몹(`모드id:이름`)은 그대로 v5 로. 1.12 에 없는 이름·옛 이름은 summon.failed
-    let v12 = srv.props.ver == crate::ver::SrvVer::V1_12_2;
+    let v12 = srv.props.ver >= crate::ver::SrvVer::V1_12_2;
     let mut extra12 = None;
-    let name: &str = if v12 {
+    // ---- iscmd2 ---- audit712 #36: 1.12 등록표(vi)에 있는데 isrv 1.8 저장 이름이 없는 것 — v1122 구름·송곳니 몸통으로 만든다
+    let short12 = a[0].to_ascii_lowercase();
+    let short12 = short12.strip_prefix("minecraft:").unwrap_or(&short12).to_string();
+    let only12 = v12 && crate::v1122::names::MISSING.contains(&short12.as_str());
+    let name: &str = if only12 {
+        "isrv:only12"
+    } else if v12 {
         match crate::v1122::names::entity(a[0]) {
             Some((old, extra)) => {
                 extra12 = extra;
                 old
             }
             None if a[0].contains(':') && !a[0].to_ascii_lowercase().starts_with("minecraft:") => a[0],
+            // ---- mob1165 ---- 1.16.5 서버의 1.13~1.16 몹 (mob/m16.rs)
+            None if crate::flat::on() && crate::mob::m16::by_name(&a[0].to_ascii_lowercase()).is_some() => crate::mob::m16::by_name(&a[0].to_ascii_lowercase()).map(|n| n.save_id()).unwrap_or(""),
             None => return vec![crate::cmd_tr::err("commands.summon.failed", &[])],
         }
     } else {
@@ -414,6 +491,25 @@ fn summon(srv: &mut Server, _me: Option<usize>, src: (f64, f64, f64), a: &[&str]
     if !(0.0..256.0).contains(&y) || !srv.world.is_loaded((x.floor() as i32) >> 4, (z.floor() as i32) >> 4) {
         return vec![crate::cmd_tr::err("commands.summon.outOfWorld", &[])];
     }
+    // ---- iscmd2 ---- #36: ve EntityAreaEffectCloud · aej EntityEvokerFangs (1.12 vi 등록 3·33) 기본값으로 (NBT 칸은 미확인 — 안 읽음).
+    // 화염구·셜커 탄·라마 침은 날아갈 목표·방향이 있어야 하는 몸통(v1122::proj)이라 아직 못 만든다 (미확인/다음)
+    if only12 {
+        match short12.as_str() {
+            "area_effect_cloud" => srv.dims.here.clouds12.push(crate::v1122::cloud::Cloud::new(x, y, z)),
+            // aej: 기다림 0 · 수명 22 · 주인 없음
+            "evocation_fangs" => {
+                crate::v1122::proj::fangs(srv, 0, x, y, z, 0.0, 0);
+                if let Some(f) = srv.dims.here.proj12.last_mut() {
+                    f.owner = None;
+                }
+            }
+            "shulker_bullet" => crate::v1122::proj::summon_bullet(srv, x, y, z),
+            "llama_spit" => crate::v1122::proj::summon_spit(srv, x, y, z),
+            "dragon_fireball" => crate::fireball::summon_dragon(srv, x, y, z),
+            _ => return vec![crate::cmd_tr::err("commands.summon.failed", &[])],
+        }
+        return vec![crate::cmd_tr::ok("commands.summon.success", &[])];
+    }
     // bm 40-42: LightningBolt 는 NBT 를 읽기 전에 uv 를 만들어 세계에 넣는다
     if name == "LightningBolt" {
         crate::lightning::spawn(srv, x, y, z);
@@ -430,8 +526,21 @@ fn summon(srv: &mut Server, _me: Option<usize>, src: (f64, f64, f64), a: &[&str]
     let stand = crate::armorstand::is_save_id(name);
     // ---- onecmd ---- uy FallingSand · uz Item (pm 등록 이름, NBT 로 만든다)
     let plain = crate::entity::is_save_id(name);
+    // ---- eng3 ---- 경험치 구슬(pp)·화살(wq) — 정품 pm 등록 이름 XPOrb·Arrow (따로 된 저장소라 아래 사슬을 안 탄다)
+    // ---- fix12s-mob ---- 1.12 분광 화살 (aeu) 도 화살 저장소로
+    let orb_or_arrow = matches!(name, "XPOrb" | "Arrow") || name == "SpectralArrow" && crate::ver::current().v19();
     // ---- 버전 사슬 ---- 1.7.10 sg 에 없는 이름(ArmorStand·Endermite·Guardian·Rabbit) = 1.7 bu 의 sg.a(이름) null → 실패
-    if !srv.props.ver.has_entity_name(name) || (kind.is_none() && !vehicle && !hanging && !stand && !plain) {
+    // ---- bug1165 ---- 던지는 것 4종·켜진 TNT (1.16.5 /summon snowball·egg·ender_pearl·experience_bottle·tnt 가 summon.failed 였다)
+    use crate::bow::snowball::Throw;
+    let throw = match name {
+        "Snowball" => Some(Throw::Snowball),
+        "ThrownEgg" => Some(Throw::Egg),
+        "ThrownEnderpearl" => Some(Throw::Pearl),
+        "ThrownExpBottle" => Some(Throw::XpBottle),
+        _ => None,
+    };
+    let tnt = name == "PrimedTnt";
+    if !srv.props.ver.has_entity_name(name) || (kind.is_none() && !vehicle && !hanging && !stand && !plain && !orb_or_arrow && throw.is_none() && !tnt) {
         return vec![crate::cmd_tr::err("commands.summon.failed", &[])];
     }
     // bm 44-57: dataTag → id 는 명령에 적은 이름으로 덮어쓴다
@@ -450,6 +559,40 @@ fn summon(srv: &mut Server, _me: Option<usize>, src: (f64, f64, f64), a: &[&str]
     }
     // bm 59-74: pk.b(d0,d1,d2, …) — NBT 의 Pos 가 아니라 명령 좌표에 놓는다
     c.set("Pos", Tag::doubles(&[x, y, z]));
+    // ---- eng3 ---- pm.a(dn) → pp/wq + pk.f(dn). Riding 사슬은 이 둘엔 아직 안 붙인다 (구슬·화살이 타는 일 — 미확인·안 함)
+    if throw.is_some() || tnt {
+        let m = match c.get("Motion") {
+            Some(Tag::List(_, l)) if l.len() == 3 => {
+                let d = |i: usize| match &l[i] {
+                    Tag::Double(v) => *v,
+                    _ => 0.0,
+                };
+                (d(0), d(1), d(2))
+            }
+            _ => (0.0, 0.0, 0.0),
+        };
+        match throw {
+            Some(k) => crate::bow::snowball::summon(srv, k, (x, y, z), m),
+            // 1.8 uz·1.16 bcw: Fuse 칸 (1.8 byte · 1.9+ short) 없으면 0
+            None => {
+                let fuse = match c.get("Fuse") {
+                    Some(Tag::Short(f)) => *f as i32,
+                    Some(Tag::Byte(f)) => *f as i32,
+                    Some(Tag::Int(f)) => *f,
+                    _ => 0,
+                };
+                crate::tnt::summon(srv, x, y, z, fuse, m)
+            }
+        }
+        return vec![crate::cmd_tr::ok("commands.summon.success", &[])];
+    }
+    if orb_or_arrow {
+        let r = if name == "XPOrb" { crate::xp::load_tag(srv, &c) } else { crate::bow::summon_tag(srv, &c) };
+        return match r {
+            Some(_) => vec![crate::cmd_tr::ok("commands.summon.success", &[])],
+            None => vec![crate::cmd_tr::err("commands.summon.failed", &[])],
+        };
+    }
     let base = if plain {
         // pm.a(dn) → uy(adm)/uz(adm) + pk.f(dn). Item 은 Item 칸이 비면 uz.a 가 J() → 정품도 summon.failed 가 아니라 성공으로 끝난다(미확인)
         crate::entity::load_tag(srv, &c)
@@ -476,7 +619,7 @@ fn summon(srv: &mut Server, _me: Option<usize>, src: (f64, f64, f64), a: &[&str]
         crate::mob::store::read(&c, seed).map(|m| crate::mob::add(srv, m))
     } else {
         // bm 70-72: !flag && pk instanceof ps → onInitialSpawn (mob::summon 이 그 자리)
-        let eid = crate::mob::summon(srv, kind.unwrap(), x, y, z);
+        let eid = if crate::flat::on() { crate::mob::summon_cmd16(srv, kind.unwrap(), x, y, z) } else { crate::mob::summon(srv, kind.unwrap(), x, y, z) };
         if let Some((k, v)) = &extra12 {
             // ---- isrv12 ---- 1.12 의 따로 된 클래스 onInitialSpawn 을 1.8.9 몹 위에 덮는다
             crate::mob::retype_1122(srv, eid, k, v);
@@ -542,6 +685,14 @@ fn slot_id(name: &str) -> Option<i32> {
     if let Some(n) = name.strip_prefix("slot.horse.") {
         return n.parse::<i32>().ok().map(|n| 500 + n);
     }
+    // ---- fix12s-mob ---- 1.12 db: slot.weapon·slot.weapon.mainhand 98, slot.weapon.offhand 99 (1.8 은 slot.weapon 99 하나)
+    if crate::ver::current().v19() {
+        match name {
+            "slot.weapon" | "slot.weapon.mainhand" => return Some(98),
+            "slot.weapon.offhand" => return Some(99),
+            _ => {}
+        }
+    }
     Some(match name {
         "slot.weapon" => 99,
         "slot.armor.head" => 103,
@@ -594,6 +745,8 @@ fn replaceitem(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&
     };
     // ax.e(String): 칸 이름 표, 없으면 commands.generic.parameter.invalid
     let Some(slot) = slot_id(a[i]) else { return vec![tr::err("commands.generic.parameter.invalid", &[tr::s(a[i])])] };
+    // ---- fix12s-mob ---- 1.12 db.a: 메시지 첫 칸은 칸 이름 글자 그대로 (1.8 ax 는 번호) — 정품 대조에서 찾음
+    let slot_shown = if crate::ver::current().v19() { tr::s(a[i]) } else { tr::s(slot) };
     i += 1;
     let mut item = match parse_item(a[i]) {
         Ok(v) => v,
@@ -635,7 +788,7 @@ fn replaceitem(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&
     }
     // ☃xxxxxx == null ? "Air" : zx.C()
     let shown = || item.as_ref().map(tr::item_display).unwrap_or_else(|| tr::s("Air"));
-    let fail = |shown: serde_json::Value| vec![tr::err("commands.replaceitem.failed", &[tr::s(slot), tr::s(count), shown])];
+    let fail = |shown: serde_json::Value| vec![tr::err("commands.replaceitem.failed", &[slot_shown.clone(), tr::s(count), shown])];
     // 정품 ax.java: ☃.a(n.a.d, 0)
     crate::cmd::set_count(srv, 2, 0);
     if is_block {
@@ -662,7 +815,16 @@ fn replaceitem(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&
         match t {
             crate::cmd_sel::Target::Player(pi) => {
                 // wn.d(int, zx): 0..35 가방, 100..103 갑옷, 200.. 엔더 상자
-                let ok = if (0..36).contains(&slot) {
+                let v19 = crate::ver::current().v19();
+                let ok = if v19 && slot == 98 {
+                    // aed.c(int, aip): 98 주손(고른 칸) · 99 보조손
+                    let h = srv.players[pi].inv.held;
+                    srv.players[pi].inv.main[h] = item.clone();
+                    true
+                } else if v19 && slot == 99 {
+                    srv.players[pi].inv.offhand = item.clone();
+                    true
+                } else if (0..36).contains(&slot) {
                     srv.players[pi].inv.main[slot as usize] = item.clone();
                     true
                 } else if (100..104).contains(&slot) {
@@ -680,6 +842,23 @@ fn replaceitem(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&
             }
             crate::cmd_sel::Target::Mob(mi) => {
                 // ps.d(int, zx): 99 → 0, 그 밖 칸 − 100 + 1 (0..5). 아이템이 그 칸 것(ps.c)이 아니면 거짓 — 머리 칸의 블록(yo)만 예외
+                // ---- fix12s-mob ---- 1.12 vq.c: 98 주손 · 99 보조손 · 100+ 갑옷, 손 칸은 갑옷이 아닌 것 아무거나 (vq.b 손끼리 같음)
+                if crate::ver::current().v19() && (slot == 98 || slot == 99) {
+                    if let Some(it) = &item {
+                        if crate::mob::loot::slot_of(it) != 0 || it.id == 443 {
+                            return fail(shown());
+                        }
+                    }
+                    let m = &mut srv.mobs.list[mi];
+                    if slot == 98 {
+                        m.equipment[0] = item.clone();
+                    } else {
+                        m.offhand = item.clone();
+                    }
+                    m.meta_dirty = true;
+                    crate::cmd::set_count(srv, 2, count);
+                    return vec![tr::ok("commands.replaceitem.success", &[slot_shown.clone(), tr::s(count), shown()])];
+                }
                 let k = if slot == 99 { 0 } else { slot - 100 + 1 };
                 if slot != 99 && !(0..5).contains(&k) {
                     return fail(shown());
@@ -702,7 +881,7 @@ fn replaceitem(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&
         }
     }
     crate::cmd::set_count(srv, 2, count);
-    vec![tr::ok("commands.replaceitem.success", &[tr::s(slot), tr::s(count), shown()])]
+    vec![tr::ok("commands.replaceitem.success", &[slot_shown.clone(), tr::s(count), shown()])]
 }
 
 #[cfg(test)]
@@ -746,5 +925,25 @@ mod tr_tests {
         let out = crate::cmd::run_at_perm(&mut srv, None, None, "effect @e[type=Cow] speed", (0.5, 4.0, 0.5));
         assert!(out.is_empty(), "{out:?}");
         let _ = z;
+    }
+    /// ---- eng3 ---- /summon XPOrb·Arrow (정품 bm → pm.a(dn): pp·wq 도 등록 이름) — NBT 칸(Value·Age·damage·Motion·Fire)
+    #[test]
+    fn eng3_summon_orb_and_arrow() {
+        let mut srv = crate::server::test_server("eng3-summon", 2);
+        let (o0, a0) = (crate::xp::orb_count(), crate::bow::count());
+        let out = crate::cmd::run_at_perm(&mut srv, None, None, "summon XPOrb ~ ~1 ~ {Value:7s}", (0.5, 4.0, 0.5));
+        assert!(out[0].contains("commands.summon.success"), "{out:?}");
+        assert_eq!((crate::xp::orb_count(), crate::xp::orb_total()), (o0 + 1, 7), "구슬 하나 값 7");
+        let (_, p, v, _) = crate::xp::orbs_brief().into_iter().last().unwrap();
+        assert_eq!((p, v), ((0.5, 5.0, 0.5), (0.0, 0.0, 0.0)), "~ 는 그 자리 (i.b: 상대 좌표엔 +0.5 없음), Motion 없으면 0");
+        let out = crate::cmd::run_at_perm(&mut srv, None, None, "summon Arrow 0 10 0 {damage:5.0d,Fire:40s,Motion:[0.0d,-0.5d,0.0d]}", (0.5, 4.0, 0.5));
+        assert!(out[0].contains("commands.summon.success"), "{out:?}");
+        assert_eq!(crate::bow::count(), a0 + 1);
+        let (e, p, v, _) = crate::bow::arrows_brief().into_iter().last().unwrap();
+        assert_eq!((p, v), ((0.5, 10.0, 0.5), (0.0, -0.5, 0.0)));
+        assert_eq!(crate::bow::fire_of(e), Some(40), "불 틱도 NBT 그대로");
+        // 기본 (NBT 없음) 도 된다
+        let out = crate::cmd::run_at_perm(&mut srv, None, None, "summon Arrow", (0.5, 4.0, 0.5));
+        assert!(out[0].contains("commands.summon.success"), "{out:?}");
     }
 }

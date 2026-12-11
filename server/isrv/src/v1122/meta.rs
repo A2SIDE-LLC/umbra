@@ -193,7 +193,12 @@ pub fn convert(kind: Kind, sub: i32, v: &[(u8, V8)]) -> Vec<(u8, V12)> {
                     // 비트 2 (보조손) 는 isrv 가 빌린 0x40 (player_env::flags) 에서 — 정품 vp.c(int, boolean) 2 = OFF_HAND
                     let hand = if f & 0x10 != 0 { 1 | if f & 0x40 != 0 { 2 } else { 0 } } else { 0 };
                     out.push((6, V12::Byte(hand)));
-                    f &= !0x50;
+                    // 빌린 0x04 (발광 — player_env::flags·mob::track) → 1.12 vg 깃발 비트 6 (0x40)
+                    let glow = f & 0x04 != 0;
+                    f &= !0x54;
+                    if glow {
+                        f |= 0x40;
+                    }
                 }
                 out.push((0, V12::Byte(f)));
                 continue;
@@ -254,9 +259,31 @@ pub fn convert(kind: Kind, sub: i32, v: &[(u8, V8)]) -> Vec<(u8, V12)> {
                 (2, 10) => slot(val).map(|s| (6, V12::Item(s))),         // acl 아이템
                 (71, 8) => slot(val).map(|s| (6, V12::Item(s))),         // acb 액자 아이템
                 (71, 9) => Some((7, V12::VarInt(int(val)))),             // acb 회전
-                (60, 16) => Some((6, V12::Byte(int(val) as i8))),        // aeh 치명 화살
+                (60 | 91 | 94, 16) => Some((6, V12::Byte(int(val) as i8))), // aeh 치명 화살 (91 = ---- fix12s-mob ---- aeu 분광 · 94 = ---- bug1165 ---- 삼지창)
+                // ---- bug1165 ---- 삼지창(서버 안 94) 충성 23 · 반짝임 24 → 1.12 자리 8·9 (1.16 bgy 9 byte · 10 bool — v1165 obj16 이 +1)
+                (94, 23) => Some((8, V12::Byte(int(val) as i8))),
+                (94, 24) => Some((9, V12::Bool(int(val) != 0))),
+                // ---- bug1165 ---- 쇠뇌 폭죽 shotAtAngle (서버 안 76·9) → 1.12 자리 8 (1.16 bgf 9 bool)
+                (76, 9) => Some((8, V12::Bool(int(val) != 0))),
+                // ---- ely165 ---- 붙은 엔티티 (서버 안 76·10 int) → 1.12 aem 7 BOOSTED_ENTITY_ID (VarInt, 0 없음)
+                (76, 10) => Some((7, V12::VarInt(int(val)))),
+                (60, 17) => Some((7, V12::VarInt(int(val)))),            // ---- fix12s-mob ---- afa.f 물약 색
                 (76, 8) => slot(val).map(|s| (6, V12::Item(s))),         // aem 폭죽
                 (66, 10) => Some((6, V12::Bool(int(val) != 0))),         // 위더 해골 무적
+                // ---- fix12s-content ---- abc 엔드 수정: 6 BeamTarget · 7 ShowBottom (isrv 안 번호 end.rs crystal_meta12)
+                (51, 9) => match val {
+                    V8::Pos(x, y, z) => Some((6, V12::OptPos(Some((*x, *y, *z))))),
+                    _ => None,
+                },
+                (51, 11) => Some((6, V12::OptPos(None))),
+                (51, 10) => Some((7, V12::Bool(int(val) != 0))),
+                // ---- fix12s-content ---- ve 남는 구름 6 반지름 · 7 색 · 8 기다림 · 9 입자 (isrv 안 16..19, v1122::cloud)
+                (3, 16) => Some((6, V12::Float(float(val)))),
+                (3, 17) => Some((7, V12::VarInt(int(val)))),
+                (3, 18) => Some((8, V12::Bool(int(val) != 0))),
+                (3, 19) => Some((9, V12::VarInt(int(val)))),
+                // aez 물약 아이템 (isrv 안 10 — 잔류 물약 441 은 S0E data 로 못 실음)
+                (73, 10) => slot(val).map(|s| (6, V12::Item(s))),
                 // afe 수레: 6 흔들림 · 7 방향 · 8 피해 · 9 블록 · 10 높이 · 11 블록 보임 ← 17..22
                 (10, 17) | (10, 18) | (10, 20) | (10, 21) => Some((i - 11, V12::VarInt(int(val)))),
                 (10, 19) => Some((8, V12::Float(float(val)))),
@@ -267,6 +294,8 @@ pub fn convert(kind: Kind, sub: i32, v: &[(u8, V8)]) -> Vec<(u8, V12)> {
                 (1, 19) => Some((8, V12::Float(float(val)))),
                 // v1122::boat 노 (isrv 안 번호 20·21 → afd 10·11 bool)
                 (1, 20) | (1, 21) => Some((i - 10, V12::Bool(int(val) != 0))),
+                // ---- fix12s-content ---- afd 9 보트 종류 (isrv 안 번호 22, boat::META_KIND)
+                (1, 22) => Some((9, V12::VarInt(int(val)))),
                 _ => None,
             },
             Kind::Mob(m) => match (m, i) {
@@ -275,6 +304,7 @@ pub fn convert(kind: Kind, sub: i32, v: &[(u8, V8)]) -> Vec<(u8, V12)> {
                 (54, 14) if sub == 27 => Some((15, V12::Bool(int(val) != 0))), // 좀비 주민 바뀌는 중
                 (54, 16) if sub == 27 => Some((16, V12::VarInt(int(val)))), // adu 직업 (dp() = max(값 % 6, 0))
                 (50, 16) => Some((12, V12::VarInt(int(val)))), // acs 상태
+                (63, 16) => Some((12, V12::VarInt(int(val)))), // ---- fix12s-content ---- abd 단계 (v1122::dragon12)
                 (50, 17) | (50, 18) => Some((i - 4, V12::Bool(int(val) != 0))), // 13 전기 · 14 불붙음
                 (52 | 59 | 61 | 65 | 99, 16) => Some((12, V12::Byte(int(val) as i8))), // 거미 오르기·블레이즈 불·박쥐 매달림·골렘
                 (55 | 62, 16) => Some((12, V12::VarInt(int(val)))), // adl 크기
@@ -335,6 +365,17 @@ pub fn convert(kind: Kind, sub: i32, v: &[(u8, V8)]) -> Vec<(u8, V12)> {
                 (34..=37, 16) => Some((12, V12::Byte(int(val) as i8))), // aco 깃발 · adp 깃발
                 (34 | 37, 17) => Some((13, V12::Byte(int(val) as i8))), // adm 주문
                 (m, 12) if ageable(m) => Some((12, V12::Bool(int(val) < 0))), // EntityAgeable 아기
+                // ---- rest165 ---- 1.16 월드 좀비·좀비 피글린 aqn.s setAggressive (서버 안 30, mob::track) → 1.12 팔 들기 14 → v1165::meta 가 깃발 14 의 0x04 로
+                (54 | 57, 30) => Some((14, V12::Bool(int(val) != 0))),
+                // ---- mob1165 ---- 1.16.5 몹 (서버 안 번호 200..) 의 23..30 = 1.16 번호 + 8 — 번호·값 그대로 넘기고 v1165::meta 가 풂
+                (200..=255, 23..=30) => match val {
+                    V8::Byte(x) => Some((i, V12::Byte(*x))),
+                    V8::Int(x) => Some((i, V12::VarInt(*x))),
+                    V8::Float(x) => Some((i, V12::Float(*x))),
+                    V8::Str(x) => Some((i, V12::Str(x.clone()))),
+                    V8::Pos(x, y, z) => Some((i, V12::Pos(*x, *y, *z))),
+                    _ => None,
+                },
                 _ => None,
             },
             Kind::Other => None,
@@ -376,6 +417,11 @@ mod tests {
         let r = convert(Kind::Player, 0, &[(0, V8::Byte(0x10 | 0x40 | 0x02))]);
         assert!(r.contains(&(6, V12::Byte(3))), "{r:?}");
         assert!(r.contains(&(0, V12::Byte(0x02))), "{r:?}");
+        // 발광 (빌린 0x04) → 1.12 0x40, 보조손 비트와 섞여도
+        let r = convert(Kind::Player, 0, &[(0, V8::Byte(0x04 | 0x01))]);
+        assert!(r.contains(&(0, V12::Byte(0x41))), "{r:?}");
+        let r = convert(Kind::Mob(50), 0, &[(0, V8::Byte(0x04 | 0x10 | 0x40))]);
+        assert!(r.contains(&(0, V12::Byte(0x40))) && r.contains(&(6, V12::Byte(3))), "{r:?}");
     }
 
     #[test]

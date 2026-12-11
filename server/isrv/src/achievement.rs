@@ -120,6 +120,10 @@ pub fn has(stats: &std::collections::BTreeMap<String, i32>, idx: usize) -> bool 
 /// wn.b(mw) triggerAchievement → lf.a(mw, 1) → mv.b: 업적은 부모를 가졌을 때만(mv.b(mq) canUnlockAchievement) +1.
 /// 처음 0 → 1 일 때 알림·S37 은 Server::stat_changed 가 한다
 pub fn trigger(srv: &mut crate::server::Server, i: usize, short: &str) {
+    // ---- iscmd2 ---- audit712 #34: 1.12 부터 업적(1.8 mr AchievementList)이 없다 — 발전 과제로 바뀜 (정품 1.12.2 에 achievement.* 통계·알림 없음)
+    if srv.props.ver >= crate::ver::SrvVer::V1_12_2 {
+        return;
+    }
     let Some(idx) = ACHIEVEMENTS.iter().position(|(s, _)| *s == short) else { return };
     if i >= srv.players.len() {
         return;

@@ -41,12 +41,15 @@ fn player(eid: i32, x: f64, y: f64, z: f64) -> Ent {
         rose: 0,
         color: 0,
         pumpkin: false,
+        gold_armor: false,
+        uuid: 0,
         player_spawned: false,
+        swimming: false,
     }
 }
 
 fn ctx<'a>(w: &'a World, ents: &'a [Ent], difficulty: u8) -> Ctx<'a> {
-    Ctx { w, ents, tick: 0, day_time: 1000, raining: false, difficulty, griefing: true, mob_loot: true, sky_sub: super::sky_subtracted(1000, 0.0, 0.0) }
+    Ctx { w, ents, tick: 0, day_time: 1000, raining: false, difficulty, griefing: true, mob_loot: true, cramming: 0, sky_sub: super::sky_subtracted(1000, 0.0, 0.0) }
 }
 
 fn mob(kind: Kind, x: f64, y: f64, z: f64, seed: i64) -> Mob {

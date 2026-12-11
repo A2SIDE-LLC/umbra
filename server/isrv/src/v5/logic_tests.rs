@@ -3,7 +3,7 @@
 
 use super::block::{self, hook};
 use super::logic;
-use super::testkit::{example_wasm, wat, T};
+use super::testkit::{example_wasm, roomy_props, wat, T};
 use crate::server::{test_server, Server};
 use std::path::PathBuf;
 
@@ -11,6 +11,10 @@ const Y: i32 = 4;
 
 /// test_server 에 모드 폴더(파일들)를 열어 붙인다
 fn with_mods(tag: &str, files: &[(&str, Vec<u8>)]) -> (Server, PathBuf) {
+    with_mods_props(tag, files, &crate::props::Props::default())
+}
+
+fn with_mods_props(tag: &str, files: &[(&str, Vec<u8>)], props: &crate::props::Props) -> (Server, PathBuf) {
     let mut srv = test_server(&format!("v5l-{tag}"), 2);
     let base = crate::scratch().join(format!("v5logic-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
@@ -19,8 +23,7 @@ fn with_mods(tag: &str, files: &[(&str, Vec<u8>)]) -> (Server, PathBuf) {
     for (n, b) in files {
         std::fs::write(mods.join(n), b).unwrap();
     }
-    let props = crate::props::Props::default();
-    let v = super::srv::open(Some(&mods), &base.join("w"), &mut srv.level.data, &props).expect("v5 열기");
+    let v = super::srv::open(Some(&mods), &base.join("w"), &mut srv.level.data, props).expect("v5 열기");
     block::install(Some(v.blocks.clone()));
     srv.world.v5_keep = true;
     srv.v5 = Some(v);
@@ -28,7 +31,8 @@ fn with_mods(tag: &str, files: &[(&str, Vec<u8>)]) -> (Server, PathBuf) {
 }
 
 fn logic_srv(tag: &str) -> (Server, PathBuf) {
-    with_mods(tag, &[("blocks_logic.wasm", example_wasm("blocks_logic"))])
+    // 예제 동작 시험 — 예산이 넉넉한 설정 (testkit::roomy_props). WAT 트랩·무한 루프 시험은 기본 예산 그대로
+    with_mods_props(tag, &[("blocks_logic.wasm", example_wasm("blocks_logic"))], &roomy_props())
 }
 
 fn num(name: &str) -> u16 {
@@ -39,10 +43,13 @@ fn id(srv: &Server, x: i32, y: i32, z: i32) -> u16 {
     srv.world.get(x, y, z) >> 4
 }
 
+/// 진짜 서버 틱처럼 모드 틱(`srv::tick` — 훅 예산 창을 여기서 비운다)도 돌린다. 빠지면 시험 내내 한 예산 창(2 ms)에
+/// 훅이 쌓여, 기계가 바쁠 때 창을 다 쓴 뒤의 훅이 조용히 건너뛰어진다 (램프 시험이 부하에 따라 91·94 줄에서 깨졌다)
 fn step(srv: &mut Server, n: u32) {
     for _ in 0..n {
         srv.tick += 1;
         srv.world.time += 1;
+        super::srv::tick(srv);
         crate::tick::world_tick(srv);
     }
 }
@@ -261,6 +268,13 @@ fn 트랩과_무한루프_훅은_그_모드만_내린다() {
     let r: Vec<i32> = ["ok", "looper", "trapper"].iter().enumerate().map(|(k, m)| logic::fire(&mut srv, hook::USE, k as i32 * 3, Y, 0, n(m) << 4, 1, 0)).collect();
     assert!(t.elapsed() < std::time::Duration::from_millis(500), "무한 루프가 서버를 멈추지 않는다 {:?}", t.elapsed());
     assert_eq!(r, vec![1, 0, 0]);
+    // ---- regfix ---- 마감에 끊긴 무한 루프는 그 호출만 실패 — 10 초 안 3 번째에 내린다 (v5/cut.rs)
+    for _ in 0..2 {
+        assert!(srv.v5.as_ref().unwrap().runner.as_ref().unwrap().mods.iter().find(|m| m.manifest.id == "looper").unwrap().alive());
+        // 예산 창(끊긴 호출이 다 씀)은 Runner::tick 에서 닫힌다
+        srv.v5.as_mut().unwrap().runner.as_mut().unwrap().tick();
+        assert_eq!(logic::fire(&mut srv, hook::USE, 3, Y, 0, n("looper") << 4, 1, 0), 0);
+    }
     let v = srv.v5.as_ref().unwrap();
     let dead: Vec<&str> = v.runner.as_ref().unwrap().mods.iter().filter(|m| !m.alive()).map(|m| m.manifest.id.as_str()).collect();
     assert_eq!(dead, vec!["looper", "trapper"]);

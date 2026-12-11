@@ -19,8 +19,8 @@ pub const MAX_DEF_JSON: usize = 16 << 10;
 pub const MAX_RECIPE_JSON: usize = 16 << 10;
 /// 모드 하나의 조합법 최대
 pub const MAX_RECIPES: usize = 1024;
-/// 툴팁 줄 최대
-pub const MAX_LORE: usize = 8;
+/// 툴팁 줄 최대. ---- rtmgaps ---- 8 → 32 (RTM ItemTrain.addInformation 은 모델 이름 + 사용법 8줄 = 9줄 이상). 정규 바이트의 줄 수 칸은 예전부터 u8
+pub const MAX_LORE: usize = 32;
 /// 정품 조합 재료 「아무 meta」 (zx 32767)
 pub const ANY: i16 = 32767;
 
@@ -119,7 +119,11 @@ pub mod hook {
     pub const USE_ON_BLOCK: i32 = 3;
     /// ---- RTM-B ---- zw.onUsingTick(zx, wn, count) — `using` 정의로 쓰는 중이면 서버 틱마다 (c = 줄이기 전 남은 틱 itemInUseCount)
     pub const USING: i32 = 4;
-    pub const NAMES: [(&str, i32); 4] = [("use", USE), ("hit_entity", HIT_ENTITY), ("use_on_block", USE_ON_BLOCK), ("using", USING)];
+    /// ---- eng3 ---- 이 아이템이 결과인 조합이 맞을 때 (정품 xq/xy.a(og) onCraftMatrixChanged → 결과 칸, Forge IRecipe.getCraftingResult·
+    /// 1.20 CustomRecipe.assemble 자리). 재료는 훅 안에서 `mc_srv_item.craft_slot`·`craft_nbt`. eid = 플레이어, x = 조합칸 너비(2·3),
+    /// y = 결과 개수, damage = 조합법의 결과 손상값. 돌려준 값: 0 = 그대로 · n > 0 = 결과 손상값 n − 1 · 음수 = 결과 없음
+    pub const CRAFT: i32 = 5;
+    pub const NAMES: [(&str, i32); 5] = [("use", USE), ("hit_entity", HIT_ENTITY), ("use_on_block", USE_ON_BLOCK), ("using", USING), ("craft", CRAFT)];
     pub const fn bit(ev: i32) -> u8 {
         1 << ev
     }
@@ -150,7 +154,146 @@ pub struct ItemDef {
     pub missing: bool,
     /// ---- RTM-B ---- 쓰기 동작 (zw.e getItemUseAction · zw.d getMaxItemUseDuration — 예: RTM ItemGun 활 자세)
     pub using: Option<UseDef>,
+    /// ---- eng4 ---- zw.k() getHasSubtypes (정의 `"subtypes": true`) — 손상값이 「종류」라 손상값 다르면 한 칸에 안 합친다
+    /// (xi.a(zx,int,int,boolean) mergeItemStack·zx.b(zx,zx) 비교) · 닳지 않는다 (zw.m isDamageable = maxDamage > 0 && !hasSubtypes)
+    pub subtypes: bool,
+    /// ---- itemvar ---- 종류(손상값)별 보이는 이름 (정의 `"variants":[{"damage":3,"display":"애자"},…]`, `subtypes:true` 일 때만).
+    /// 원본 포지 모드의 getUnlocalizedName(ItemStack)·getSubItems 자리 — 클라 이름은 팩 `item.<모드>:<이름>.<damage>.name` → 여기 display → 아이템 display,
+    /// 크리에이티브 탭에 이름만 적으면 이 순서대로 칸이 펼쳐진다. display 가 빈 글이면 「이름 없음」(아이템 display 로 폴백).
+    /// 비었으면 정규 바이트가 예전 그대로
+    pub variants: Vec<(u16, String)>,
+    /// ---- rtmgaps ---- 이름 번역 열쇠의 이름 부분 (정의 `"lang":"installedObject"`) — 원본 포지 모드의 setUnlocalizedName 자리.
+    /// 등록 이름 규칙([a-z0-9_./])에 안 맞는 원본 열쇠(`item.rtm:installedObject.3.name`)를 팩 lang 에서 찾게 한다.
+    /// `:` 가 있으면 이름공간까지 통째로(`rtm:installedObject` → `item.rtm:installedObject…`), 없으면 `item.<모드id>:<lang>…`. None 이면 정규 바이트 예전 그대로
+    pub lang: Option<String>,
+    /// ---- rtmgaps ---- 마법 부여 없이 반짝임 (정의 `"glint": true` — 원본 Item.hasEffect 를 늘 true 로 재정의한 자리). false 면 정규 바이트 예전 그대로
+    pub glint: bool,
+    /// ---- rtmgaps ---- 종류별 반짝임·고정 설명 줄 (variants 원소의 `glint`·`lore`). 둘 다 없는 종류는 안 들어간다 (비었으면 정규 바이트 예전 그대로)
+    pub variant_info: Vec<VariantInfo>,
+    /// ---- rtmgaps2 ---- 종류별 이름 번역 열쇠 (variants 원소 `"lang":"rtm:mirror.plate"` 또는 `["rtm:bullet.0","ammo"]`).
+    /// 원소마다 팩 `item.<원소>.name` 을 찾아 이어 붙인 뒤 앞뒤 공백을 뺀다 (원본 ItemAmmunition.getItemStackDisplayName `(s1 + s2).trim()`).
+    /// 정의 `lang` 과 달리 모드 id 를 끼우지 않는 **통째 열쇠**다. 비었으면 정규 바이트 예전 그대로
+    pub variant_lang: Vec<(u16, Vec<String>)>,
+    /// ---- rtmgaps2 ---- 스택에 NBT `EkInfo` 가 없을 때만 나오는 설명 줄 (정의 `"info":[…]`) — subtypes 가 아니어도 된다.
+    /// 원본 ItemWithModel.addInformation 의 기본 모델 이름 줄 자리 (itemSignal·itemWire·itemLargeRail). 종류 `lore` 가 있는 종류는 그것이 먼저(그때는 안 나옴).
+    /// 비었으면 정규 바이트 예전 그대로
+    pub info: Vec<String>,
 }
+
+/// ---- rtmgaps ---- 종류 하나의 반짝임·설명 줄 (variants 원소 `{"damage":3,"glint":true,"lore":["…"]}`)
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct VariantInfo {
+    pub damage: u16,
+    pub glint: bool,
+    /// 아이템 정의 `lore` 앞에 나오는 줄 (원본 ItemWithModel.addInformation 의 기본 모델 이름 줄 자리). 회색
+    pub lore: Vec<String>,
+}
+
+/// ---- rtmgaps ---- 정의 `lang` 이 쓸 수 있는 글자: 원본 포지 unlocalizedName 에 흔한 대소문자·숫자·`_.:-` (1..64)
+pub fn valid_lang(n: &str) -> bool {
+    !n.is_empty() && n.len() <= 64 && n.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'-')) && n.matches(':').count() <= 1 && !n.starts_with(':') && !n.ends_with(':')
+}
+
+/// ---- rtmgaps ---- 스택 NBT 의 엔진 깃발 (v5 모드 아이템만 본다 — 정품·다른 서버 아이템 동작은 그대로)
+pub mod nbt_key {
+    /// 바이트(또는 아무 숫자) ≠ 0 → 반짝임 (원본 hasEffect(ItemStack) 를 NBT 상태로 정하는 모드 — RTM 오프셋·마커 높이)
+    pub const GLINT: &str = "EkGlint";
+    /// 문자열 목록 → 그 스택만의 설명 줄 (원본 addInformation 의 스택별 줄 — 모델 이름 등). 있으면 종류별 `lore` 대신 그 자리에
+    pub const INFO: &str = "EkInfo";
+    /// EkInfo 줄 수 최대 (넘는 줄은 안 그림)
+    pub const INFO_MAX: usize = 32;
+}
+/// ---- rtmgaps2 ---- 종류 이름 열쇠 하나가 이어 붙일 수 있는 열쇠 수 (원본 ItemAmmunition 은 2)
+pub const MAX_VARIANT_LANG: usize = 4;
+
+/// ---- rtmgaps2 ---- 설명 줄(정의 `lore`·`info`·종류 `lore`·NBT `EkInfo`) 안의 번역 표시 `{@열쇠}`·`{@열쇠|인자|인자…}` 를 푼다.
+/// 원본 StatCollector.translateToLocal / translateToLocalFormatted 자리:
+/// - `lang(열쇠)` 가 None 이면 열쇠 글자 그대로 (StatCollector 가 못 찾은 열쇠를 그대로 돌려주는 것과 같음)
+/// - 인자는 Java String.format 의 `%s`·`%d`(차례대로)·`%1$s`·`%2$d`(번호)·`%%` 자리에 글자 그대로 들어간다. 인자가 모자라면 그 자리는 그대로 둔다
+/// - 열쇠 글자는 [A-Za-z0-9_.:-] 1..128. 틀린 꼴(닫는 `}` 없음·빈 열쇠·다른 글자)은 손대지 않고 글자 그대로
+/// - 인자 안에는 `|`·`}` 를 못 쓴다 (겹친 `{@…}` 도 안 푼다)
+pub fn tr_line(line: &str, lang: &dyn Fn(&str) -> Option<String>) -> String {
+    if !line.contains("{@") {
+        return line.to_string();
+    }
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find("{@") {
+        out.push_str(&rest[..at]);
+        let body = &rest[at + 2..];
+        let Some(end) = body.find('}') else {
+            out.push_str(&rest[at..]);
+            return out;
+        };
+        let mut parts = body[..end].split('|');
+        let key = parts.next().unwrap_or("");
+        let key_ok = !key.is_empty() && key.len() <= 128 && key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'-'));
+        if !key_ok {
+            out.push_str("{@");
+            rest = body;
+            continue;
+        }
+        let args: Vec<&str> = parts.collect();
+        let fmt = lang(key).unwrap_or_else(|| key.to_string());
+        out.push_str(&if args.is_empty() && !fmt.contains('%') { fmt } else { java_format(&fmt, &args) });
+        rest = &body[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// ---- rtmgaps2 ---- String.format 의 글자 자리만 (`%s`·`%d`·`%n$s`·`%n$d`·`%%`). 다른 꼴은 그대로 둔다
+fn java_format(f: &str, args: &[&str]) -> String {
+    let b = f.as_bytes();
+    let mut out = String::with_capacity(f.len());
+    let (mut i, mut next, mut lit) = (0usize, 0usize, 0usize);
+    while i < b.len() {
+        if b[i] != b'%' {
+            i += 1;
+            continue;
+        }
+        out.push_str(&f[lit..i]);
+        // %% → %
+        if b.get(i + 1) == Some(&b'%') {
+            out.push('%');
+            i += 2;
+            lit = i;
+            continue;
+        }
+        // %n$s · %n$d
+        let mut j = i + 1;
+        while j < b.len() && b[j].is_ascii_digit() {
+            j += 1;
+        }
+        let (idx, conv_at) = if j > i + 1 && b.get(j) == Some(&b'$') { (f[i + 1..j].parse::<usize>().ok().filter(|n| *n >= 1).map(|n| n - 1), j + 1) } else { (None, i + 1) };
+        let positional = conv_at != i + 1;
+        match b.get(conv_at) {
+            Some(b's') | Some(b'd') if !positional || idx.is_some() => {
+                let k = if positional { idx.unwrap() } else { next };
+                match args.get(k) {
+                    Some(a) => {
+                        out.push_str(a);
+                        if !positional {
+                            next += 1;
+                        }
+                    }
+                    None => out.push_str(&f[i..conv_at + 1]),
+                }
+                i = conv_at + 1;
+            }
+            _ => {
+                out.push('%');
+                i += 1;
+            }
+        }
+        lit = i;
+    }
+    out.push_str(&f[lit..]);
+    out
+}
+
+/// ---- itemvar ---- 아이템 하나가 낼 수 있는 종류 수
+pub const MAX_VARIANTS: usize = 1024;
 
 /// ---- RTM-B ---- 정의 JSON `"using":{"action":"bow","duration":16,"needs_durability":true}`.
 /// 허공 우클릭(use 훅 뒤)에서 setItemInUse — 클라도 같은 조건으로 당기기 자세를 시작한다.
@@ -195,10 +338,32 @@ fn s(o: &mut Vec<u8>, t: &str) {
     o.extend(t.as_bytes());
 }
 
+/// 설명 줄 목록 (`lore`·`variants.lore`): 문자열 0..[`MAX_LORE`] 줄, 줄마다 128 글자까지
+fn parse_lore(v: Option<&serde_json::Value>, what: &str) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    match v {
+        None | Some(serde_json::Value::Null) => {}
+        Some(serde_json::Value::Array(a)) => {
+            if a.len() > MAX_LORE {
+                return Err(format!("{what} 가 {} 줄 (최대 {MAX_LORE})", a.len()));
+            }
+            for x in a {
+                let t = x.as_str().ok_or_else(|| format!("{what} 줄은 문자열"))?;
+                if t.chars().count() > 128 {
+                    return Err(format!("{what} 줄은 128 글자까지"));
+                }
+                out.push(t.to_string());
+            }
+        }
+        Some(_) => return Err(format!("{what} 는 문자열 목록")),
+    }
+    Ok(out)
+}
+
 impl ItemDef {
     /// `mc_reg.item(이름)` 의 기본 정의: 64 개 쌓이는 평범한 아이템
     pub fn basic(full_name: &str) -> ItemDef {
-        ItemDef { name: full_name.to_string(), stack: 64, durability: 0, tool: None, food: None, hooks: 0, fuel: 0, display: full_name.to_string(), lore: vec![], explicit: false, missing: false, using: None }
+        ItemDef { name: full_name.to_string(), stack: 64, durability: 0, tool: None, food: None, hooks: 0, fuel: 0, display: full_name.to_string(), lore: vec![], explicit: false, missing: false, using: None, subtypes: false, variants: vec![], lang: None, glint: false, variant_info: vec![], variant_lang: vec![], info: vec![] }
     }
 
     /// 모드가 빠진 번호: 스택만 지킨다 (쓰기·조합 없음)
@@ -266,6 +431,11 @@ impl ItemDef {
         if d.tool.is_some() && d.food.is_some() {
             return Err("tool 과 food 를 같이 쓸 수 없다 (정품 아이템 갈래는 하나)".into());
         }
+        // ---- eng4 ---- 하위 종류 (zw.a(boolean) setHasSubtypes)
+        d.subtypes = match v.get("subtypes") {
+            None | Some(serde_json::Value::Null) => false,
+            Some(x) => x.as_bool().ok_or("subtypes 는 true/false")?,
+        };
         d.stack = int(&v, "stack", 1, 64, if d.tool.is_some() { 1 } else { 64 })? as u8;
         d.durability = int(&v, "durability", 0, 32767, 0)? as u16;
         d.fuel = int(&v, "fuel", 0, 32767, 0)? as u16;
@@ -275,7 +445,7 @@ impl ItemDef {
                 let mut bits = 0u8;
                 for x in a {
                     let n = x.as_str().ok_or("hooks 는 이름 목록")?;
-                    let (_, ev) = hook::NAMES.iter().find(|(k, _)| *k == n).ok_or_else(|| format!("item hook `{n}` 를 모른다 (use·hit_entity·use_on_block·using)"))?;
+                    let (_, ev) = hook::NAMES.iter().find(|(k, _)| *k == n).ok_or_else(|| format!("item hook `{n}` 를 모른다 (use·hit_entity·use_on_block·using·craft)"))?;
                     bits |= hook::bit(*ev);
                 }
                 bits
@@ -289,22 +459,85 @@ impl ItemDef {
             }
             d.display = t.to_string();
         }
-        match v.get("lore") {
+        // ---- rtmgaps ---- 원본 lang 열쇠 이름 · 반짝임
+        match v.get("lang") {
+            None | Some(serde_json::Value::Null) => {}
+            Some(x) => {
+                let t = x.as_str().ok_or("lang 은 문자열")?;
+                if !valid_lang(t) {
+                    return Err(format!("lang `{t}` 은 [A-Za-z0-9_.-] 1..64 글자 (이름공간 `:` 하나까지)"));
+                }
+                d.lang = Some(t.to_string());
+            }
+        }
+        d.glint = match v.get("glint") {
+            None | Some(serde_json::Value::Null) => false,
+            Some(x) => x.as_bool().ok_or("glint 는 true/false")?,
+        };
+        // ---- itemvar ---- 종류별 이름
+        match v.get("variants") {
             None | Some(serde_json::Value::Null) => {}
             Some(serde_json::Value::Array(a)) => {
-                if a.len() > MAX_LORE {
-                    return Err(format!("lore 가 {} 줄 (최대 {MAX_LORE})", a.len()));
+                if !d.subtypes {
+                    return Err("variants 는 subtypes:true 인 아이템만 쓸 수 있다".into());
+                }
+                if a.len() > MAX_VARIANTS {
+                    return Err(format!("variants 가 {} 개 (최대 {MAX_VARIANTS})", a.len()));
                 }
                 for x in a {
-                    let t = x.as_str().ok_or("lore 줄은 문자열")?;
-                    if t.chars().count() > 128 {
-                        return Err("lore 줄은 128 글자까지".into());
+                    if !x.is_object() {
+                        return Err("variants 원소는 {damage, display} 객체".into());
                     }
-                    d.lore.push(t.to_string());
+                    let dmg = x.get("damage").ok_or("variants 원소에 `damage` 가 없다")?;
+                    let dmg = dmg.as_i64().filter(|n| (0..=32767).contains(n)).ok_or("variants.damage 는 0..32767 정수")? as u16;
+                    if d.variants.iter().any(|(k, _)| *k == dmg) {
+                        return Err(format!("variants 에 damage {dmg} 가 두 번 있다"));
+                    }
+                    let disp = match x.get("display") {
+                        None | Some(serde_json::Value::Null) => String::new(),
+                        Some(t) => {
+                            let t = t.as_str().ok_or("variants.display 는 문자열")?;
+                            if t.is_empty() || t.chars().count() > 64 {
+                                return Err("variants.display 는 1..64 글자".into());
+                            }
+                            t.to_string()
+                        }
+                    };
+                    // ---- rtmgaps ---- 종류별 반짝임·설명 줄
+                    let glint = match x.get("glint") {
+                        None | Some(serde_json::Value::Null) => false,
+                        Some(g) => g.as_bool().ok_or("variants.glint 는 true/false")?,
+                    };
+                    let lore = parse_lore(x.get("lore"), "variants.lore")?;
+                    if glint || !lore.is_empty() {
+                        d.variant_info.push(VariantInfo { damage: dmg, glint, lore });
+                    }
+                    // ---- rtmgaps2 ---- 종류 이름 통째 열쇠 (하나 또는 이어 붙일 목록)
+                    let keys: Vec<String> = match x.get("lang") {
+                        None | Some(serde_json::Value::Null) => vec![],
+                        Some(serde_json::Value::String(t)) => vec![t.clone()],
+                        Some(serde_json::Value::Array(l)) => {
+                            if l.is_empty() || l.len() > MAX_VARIANT_LANG {
+                                return Err(format!("variants.lang 목록은 1..{MAX_VARIANT_LANG} 개"));
+                            }
+                            l.iter().map(|k| k.as_str().map(str::to_string).ok_or("variants.lang 목록은 문자열")).collect::<Result<_, _>>()?
+                        }
+                        Some(_) => return Err("variants.lang 은 문자열이나 문자열 목록".into()),
+                    };
+                    if let Some(bad) = keys.iter().find(|k| !valid_lang(k)) {
+                        return Err(format!("variants.lang `{bad}` 은 [A-Za-z0-9_.-] 1..64 글자 (이름공간 `:` 하나까지)"));
+                    }
+                    if !keys.is_empty() {
+                        d.variant_lang.push((dmg, keys));
+                    }
+                    d.variants.push((dmg, disp));
                 }
             }
-            Some(_) => return Err("lore 는 문자열 목록".into()),
+            Some(_) => return Err("variants 는 {damage, display} 목록".into()),
         }
+        d.lore = parse_lore(v.get("lore"), "lore")?;
+        // ---- rtmgaps2 ---- EkInfo 가 없을 때만 나오는 줄 (subtypes 아니어도)
+        d.info = parse_lore(v.get("info"), "info")?;
         Ok(d)
     }
 
@@ -344,7 +577,108 @@ impl ItemDef {
             o.extend(u.duration.to_be_bytes());
             o.push(u.needs_durability as u8);
         }
+        // ---- eng4 ---- 하위 종류는 true 일 때만 (false 면 예전 바이트 그대로)
+        if self.subtypes {
+            o.extend(b"subtypes-v1");
+        }
+        // ---- itemvar ---- 종류별 이름은 있을 때만 (없으면 예전 바이트 그대로 — 기존 모드 등록 해시 불변)
+        if !self.variants.is_empty() {
+            o.extend(b"variants-v1");
+            o.extend((self.variants.len() as u16).to_be_bytes());
+            for (k, n) in &self.variants {
+                o.extend(k.to_be_bytes());
+                s(&mut o, n);
+            }
+        }
+        // ---- rtmgaps ---- 세 칸 모두 있을 때만 (없으면 예전 바이트 그대로)
+        if let Some(l) = &self.lang {
+            o.extend(b"lang-v1");
+            s(&mut o, l);
+        }
+        if self.glint {
+            o.extend(b"glint-v1");
+        }
+        if !self.variant_info.is_empty() {
+            o.extend(b"vinfo-v1");
+            o.extend((self.variant_info.len() as u16).to_be_bytes());
+            for x in &self.variant_info {
+                o.extend(x.damage.to_be_bytes());
+                o.push(x.glint as u8);
+                o.push(x.lore.len() as u8);
+                for l in &x.lore {
+                    s(&mut o, l);
+                }
+            }
+        }
+        // ---- rtmgaps2 ---- 종류 이름 열쇠·EkInfo 없을 때 줄: 있을 때만 (없으면 예전 바이트 그대로)
+        if !self.variant_lang.is_empty() {
+            o.extend(b"vlang-v1");
+            o.extend((self.variant_lang.len() as u16).to_be_bytes());
+            for (k, keys) in &self.variant_lang {
+                o.extend(k.to_be_bytes());
+                o.push(keys.len() as u8);
+                for t in keys {
+                    s(&mut o, t);
+                }
+            }
+        }
+        if !self.info.is_empty() {
+            o.extend(b"info-v1");
+            o.push(self.info.len() as u8);
+            for l in &self.info {
+                s(&mut o, l);
+            }
+        }
         o
+    }
+
+    /// ---- rtmgaps2 ---- 이 손상값 종류의 이름 통째 열쇠들 (subtypes 아이템만)
+    pub fn variant_lang(&self, damage: i16) -> Option<&[String]> {
+        if self.missing || !self.subtypes || damage < 0 {
+            return None;
+        }
+        self.variant_lang.iter().find(|(k, _)| *k == damage as u16).map(|(_, v)| v.as_slice())
+    }
+
+    /// ---- rtmgaps2 ---- NBT `EkInfo` 가 없을 때 이름 바로 아래 줄: 이 종류의 `lore` 가 있으면 그것, 없으면 정의 `info`
+    pub fn default_info(&self, damage: i16) -> &[String] {
+        match self.variant_info(damage) {
+            Some(v) if !v.lore.is_empty() => &v.lore,
+            _ if self.missing => &[],
+            _ => &self.info,
+        }
+    }
+
+    /// ---- rtmgaps ---- 이 손상값 종류의 반짝임·설명 줄 (subtypes 아이템만)
+    pub fn variant_info(&self, damage: i16) -> Option<&VariantInfo> {
+        if self.missing || !self.subtypes || damage < 0 {
+            return None;
+        }
+        self.variant_info.iter().find(|x| x.damage == damage as u16)
+    }
+
+    /// ---- rtmgaps ---- 정의로 정해진 반짝임 (아이템 `glint` 또는 그 종류 `glint`). NBT 깃발 [`nbt_key::GLINT`] 은 클라가 따로 본다
+    pub fn glints(&self, damage: i16) -> bool {
+        !self.missing && (self.glint || self.variant_info(damage).is_some_and(|x| x.glint))
+    }
+
+    /// ---- rtmgaps ---- 팩 lang 에서 찾을 열쇠의 앞부분 `<kind>.<이름공간>:<이름>` — 정의 `lang` 이 있으면 그것, 없으면 등록 이름
+    pub fn lang_base(&self, kind: &str) -> Option<String> {
+        let l = self.lang.as_ref()?;
+        Some(if l.contains(':') { format!("{kind}.{l}") } else { format!("{kind}.{}:{l}", self.name.split(':').next().unwrap_or("")) })
+    }
+
+    /// ---- itemvar ---- 이 손상값의 종류 (variants 에 있으면 그 보이는 이름 — 빈 글이면 이름 없음)
+    pub fn variant(&self, damage: i16) -> Option<&str> {
+        if self.missing || damage < 0 {
+            return None;
+        }
+        self.variants.iter().find(|(k, _)| *k == damage as u16).map(|(_, n)| n.as_str())
+    }
+
+    /// ---- eng4 ---- zw.m() isDamageable: 최대 내구 > 0 이고 하위 종류가 아님
+    pub fn damageable(&self) -> bool {
+        self.durability > 0 && !self.subtypes && !self.missing
     }
 
     /// ---- RTM-B ---- 이 손상값이면 쓰기(당기기)를 시작하나
@@ -538,6 +872,77 @@ impl RecipeDef {
     }
 }
 
+// ------------------------------------------------------------------ ---- itemalias ---- 옛 이름 별칭 (서버만 쓴다, 등록 해시 밖)
+
+/// `mc_reg.item_alias` JSON 최대 바이트
+pub const MAX_ALIAS_JSON: usize = 1024;
+/// 모드 하나의 별칭 최대
+pub const MAX_ALIASES: usize = 1024;
+
+/// `mc_reg.item_alias(json)` 한 줄: 세계·플레이어 데이터에 저장된 옛 아이템 이름 `from` 을 읽을 때 `to` 로 바꾸고 damage 를 덮는다.
+/// 이름은 모두 `모드id:이름` 으로 바꿔 둔다. 등록 해시에 안 넣는다 (클라는 몰라도 된다 — 읽기만 하고 보관)
+#[derive(Clone, Debug, PartialEq)]
+pub struct AliasDef {
+    /// 옛 이름 (이 모드 이름공간만)
+    pub from: String,
+    /// 새 이름 (`이름` = 이 모드, `모드id:이름`·`minecraft:이름` 도 됨)
+    pub to: String,
+    /// 덮을 damage. 없으면 저장된 damage 그대로
+    pub damage: Option<i16>,
+}
+
+impl AliasDef {
+    /// `{"from":"insulator","to":"installed_object","damage":3}`
+    pub fn parse(mod_id: &str, json: &[u8]) -> Result<AliasDef, String> {
+        let v: serde_json::Value = serde_json::from_slice(json).map_err(|e| format!("아이템 별칭 JSON 오류: {e}"))?;
+        let o = v.as_object().ok_or("아이템 별칭은 JSON 객체여야 한다")?;
+        if let Some(k) = o.keys().find(|k| !matches!(k.as_str(), "from" | "to" | "damage")) {
+            return Err(format!("아이템 별칭에 모르는 칸 `{k}` (from·to·damage)"));
+        }
+        let from = o.get("from").and_then(|x| x.as_str()).ok_or("아이템 별칭에 `from` 이 없다")?;
+        let from = match from.split_once(':') {
+            None => from,
+            Some((ns, l)) if ns == mod_id => l,
+            Some(_) => return Err(format!("별칭 from `{from}` — 이 모드(`{mod_id}:`) 이름공간만 된다")),
+        };
+        if !super::valid_name(from) {
+            return Err(format!("별칭 from `{from}` 이 [a-z0-9_./]{{1,64}} 가 아니다"));
+        }
+        let to = o.get("to").and_then(|x| x.as_str()).ok_or("아이템 별칭에 `to` 가 없다")?;
+        let to = match to.split_once(':') {
+            None if super::valid_name(to) => format!("{mod_id}:{to}"),
+            Some((ns, l)) if !ns.is_empty() && super::valid_name(l) && ns.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') => to.to_string(),
+            _ => return Err(format!("별칭 to `{to}` 가 `이름`·`모드id:이름` 이 아니다")),
+        };
+        let from = format!("{mod_id}:{from}");
+        if from == to {
+            return Err(format!("별칭 `{from}` 이 자기 자신을 가리킨다"));
+        }
+        let damage = match o.get("damage") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(x) => Some(x.as_i64().filter(|d| (0..=32767).contains(d)).ok_or("별칭 damage 는 0..32767 정수")? as i16),
+        };
+        Ok(AliasDef { from, to, damage })
+    }
+}
+
+/// 한 모드의 별칭 목록에 하나 더하기 검사 — 같은 from 두 번, 체인(to 가 다른 별칭의 from, 또는 from 이 다른 별칭의 to)은 거절
+pub fn alias_conflict(list: &[AliasDef], a: &AliasDef) -> Option<String> {
+    if list.iter().any(|x| x.from == a.from) {
+        return Some(format!("별칭 from `{}` 을 두 번 냈다", a.from));
+    }
+    if list.iter().any(|x| x.from == a.to || x.to == a.from) {
+        return Some(format!("별칭 `{}` → `{}` 가 다른 별칭과 사슬이 된다 (별칭은 한 단계만)", a.from, a.to));
+    }
+    None
+}
+
+/// 저장된 아이템을 별칭으로 바꾼 결과 (번호, damage). NBT(`tag`)는 손대지 않는다
+#[inline]
+pub fn apply_alias(to: (i16, Option<i16>), saved_damage: i16) -> (i16, i16) {
+    (to.0, to.1.unwrap_or(saved_damage))
+}
+
 // ------------------------------------------------------------------ 캐기 (정품 덤프 표에서 고르기)
 
 /// 정품 덤프 (src/dig_table.rs) 의 한 줄 값: (힘, 캐기 가능). 없으면 (1.0, false)
@@ -593,18 +998,25 @@ pub struct ItemSet {
     pub recipes: Resolved,
     /// 해석 못 한 조합법 (모드 id, 까닭) — 로그용
     pub bad: Vec<String>,
+    // ---- itemalias ---- 옛 이름 → (새 번호, 덮을 damage). 저장 이름이 숫자인 옛 저장은 번호표의 옛 번호로
+    aliases: HashMap<String, (i16, Option<i16>)>,
+    alias_nums: HashMap<i16, (i16, Option<i16>)>,
+    /// 별칭이 실제로 바꾼 수 (적재 스레드·서버 스레드 합 — 서버 틱이 주기마다 꺼내 로그 한 줄)
+    pub alias_hits: std::sync::atomic::AtomicU64,
+    /// 받아들인 별칭 (옛 이름, 새 이름, damage) — 로그용
+    pub alias_list: Vec<(String, String, Option<i16>)>,
 }
 
 impl ItemSet {
     /// (번호, 정의) 들로 (조합법 없음)
     pub fn new(list: impl IntoIterator<Item = (u16, ItemDef)>) -> ItemSet {
-        let mut s = ItemSet { defs: HashMap::new(), rows: HashMap::new(), by_name: HashMap::new(), recipes: Resolved { crafting: vec![], smelting: vec![] }, bad: vec![] };
+        let mut s = ItemSet { defs: HashMap::new(), rows: HashMap::new(), by_name: HashMap::new(), recipes: Resolved { crafting: vec![], smelting: vec![] }, bad: vec![], aliases: HashMap::new(), alias_nums: HashMap::new(), alias_hits: Default::default(), alias_list: vec![] };
         for (num, d) in list {
             if Kind::of_num(num) != Some(Kind::Item) {
                 continue;
             }
             let name: &'static str = Box::leak(d.name.clone().into_boxed_str());
-            let row: &'static ItemRow = Box::leak(Box::new(ItemRow { id: num, name, stack: d.stack as i32, block: -1, max_damage: d.durability as i32 }));
+            let row: &'static ItemRow = Box::leak(Box::new(ItemRow { id: num, name, stack: d.stack as i32, block: -1, max_damage: if d.subtypes { 0 } else { d.durability as i32 } })); // ---- eng4 ---- 하위 종류는 안 닳음 (zx.a(int,Random) → zw.m)
             s.rows.insert(num, row);
             s.by_name.insert(d.name.clone(), num);
             s.defs.insert(num, Arc::new(d));
@@ -626,13 +1038,15 @@ impl ItemSet {
                 live.insert(d.name.as_str(), d);
             }
         }
+        let map: Vec<(&String, &u16)> = map.into_iter().collect();
         let list: Vec<(u16, ItemDef)> = map
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|(_, n)| Kind::of_num(**n) == Some(Kind::Item))
             .map(|(name, &n)| (n, live.get(name.as_str()).map(|d| (*d).clone()).unwrap_or_else(|| ItemDef::placeholder(name))))
             .collect();
         let mut s = ItemSet::new(list);
-        for r in regs {
+        for r in regs.clone() {
             for rd in &r.recipes {
                 match s.resolve(rd, vanilla, blocks) {
                     Ok(()) => {}
@@ -640,7 +1054,85 @@ impl ItemSet {
                 }
             }
         }
+        // ---- itemalias ---- 모드마다 검사한 별칭을 모아 번호로. 모드끼리 사슬(to 가 다른 모드 별칭의 from)도 여기서 거절
+        let froms: std::collections::HashSet<&str> = regs.clone().into_iter().flat_map(|r| r.aliases.iter().map(|a| a.from.as_str())).collect();
+        for r in regs {
+            for a in &r.aliases {
+                if froms.contains(a.to.as_str()) {
+                    s.bad.push(format!("별칭 `{}` → `{}`: to 가 다른 별칭의 from 이다 (별칭은 한 단계만)", a.from, a.to));
+                    continue;
+                }
+                let Some((id, _)) = s.look(&a.to, vanilla, blocks) else {
+                    s.bad.push(format!("별칭 `{}` → `{}`: to 를 이 세계에서 못 찾았다", a.from, a.to));
+                    continue;
+                };
+                s.aliases.insert(a.from.clone(), (id, a.damage));
+                if let Some((_, &n)) = map.iter().find(|(k, _)| **k == a.from) {
+                    s.alias_nums.insert(n as i16, (id, a.damage));
+                }
+                s.alias_list.push((a.from.clone(), a.to.clone(), a.damage));
+            }
+        }
         s
+    }
+
+    /// [`alias_nbt`] 본체 (깊이 32 까지)
+    fn alias_nbt_in(&self, c: &mut crate::nbt::Compound, depth: u32) -> u32 {
+        use crate::nbt::Tag;
+        if depth > 32 {
+            return 0;
+        }
+        let mut n = 0;
+        if c.has("Count") {
+            if let Some(Tag::Str(id)) = c.get("id") {
+                if let Some((to, d)) = self.aliases.get(id.as_str()).copied() {
+                    if let Some(name) = self.alias_name(to) {
+                        c.set("id", Tag::Str(name));
+                        if let Some(d) = d {
+                            c.set("Damage", Tag::Short(d));
+                        }
+                        self.alias_hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        n += 1;
+                    }
+                }
+            }
+        }
+        for (_, v) in c.0.iter_mut() {
+            n += self.alias_tag_in(v, depth + 1);
+        }
+        n
+    }
+
+    fn alias_tag_in(&self, t: &mut crate::nbt::Tag, depth: u32) -> u32 {
+        use crate::nbt::Tag;
+        match t {
+            Tag::Compound(c) => self.alias_nbt_in(c, depth),
+            Tag::List(_, l) => l.iter_mut().map(|x| self.alias_tag_in(x, depth)).sum(),
+            _ => 0,
+        }
+    }
+
+    /// 별칭 to 번호의 저장 이름 (proto::Item::to_nbt 와 같은 꼴)
+    fn alias_name(&self, id: i16) -> Option<String> {
+        if let Some(r) = self.rows.get(&(id as u16)).filter(|_| id >= 0) {
+            return Some(r.name.to_string());
+        }
+        crate::block::item(id as i32).map(|r| if r.name.contains(':') { r.name.to_string() } else { format!("minecraft:{}", r.name) })
+    }
+
+    /// ---- itemalias ---- 저장된 아이템 이름(`Some`) 또는 숫자 id(`None` 일 때 `num`)의 별칭. 찾으면 바꾼 수에 1 더한다
+    #[inline]
+    pub fn alias(&self, name: Option<&str>, num: i16) -> Option<(i16, Option<i16>)> {
+        if self.aliases.is_empty() {
+            return None;
+        }
+        let r = match name {
+            Some(n) => self.aliases.get(n),
+            None => self.alias_nums.get(&num),
+        }
+        .copied()?;
+        self.alias_hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Some(r)
     }
 
     /// 이름 → (번호, 블록인가)
@@ -706,7 +1198,7 @@ impl ItemSet {
         self.by_name.get(name).copied()
     }
     pub fn is_empty(&self) -> bool {
-        self.by_name.is_empty() && self.recipes.crafting.is_empty() && self.recipes.smelting.is_empty()
+        self.by_name.is_empty() && self.recipes.crafting.is_empty() && self.recipes.smelting.is_empty() && self.aliases.is_empty()
     }
     pub fn iter(&self) -> impl Iterator<Item = (u16, &Arc<ItemDef>)> {
         let mut v: Vec<(u16, &Arc<ItemDef>)> = self.defs.iter().map(|(n, d)| (*n, d)).collect();
@@ -731,6 +1223,19 @@ pub fn current() -> Option<Arc<ItemSet>> {
 #[inline]
 pub fn with<R>(f: impl FnOnce(&ItemSet) -> Option<R>) -> Option<R> {
     CUR.with(|c| c.borrow().as_deref().and_then(f))
+}
+
+/// ---- itemalias ---- 이 스레드 묶음의 별칭 ([`ItemSet::alias`]). v5 없는 서버는 바로 None
+#[inline]
+pub fn alias(name: Option<&str>, num: i16) -> Option<(i16, Option<i16>)> {
+    with(|s| s.alias(name, num))
+}
+
+/// ---- itemalias ---- 아직 해석 안 한 NBT(청크의 타일 엔티티) 안의 아이템 묶음을 제자리에서 바꾼다: `id` 문자열이 별칭 from 이고
+/// `Count` 가 있는 compound 를 모두 (상자 `Items`·화로·호퍼·모드 컨테이너 칸·주크박스 `RecordItem` 등 형식을 가리지 않고 아래로 내려가며).
+/// id 는 새 이름(문자열), damage 는 별칭 값으로 덮고 그 밖의 칸은 그대로. 바꾼 수를 돌려준다 (합계에도 더함)
+pub fn alias_nbt(c: &mut crate::nbt::Compound) -> u32 {
+    with(|s| (!s.aliases.is_empty()).then(|| s.alias_nbt_in(c, 0))).unwrap_or(0)
 }
 
 /// 번호의 정의 (이 스레드 묶음). 4096 밑은 바로 None
@@ -809,6 +1314,211 @@ mod tests {
         assert_ne!(a.canon(), c.canon());
     }
 
+    /// ---- itemvar ---- variants: subtypes 아이템만, damage 겹침·범위·display 길이 검사, 종류 찾기
+    #[test]
+    fn itemvar_variants_읽기() {
+        let d = ItemDef::parse("rtm", r#"{"name":"installed_object","subtypes":true,"display":"설치물","variants":[{"damage":3,"display":"애자"},{"damage":10,"display":"ATC 지상자"},{"damage":11}]}"#.as_bytes()).unwrap();
+        assert_eq!(d.variants, vec![(3, "애자".to_string()), (10, "ATC 지상자".to_string()), (11, String::new())]);
+        assert_eq!((d.variant(3), d.variant(10), d.variant(11), d.variant(0), d.variant(-1)), (Some("애자"), Some("ATC 지상자"), Some(""), None, None));
+        assert!(!d.damageable(), "subtypes 는 안 닳음 (eng4 그대로)");
+        let e = ItemDef::parse("rtm", br#"{"name":"x","subtypes":true,"variants":[]}"#).unwrap();
+        assert!(e.variants.is_empty());
+        for bad in [
+            r#"{"name":"x","variants":[{"damage":1}]}"#,
+            r#"{"name":"x","subtypes":false,"variants":[{"damage":1}]}"#,
+            r#"{"name":"x","subtypes":true,"variants":[{"damage":1},{"damage":1}]}"#,
+            r#"{"name":"x","subtypes":true,"variants":[{"damage":32768}]}"#,
+            r#"{"name":"x","subtypes":true,"variants":[{"damage":-1}]}"#,
+            r#"{"name":"x","subtypes":true,"variants":[{"display":"a"}]}"#,
+            r#"{"name":"x","subtypes":true,"variants":[{"damage":1,"display":""}]}"#,
+            r#"{"name":"x","subtypes":true,"variants":[{"damage":1,"display":5}]}"#,
+            r#"{"name":"x","subtypes":true,"variants":[3]}"#,
+            r#"{"name":"x","subtypes":true,"variants":{"3":"a"}}"#,
+        ] {
+            assert!(ItemDef::parse("ex", bad.as_bytes()).is_err(), "{bad}");
+        }
+        let many: Vec<String> = (0..=MAX_VARIANTS).map(|k| format!(r#"{{"damage":{k}}}"#)).collect();
+        assert!(ItemDef::parse("ex", format!(r#"{{"name":"x","subtypes":true,"variants":[{}]}}"#, many.join(",")).as_bytes()).is_err(), "개수 상한");
+        let long = "가".repeat(65);
+        assert!(ItemDef::parse("ex", format!(r#"{{"name":"x","subtypes":true,"variants":[{{"damage":1,"display":"{long}"}}]}}"#).as_bytes()).is_err());
+    }
+
+    /// ---- itemvar ---- variants 를 안 쓰는 정의의 정규 바이트·등록 해시는 바뀌기 전(merge1112 5e2c6c59)과 바이트 단위로 같다.
+    /// 아래 값은 바뀌기 전 코드로 잰 것 (같은 Reg 를 5e2c6c59 의 isrv 에서 hash() — 보고서 REPORT-eng-itemvar.md)
+    #[test]
+    fn itemvar_variants_없으면_해시_그대로() {
+        let mut reg = super::super::Reg::default();
+        reg.add("ex", Kind::Item, "plain").unwrap();
+        reg.add_item_def("ex", br#"{"name":"shard","display":"Shard","lore":["a","b"]}"#).unwrap();
+        reg.add_item_def("ex", br#"{"name":"pick","tool":{"kind":"pickaxe","level":2,"speed":7,"damage":2},"durability":300,"hooks":["use_on_block"]}"#).unwrap();
+        reg.add_item_def("ex", br#"{"name":"bun","food":{"heal":5,"saturation":0.6,"always":true},"fuel":100}"#).unwrap();
+        reg.add_item_def("ex", br#"{"name":"gun","using":{"action":"bow","duration":16,"needs_durability":true},"durability":30}"#).unwrap();
+        reg.add_item_def("ex", br#"{"name":"obj","subtypes":true,"display":"Object"}"#).unwrap();
+        reg.add_item_def("ex", br#"{"name":"obj2","subtypes":true,"variants":[]}"#).unwrap();
+        reg.add_recipe(br#"{"type":"shapeless","ingredients":["ex:shard","stick"],"result":{"item":"ex:obj","meta":10}}"#).unwrap();
+        let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        let canon: Vec<String> = reg.items.iter().map(|d| hex(&d.canon())).collect();
+        let h = hex(&reg.hash());
+        eprintln!("[itemvar] golden hash {h}");
+        for c in &canon {
+            eprintln!("[itemvar] golden canon {c}");
+        }
+        assert_eq!(h, GOLDEN_HASH, "기존 정의의 등록 해시가 바뀌었다");
+        assert_eq!(canon.join(","), GOLDEN_CANON, "기존 정의의 정규 바이트가 바뀌었다");
+        // variants 를 더하면 그 아이템 정규 바이트·해시가 바뀐다 (옛 클라는 접속 거절 — 같은 모드인지 확인값)
+        let mut r2 = reg.clone();
+        r2.items[5] = ItemDef::parse("ex", br#"{"name":"obj","subtypes":true,"display":"Object","variants":[{"damage":3,"display":"A"}]}"#).unwrap();
+        assert_ne!(r2.hash(), reg.hash());
+        let c = r2.items[5].canon();
+        assert!(c.starts_with(&reg.items[5].canon()), "예전 바이트 뒤에 덧붙음");
+        let mut r3 = r2.clone();
+        r3.items[5].variants[0].1 = "B".into();
+        assert_ne!(r3.hash(), r2.hash(), "종류 이름만 고쳐도 해시가 바뀐다 (display 와 같음)");
+    }
+
+    /// ---- rtmgaps ---- 정의 칸 `lang`·`glint`·종류 `glint`/`lore`, 설명 줄 32: 없으면 예전 바이트(위 골든 시험), 있으면 뒤에 덧붙고 해시가 바뀐다
+    #[test]
+    fn rtmgaps_정의_칸() {
+        let base = ItemDef::parse("rtm", br#"{"name":"installed_object","subtypes":true,"variants":[{"damage":3,"display":"A"}]}"#).unwrap();
+        assert!(base.lang.is_none() && !base.glint && base.variant_info.is_empty());
+        let d = ItemDef::parse(
+            "rtm",
+            r#"{"name":"installed_object","subtypes":true,"lang":"installedObject","variants":[{"damage":3,"display":"A","glint":true,"lore":["insulator01"]},{"damage":4},{"damage":5,"lore":["m"]}]}"#.as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(d.lang.as_deref(), Some("installedObject"));
+        assert_eq!(d.lang_base("item").as_deref(), Some("item.rtm:installedObject"));
+        assert_eq!(d.variant_info, vec![VariantInfo { damage: 3, glint: true, lore: vec!["insulator01".into()] }, VariantInfo { damage: 5, glint: false, lore: vec!["m".into()] }]);
+        assert!(d.glints(3) && !d.glints(4) && !d.glints(5) && !d.glints(-1));
+        assert_eq!(d.variant_info(5).unwrap().lore, vec!["m".to_string()]);
+        assert!(d.variant_info(4).is_none(), "glint·lore 둘 다 없는 종류는 안 들어간다");
+        // 이름공간까지 적은 lang
+        let d2 = ItemDef::parse("kaiz", br#"{"name":"x","lang":"rtm:itemTrain"}"#).unwrap();
+        assert_eq!(d2.lang_base("item").as_deref(), Some("item.rtm:itemTrain"));
+        assert!(ItemDef::parse("m", br#"{"name":"x","glint":true}"#).unwrap().glints(0));
+        // 설명 줄: 9줄 이상 (RTM 열차 = 모델 이름 + 사용법 8) · 32 넘으면 거절
+        let lore9: Vec<String> = (0..9).map(|i| format!("\"l{i}\"")).collect();
+        let j = format!(r#"{{"name":"t","lore":[{}]}}"#, lore9.join(","));
+        assert_eq!(ItemDef::parse("m", j.as_bytes()).unwrap().lore.len(), 9);
+        let lore33: Vec<String> = (0..33).map(|i| format!("\"l{i}\"")).collect();
+        let j = format!(r#"{{"name":"t","lore":[{}]}}"#, lore33.join(","));
+        assert!(ItemDef::parse("m", j.as_bytes()).unwrap_err().contains("최대 32"));
+        // 틀린 값
+        for bad in [
+            r#"{"name":"x","lang":""}"#,
+            r#"{"name":"x","lang":"a b"}"#,
+            r#"{"name":"x","lang":"a:b:c"}"#,
+            r#"{"name":"x","lang":":a"}"#,
+            r#"{"name":"x","lang":3}"#,
+            r#"{"name":"x","glint":1}"#,
+            r#"{"name":"x","subtypes":true,"variants":[{"damage":1,"glint":"y"}]}"#,
+            r#"{"name":"x","subtypes":true,"variants":[{"damage":1,"lore":"one"}]}"#,
+        ] {
+            assert!(ItemDef::parse("m", bad.as_bytes()).is_err(), "{bad}");
+        }
+        // 정규 바이트: 칸마다 예전 바이트 뒤에 덧붙고, 하나만 바꿔도 다르다
+        let c0 = base.canon();
+        let with = |j: &str| ItemDef::parse("rtm", j.as_bytes()).unwrap().canon();
+        let c_lang = with(r#"{"name":"installed_object","subtypes":true,"variants":[{"damage":3,"display":"A"}],"lang":"installedObject"}"#);
+        let c_glint = with(r#"{"name":"installed_object","subtypes":true,"variants":[{"damage":3,"display":"A"}],"glint":true}"#);
+        let c_vg = with(r#"{"name":"installed_object","subtypes":true,"variants":[{"damage":3,"display":"A","glint":true}]}"#);
+        let c_vl = with(r#"{"name":"installed_object","subtypes":true,"variants":[{"damage":3,"display":"A","lore":["q"]}]}"#);
+        for c in [&c_lang, &c_glint, &c_vg, &c_vl] {
+            assert!(c.starts_with(&c0) && c.len() > c0.len());
+        }
+        let all = [&c0, &c_lang, &c_glint, &c_vg, &c_vl];
+        for i in 0..all.len() {
+            for k in i + 1..all.len() {
+                assert_ne!(all[i], all[k], "{i} {k}");
+            }
+        }
+    }
+
+    /// ---- rtmgaps2 ---- 종류 통째 열쇠(`variants[].lang` 하나·목록)·`info`(subtypes 아니어도): 없으면 예전 바이트, 있으면 뒤에 덧붙고 해시가 바뀐다
+    #[test]
+    fn rtmgaps2_종류_열쇠와_info() {
+        let d = ItemDef::parse(
+            "kaiz",
+            r#"{"name":"mirror","subtypes":true,"variants":[{"damage":0,"display":"거울판","lang":"rtm:mirror.plate"},{"damage":20,"lang":["rtm:mirror.block.0"]},{"damage":21}]}"#.as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(d.variant_lang(0), Some(&["rtm:mirror.plate".to_string()][..]));
+        assert_eq!(d.variant_lang(20), Some(&["rtm:mirror.block.0".to_string()][..]));
+        assert_eq!((d.variant_lang(21), d.variant_lang(-1)), (None, None));
+        let b = ItemDef::parse("rtm", br#"{"name":"bullet","subtypes":true,"variants":[{"damage":4,"lang":["rtm:bullet.1","ammo"]},{"damage":5,"lang":["rtm:bullet.1","bullet"]}]}"#).unwrap();
+        assert_eq!(b.variant_lang(4).unwrap(), &["rtm:bullet.1".to_string(), "ammo".to_string()]);
+        // info: subtypes 아니어도, 종류 lore 가 있는 종류는 그것
+        let sig = ItemDef::parse("rtm", br#"{"name":"item_signal","info":["SignalDefault"],"lore":["u"]}"#).unwrap();
+        assert_eq!(sig.default_info(0), &["SignalDefault".to_string()]);
+        let mixed = ItemDef::parse("rtm", br#"{"name":"x","subtypes":true,"info":["base"],"variants":[{"damage":1,"lore":["one"]},{"damage":2,"glint":true}]}"#).unwrap();
+        assert_eq!((mixed.default_info(1), mixed.default_info(2), mixed.default_info(3)), (&["one".to_string()][..], &["base".to_string()][..], &["base".to_string()][..]));
+        assert!(ItemDef::placeholder("rtm:x").default_info(0).is_empty());
+        for bad in [
+            r#"{"name":"x","subtypes":true,"variants":[{"damage":1,"lang":""}]}"#,
+            r#"{"name":"x","subtypes":true,"variants":[{"damage":1,"lang":"a b"}]}"#,
+            r#"{"name":"x","subtypes":true,"variants":[{"damage":1,"lang":[]}]}"#,
+            r#"{"name":"x","subtypes":true,"variants":[{"damage":1,"lang":["a","b","c","d","e"]}]}"#,
+            r#"{"name":"x","subtypes":true,"variants":[{"damage":1,"lang":[3]}]}"#,
+            r#"{"name":"x","subtypes":true,"variants":[{"damage":1,"lang":{"k":"v"}}]}"#,
+            r#"{"name":"x","info":"one"}"#,
+            r#"{"name":"x","info":[1]}"#,
+        ] {
+            assert!(ItemDef::parse("m", bad.as_bytes()).is_err(), "{bad}");
+        }
+        let info33: Vec<String> = (0..33).map(|i| format!("\"l{i}\"")).collect();
+        assert!(ItemDef::parse("m", format!(r#"{{"name":"t","info":[{}]}}"#, info33.join(",")).as_bytes()).is_err(), "info 도 32 줄까지");
+        // 정규 바이트: 없으면 예전 그대로(골든 시험), 있으면 덧붙음·서로 다름
+        let with = |j: &str| ItemDef::parse("rtm", j.as_bytes()).unwrap().canon();
+        let c0 = with(r#"{"name":"m","subtypes":true,"variants":[{"damage":0,"display":"A"}]}"#);
+        let c_vl = with(r#"{"name":"m","subtypes":true,"variants":[{"damage":0,"display":"A","lang":"rtm:mirror.plate"}]}"#);
+        let c_vl2 = with(r#"{"name":"m","subtypes":true,"variants":[{"damage":0,"display":"A","lang":["rtm:mirror.plate","ammo"]}]}"#);
+        let c_info = with(r#"{"name":"m","subtypes":true,"variants":[{"damage":0,"display":"A"}],"info":["i"]}"#);
+        for c in [&c_vl, &c_vl2, &c_info] {
+            assert!(c.starts_with(&c0) && c.len() > c0.len());
+        }
+        assert!(c_vl != c_vl2 && c_vl != c_info && c_vl2 != c_info);
+        let p0 = with(r#"{"name":"p"}"#);
+        let p_info = with(r#"{"name":"p","info":["i"]}"#);
+        assert!(p_info.starts_with(&p0) && p_info.len() > p0.len(), "subtypes 아닌 아이템도 info 만 덧붙음");
+    }
+
+    /// ---- rtmgaps2 ---- 설명 줄 번역 표시 `{@열쇠|인자…}` (StatCollector.translateToLocal / translateToLocalFormatted)
+    #[test]
+    fn rtmgaps2_설명_줄_번역() {
+        let table: std::collections::HashMap<&str, &str> = [
+            ("usage.train.0", "Right click: ride"),
+            ("item.marker.height", "Height"),
+            ("item.ticket.remaining", "Remaining"),
+            ("fmt.two", "%s → %d"),
+            ("fmt.pos", "%2$s/%1$s"),
+            ("fmt.pct", "100%% %s"),
+            ("fmt.odd", "%x %5s %s"),
+        ]
+        .into();
+        let lang = |k: &str| table.get(k).map(|v| v.to_string());
+        let t = |l: &str| tr_line(l, &lang);
+        assert_eq!(t("plain §7text"), "plain §7text");
+        assert_eq!(t("{@usage.train.0}"), "Right click: ride");
+        assert_eq!(t("§7{@item.marker.height}: 3"), "§7Height: 3", "원본 ItemBlockMarker: 회색 + 번역 + \": N\"");
+        assert_eq!(t("{@item.ticket.remaining}:{@missing.key}"), "Remaining:missing.key", "못 찾으면 열쇠 그대로 (StatCollector)");
+        assert_eq!(t("{@fmt.two|a|7}"), "a → 7");
+        assert_eq!(t("{@fmt.pos|x|y}"), "y/x", "번호 자리");
+        assert_eq!(t("{@fmt.pct|z}"), "100% z");
+        assert_eq!(t("{@fmt.two|only}"), "only → %d", "인자가 모자라면 자리 그대로");
+        assert_eq!(t("{@fmt.odd|q}"), "%x %5s q", "모르는 꼴은 그대로");
+        assert_eq!(t("{@usage.train.0|extra}"), "Right click: ride", "% 없는 글에 인자는 무시");
+        // 틀린 꼴은 글자 그대로
+        assert_eq!(t("{@}"), "{@}");
+        assert_eq!(t("{@a b}"), "{@a b}");
+        assert_eq!(t("{@usage.train.0"), "{@usage.train.0");
+        assert_eq!(t("{@ {@usage.train.0}"), "{@ Right click: ride");
+        assert_eq!(t("a{b}c {@item.marker.height}{@item.marker.height}"), "a{b}c HeightHeight");
+        assert_eq!(t("한글 {@item.marker.height} 끝"), "한글 Height 끝");
+    }
+
+    const GOLDEN_HASH: &str = "3fb0ce475fada492f079d30fd9adc82c65463d24efd986f912359731b570a2b0";
+    const GOLDEN_CANON: &str = "000865783a706c61696e4000000000000000000865783a706c61696e00,000865783a736861726440000000000000000005536861726402000161000162,000765783a7069636b01012c010240e000004000000000080000000765783a7069636b00,000665783a62756e4000000001053f19999a01000064000665783a62756e00,000665783a67756e40001e0000000000000665783a67756e007573696e672d7638040000001001,000665783a6f626a400000000000000000064f626a6563740073756274797065732d7631,000765783a6f626a324000000000000000000765783a6f626a320073756274797065732d7631";
+
     #[test]
     fn 조합법_읽기() {
         let r = RecipeDef::parse(br#"{"type":"shaped","pattern":["SSS"," T "," T "],"key":{"S":"ex:shard","T":"stick"},"result":{"item":"ex:pick"}}"#).unwrap();
@@ -884,5 +1594,119 @@ mod tests {
             }
         }
         assert_eq!(n, 4 * 5 * 256);
+    }
+
+    // ---- itemalias ----
+    #[test]
+    fn itemalias_json_검사() {
+        let a = AliasDef::parse("rtm", br#"{"from":"insulator","to":"installed_object","damage":3}"#).unwrap();
+        assert_eq!(a, AliasDef { from: "rtm:insulator".into(), to: "rtm:installed_object".into(), damage: Some(3) });
+        let a = AliasDef::parse("rtm", br#"{"from":"rtm:old","to":"other:new"}"#).unwrap();
+        assert_eq!((a.from.as_str(), a.to.as_str(), a.damage), ("rtm:old", "other:new", None), "모드id: 붙은 from·다른 모드 to, damage 없으면 그대로");
+        assert_eq!(AliasDef::parse("rtm", br#"{"from":"x","to":"minecraft:stick","damage":0}"#).unwrap().to, "minecraft:stick");
+        for bad in [
+            r#"{"from":"other:insulator","to":"installed_object"}"#,
+            r#"{"from":"insulator","to":"insulator"}"#,
+            r#"{"from":"rtm:insulator","to":"rtm:insulator"}"#,
+            r#"{"from":"insulator","to":"installed_object","damage":-1}"#,
+            r#"{"from":"insulator","to":"installed_object","damage":32768}"#,
+            r#"{"from":"insulator","to":"installed_object","damage":"3"}"#,
+            r#"{"from":"Insulator","to":"installed_object"}"#,
+            r#"{"from":"insulator","to":"Bad Name"}"#,
+            r#"{"from":"insulator","to":":x"}"#,
+            r#"{"from":"insulator"}"#,
+            r#"{"to":"installed_object"}"#,
+            r#"{"from":"insulator","to":"installed_object","meta":3}"#,
+            r#"["insulator","installed_object"]"#,
+            r#"not json"#,
+        ] {
+            assert!(AliasDef::parse("rtm", bad.as_bytes()).is_err(), "{bad}");
+        }
+        // 한 모드 안: 같은 from 두 번·사슬 거절, 등록 해시에는 안 들어간다
+        let mut reg = super::super::Reg::default();
+        reg.add_item_def("rtm", br#"{"name":"installed_object","subtypes":true}"#).unwrap();
+        let h0 = reg.hash();
+        assert_eq!(reg.add_item_alias("rtm", br#"{"from":"insulator","to":"installed_object","damage":3}"#), Ok(0));
+        assert!(reg.add_item_alias("rtm", br#"{"from":"insulator","to":"installed_object","damage":4}"#).is_err(), "같은 from 두 번");
+        assert!(reg.add_item_alias("rtm", br#"{"from":"older","to":"insulator"}"#).is_err(), "사슬: to 가 다른 별칭의 from");
+        assert!(reg.add_item_alias("rtm", br#"{"from":"installed_object","to":"x"}"#).is_err(), "사슬: from 이 다른 별칭의 to");
+        assert_eq!(reg.add_item_alias("rtm", br#"{"from":"atc","to":"installed_object","damage":10}"#), Ok(1));
+        assert_eq!(reg.aliases.len(), 2);
+        assert_eq!(reg.hash(), h0, "별칭은 등록 해시 밖 (옛 클라 호환 영향 없음)");
+    }
+
+    #[test]
+    fn itemalias_바꾸기_이름_damage_nbt() {
+        let mut reg = super::super::Reg::default();
+        reg.add_item_def("ex", br#"{"name":"obj","subtypes":true}"#).unwrap();
+        reg.add_item_def("ex", br#"{"name":"old"}"#).unwrap(); // 옛 등록이 남아 있어도 별칭이 이긴다
+        reg.add_item_alias("ex", br#"{"from":"old","to":"obj","damage":3}"#).unwrap();
+        reg.add_item_alias("ex", br#"{"from":"gone","to":"obj"}"#).unwrap(); // 등록은 빠지고 번호표에만 남은 옛 이름, damage 그대로
+        reg.add_item_alias("ex", br#"{"from":"van","to":"minecraft:stick","damage":0}"#).unwrap();
+        reg.add_item_alias("ex", br#"{"from":"nowhere","to":"ex:missing"}"#).unwrap(); // to 를 못 찾음 → 버림
+        let mut other = super::super::Reg::default();
+        other.add_item_alias("zz", br#"{"from":"a","to":"ex:old"}"#).unwrap(); // 모드끼리 사슬 → 버림
+        let map: std::collections::BTreeMap<String, u16> =
+            [("ex:obj".to_string(), 4096u16), ("ex:old".to_string(), 4097), ("ex:gone".to_string(), 4098)].into();
+        let van = |n: &str| (n == "stick").then_some((280i16, false));
+        let s = ItemSet::from_table(map.iter(), [&reg, &other], &van, &|_| None);
+        assert_eq!(s.bad.len(), 2, "{:?}", s.bad);
+        assert!(s.bad.iter().any(|e| e.contains("ex:missing")) && s.bad.iter().any(|e| e.contains("zz:a")), "{:?}", s.bad);
+        assert_eq!(s.alias(Some("ex:old"), 0), Some((4096, Some(3))));
+        assert_eq!(s.alias(Some("ex:gone"), 0), Some((4096, None)));
+        assert_eq!(s.alias(Some("ex:van"), 0), Some((280, Some(0))));
+        assert_eq!(s.alias(None, 4097), Some((4096, Some(3))), "숫자 id 로 저장된 옛 번호도");
+        assert_eq!(s.alias(Some("ex:obj"), 0), None);
+        assert_eq!(s.alias(None, 4096), None);
+        assert_eq!(s.alias(Some("zz:a"), 0), None);
+        assert_eq!(s.alias_hits.load(std::sync::atomic::Ordering::Relaxed), 4, "실제로 바꾼 것만 센다");
+        assert_eq!(apply_alias((4096, Some(3)), 7), (4096, 3));
+        assert_eq!(apply_alias((4096, None), 7), (4096, 7));
+        // 공용 지점 proto::Item::from_nbt: 이 스레드에 묶음을 걸면 이름·damage 가 바뀌고 Count·tag 는 그대로
+        install(Some(Arc::new(s)));
+        let mut c = crate::nbt::Compound::new();
+        c.set("id", crate::nbt::Tag::Str("ex:old".into()));
+        c.set("Count", crate::nbt::Tag::Byte(5));
+        c.set("Damage", crate::nbt::Tag::Short(9));
+        let mut t = crate::nbt::Compound::new();
+        t.set("keep", crate::nbt::Tag::Int(42));
+        c.set("tag", crate::nbt::Tag::Compound(t.clone()));
+        let it = crate::proto::Item::from_nbt(&c).unwrap();
+        assert_eq!((it.id, it.count, it.damage, it.tag.as_ref()), (4096, 5, 3, Some(&t)));
+        c.set("id", crate::nbt::Tag::Str("ex:gone".into()));
+        assert_eq!(crate::proto::Item::from_nbt(&c).map(|i| (i.id, i.damage)), Some((4096, 9)), "damage 없는 별칭은 저장값 그대로");
+        c.set("id", crate::nbt::Tag::Short(4097));
+        assert_eq!(crate::proto::Item::from_nbt(&c).map(|i| (i.id, i.damage)), Some((4096, 3)), "옛 숫자 저장");
+        c.set("id", crate::nbt::Tag::Str("ex:obj".into()));
+        assert_eq!(crate::proto::Item::from_nbt(&c).map(|i| (i.id, i.damage)), Some((4096, 9)), "별칭 아닌 이름은 그대로");
+        let back = crate::proto::Item::from_nbt(&c).unwrap().to_nbt(None);
+        assert_eq!(back.str("id"), "ex:obj", "저장은 새 이름");
+        assert_eq!(current().unwrap().alias_hits.load(std::sync::atomic::Ordering::Relaxed), 7);
+        // 해석 전 타일 NBT (청크 TileEntities): 형식을 가리지 않고 Count 있는 아이템 묶음만, 이름 문자열·damage 덮기, tag 그대로
+        use crate::nbt::{Compound, Tag};
+        let item = |id: &str, dmg: i16| {
+            let mut c = Compound::new();
+            c.set("id", Tag::Str(id.into()));
+            c.set("Count", Tag::Byte(2));
+            c.set("Damage", Tag::Short(dmg));
+            c.set("tag", Tag::Compound(t.clone()));
+            c
+        };
+        let mut te = Compound::new();
+        te.set("id", Tag::Str("ex:old".into())); // Count 없는 묶음(타일 자신)은 안 바꾼다
+        te.set("Items", Tag::List(10, vec![Tag::Compound(item("ex:old", 0)), Tag::Compound(item("ex:obj", 1)), Tag::Compound(item("ex:gone", 6))]));
+        te.set("RecordItem", Tag::Compound(item("ex:van", 4)));
+        assert_eq!(alias_nbt(&mut te), 3);
+        assert_eq!(te.str("id"), "ex:old");
+        let l: Vec<&Compound> = te.list("Items").iter().filter_map(Tag::compound).collect();
+        assert_eq!((l[0].str("id"), l[0].int("Damage"), l[0].int("Count"), l[0].compound("tag")), ("ex:obj", 3, 2, Some(&t)));
+        assert_eq!((l[1].str("id"), l[1].int("Damage")), ("ex:obj", 1));
+        assert_eq!((l[2].str("id"), l[2].int("Damage")), ("ex:obj", 6), "damage 없는 별칭");
+        assert_eq!(te.compound("RecordItem").map(|c| c.str("id")), Some("minecraft:stick"));
+        assert_eq!(alias_nbt(&mut te), 0, "두 번 바꿔도 같다");
+        install(None);
+        assert_eq!(alias_nbt(&mut te), 0, "v5 없는 스레드");
+        c.set("id", crate::nbt::Tag::Str("minecraft:stick".into()));
+        assert_eq!(crate::proto::Item::from_nbt(&c).map(|i| (i.id, i.damage)), Some((280, 9)), "v5 없는 스레드는 예전 그대로");
     }
 }

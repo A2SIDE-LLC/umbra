@@ -44,8 +44,35 @@ impl Server {
         }
     }
 
+    /// 모든 차원의 들어와 있는 사람에게 권한 사건 + 명령 나무를 다시 (PlayerList.sendPlayerPermissionLevel — LAN 공개 뒤)
+    pub(crate) fn resend_perms_all(&mut self) {
+        let mut dims = vec![self.world.dim];
+        dims.extend(self.dims.parked.iter().map(|s| s.world.dim));
+        for d in dims {
+            crate::dim::with_dim(self, d, |s| {
+                for i in 0..s.players.len() {
+                    if s.players[i].joined {
+                        crate::cmd13::declare::send_perm(s, i);
+                    }
+                }
+            });
+        }
+    }
+
     pub(crate) fn lan(&self) -> Option<(i32, bool)> {
         self.shared.lan.lock().ok().and_then(|g| *g)
+    }
+
+    /// ---- lanmods ---- LAN 공개 중 보낼 모드 정책 ([`Handle::set_lan_policy`])
+    pub(crate) fn lan_policy(&self) -> Option<crate::v6::Policy> {
+        self.shared.lan_policy.lock().ok().and_then(|g| g.clone())
+    }
+
+    /// ---- lanmods ---- 시험: 포트를 안 열고 LAN 공개 상태·정책만 둔다 (`Handle::set_lan`·`set_lan_policy` 와 같은 칸)
+    #[cfg(test)]
+    pub(crate) fn test_lan(&self, lan: Option<(i32, bool)>, policy: Option<crate::v6::Policy>) {
+        *self.shared.lan.lock().unwrap() = lan;
+        *self.shared.lan_policy.lock().unwrap() = policy;
     }
 
     /// bpo.a(adp.a, boolean) shareToLAN: LAN 포트를 새로 열어(로컬 서버로 넘김) bpr(ThreadLanServerPing)을
@@ -55,6 +82,7 @@ impl Server {
         let first = if let Ok(mut g) = self.shared.lan.lock() {
             let first = g.is_none();
             *g = Some((mode, cheats));
+            self.shared.lan_perm_dirty.store(true, Ordering::SeqCst);
             first
         } else {
             return None;
@@ -75,16 +103,8 @@ impl Server {
                 match listener.accept() {
                     Ok((a, _)) => {
                         let Ok(b) = std::net::TcpStream::connect(("127.0.0.1", target)) else { continue };
-                        let (Ok(mut a2), Ok(mut b2)) = (a.try_clone(), b.try_clone()) else { continue };
-                        let (mut a, mut b) = (a, b);
-                        std::thread::spawn(move || {
-                            let _ = std::io::copy(&mut a2, &mut b2);
-                            let _ = b2.shutdown(std::net::Shutdown::Both);
-                        });
-                        std::thread::spawn(move || {
-                            let _ = std::io::copy(&mut b, &mut a);
-                            let _ = a.shutdown(std::net::Shutdown::Both);
-                        });
+                        // ---- lan16 ---- 반쯤 닫기 중계 + 받은 소켓 막힘 모드 (Windows 비차단 상속) — conn.rs splice
+                        crate::conn::splice(a, b);
                     }
                     Err(_) => std::thread::sleep(Duration::from_millis(50)),
                 }

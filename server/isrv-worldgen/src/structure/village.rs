@@ -1119,7 +1119,7 @@ impl Default for MapGen {
 
 impl MapGen {
     /// aqv.a(int,int) canSpawnStructureAtCoords
-    fn can_spawn(&self, seed: i64, biomes: &mut Biomes, i: i32, j: i32) -> bool {
+    pub(crate) fn can_spawn(&self, seed: i64, biomes: &mut Biomes, i: i32, j: i32) -> bool {
         let (k, l) = (i, j);
         let (mut i, mut j) = (i, j);
         if i < 0 {

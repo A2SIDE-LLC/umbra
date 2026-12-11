@@ -29,7 +29,8 @@ pub fn populate_overworld<W: WorldAccess>(o: &mut Overworld, cx: i32, cz: i32, w
     let a = r.next_long() / 2 * 2 + 1;
     let b = r.next_long() / 2 * 2 + 1;
     r.set_seed((cx as i64).wrapping_mul(a).wrapping_add((cz as i64).wrapping_mul(b)) ^ seed);
-    let s = o.settings.clone();
+    let mut s = o.settings.clone();
+    s.seed = seed;
     // aoa.a(amv,int,int): 폐광·마을·요새·사원·신전 generateStructure (같은 rand)
     let village = match structures {
         Some(sh) => sh.populate(w, &mut r, cx, cz),
@@ -91,6 +92,10 @@ fn decorate<W: WorldAccess>(st_: &mut DecoState, s: &Settings, w: &mut W, r: &mu
             } else {
                 let base = base_of(b);
                 decorator(st_, s, w, r, b, base.id, base.deco, x, z);
+                // ---- fix12s-struct ---- 1.12 늪 M(134)도 aof 객체 → 화석
+                if s.v112 && matches!(base.kind, Kind::Swamp) && r.next_int_n(64) == 0 {
+                    crate::structure::fossil::generate(w, s.seed, x, z);
+                }
             }
         }
         AemMode::No => decorate_own(st_, s, w, r, b, x, z),
@@ -134,6 +139,10 @@ fn decorate_own<W: WorldAccess>(st_: &mut DecoState, s: &Settings, w: &mut W, r:
                 let pz = r.next_int_n(16) + 8;
                 let py = height_at(w, x + px, z + pz) + 1;
                 desert_well(w, x + px, py, z + pz);
+            }
+            // ---- fix12s-struct ---- 1.12 ano.a: nextInt(64) == 0 → azw 화석
+            if s.v112 && r.next_int_n(64) == 0 {
+                crate::structure::fossil::generate(w, s.seed, x, z);
             }
         }
         Kind::Forest { ty } => {
@@ -265,6 +274,13 @@ fn decorate_own<W: WorldAccess>(st_: &mut DecoState, s: &Settings, w: &mut W, r:
                 let px = r.next_int_n(16) + 8;
                 let pz = r.next_int_n(16) + 8;
                 vines(w, r, x + px, 128, z + pz);
+            }
+        }
+        // ---- fix12s-struct ---- 1.12 aof BiomeSwamp.a: super 다음 nextInt(64) == 0 → azw 화석
+        Kind::Swamp if s.v112 => {
+            decorator(st_, s, w, r, b, b.id, d, x, z);
+            if r.next_int_n(64) == 0 {
+                crate::structure::fossil::generate(w, s.seed, x, z);
             }
         }
         _ => decorator(st_, s, w, r, b, b.id, d, x, z),

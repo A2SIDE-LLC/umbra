@@ -173,12 +173,24 @@ fn update_consumer(srv: &mut Server, x: i32, y: i32, z: i32, depth: u32) {
             let on = consumer_powered(srv, lx, ly, lz, None) || consumer_powered(srv, lx, ly + 1, lz, None);
             if on != (lower & 4 != 0) {
                 srv.world.set(lx, ly, lz, if on { lower | 4 } else { lower & !4 });
+                let mut fx = crate::proto::Out::id(0x28);
+                fx.i32(crate::v1122::wire::door_fx_id(id, on, crate::v1122::combat::on(srv)))
+                    .pos(lx, ly, lz)
+                    .i32(0)
+                    .bool(false);
+                srv.broadcast(fx);
             }
         }
         96 | 167 | 107 | 183..=187 => {
             let on = consumer_powered(srv, x, y, z, None);
             if on != (s & 4 != 0) {
                 srv.world.set(x, y, z, if on { s | 4 } else { s & !4 });
+                let mut fx = crate::proto::Out::id(0x28);
+                fx.i32(crate::v1122::wire::door_fx_id(id, on, crate::v1122::combat::on(srv)))
+                    .pos(x, y, z)
+                    .i32(0)
+                    .bool(false);
+                srv.broadcast(fx);
             }
         }
         75 | 76 => {

@@ -26,6 +26,21 @@ pub const CH_CONTENT: &str = "gesshoku:content";
 /// 한 메시지 바이트 (클라 content::MAX_MSG 32767 보다 작게)
 const MSG_BUDGET: usize = 30_000;
 
+/// ---- itemvar ---- 탭 칸 하나: 이름(`"이름"`) 또는 이름 + 손상값(`{"item":"이름","damage":3}`).
+/// 이름만 적은 아이템이 `variants` 를 가졌으면 그 종류를 차례로 모두 (원본 포지 getSubItems)
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TabItem {
+    pub name: String,
+    /// None = 이름만 (손상값 0, variants 가 있으면 모두)
+    pub damage: Option<u16>,
+}
+
+impl TabItem {
+    pub fn name(n: &str) -> TabItem {
+        TabItem { name: n.to_string(), damage: None }
+    }
+}
+
 /// `mc_reg.creative_tab` 하나
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TabSpec {
@@ -33,22 +48,39 @@ pub struct TabSpec {
     pub id: String,
     /// 탭 이름 (없으면 모드 이름)
     pub title: Option<String>,
-    /// 아이콘 이름 (없으면 탭 첫 아이템)
-    pub icon: Option<String>,
+    /// 아이콘 (없으면 탭 첫 아이템)
+    pub icon: Option<TabItem>,
     /// 넣을 것 (등록 이름·`모드id:이름`·`minecraft:이름`, 엔티티 이름이면 그 소환 알). None = 이 모드의 나머지 전부
-    pub items: Option<Vec<String>>,
-    /// `items` 가 없을 때 빼 둘 이름 (기술 블록 등)
-    pub hide: Vec<String>,
+    pub items: Option<Vec<TabItem>>,
+    /// `items` 가 없을 때 빼 둘 것 (기술 블록 등)
+    pub hide: Vec<TabItem>,
 }
 
-fn names(v: &serde_json::Value, k: &str) -> Result<Option<Vec<String>>, String> {
+/// ---- itemvar ---- `"이름"` 또는 `{"item":"이름","damage":n}`
+fn tab_item(x: &serde_json::Value, k: &str) -> Result<TabItem, String> {
+    let name_ok = |s: &str| !s.is_empty() && s.len() <= 97;
+    match x {
+        serde_json::Value::String(s) if name_ok(s) => Ok(TabItem::name(s)),
+        serde_json::Value::Object(o) => {
+            let n = o.get("item").and_then(|v| v.as_str()).filter(|s| name_ok(s)).ok_or_else(|| format!("`{k}` 의 객체에 이름 `item` 이 없다"))?;
+            let damage = match o.get("damage") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(v) => Some(v.as_i64().filter(|d| (0..=32767).contains(d)).ok_or_else(|| format!("`{k}` 의 damage 는 0..32767 정수"))? as u16),
+            };
+            Ok(TabItem { name: n.to_string(), damage })
+        }
+        _ => Err(format!("`{k}` 원소는 이름 문자열 또는 {{\"item\":이름,\"damage\":n}} 이어야 한다")),
+    }
+}
+
+fn names(v: &serde_json::Value, k: &str) -> Result<Option<Vec<TabItem>>, String> {
     match v.get(k) {
         None | Some(serde_json::Value::Null) => Ok(None),
         Some(serde_json::Value::Array(a)) => {
             if a.len() > MAX_TAB_ITEMS {
                 return Err(format!("`{k}` 는 {MAX_TAB_ITEMS} 개까지"));
             }
-            a.iter().map(|x| x.as_str().filter(|s| !s.is_empty() && s.len() <= 97).map(String::from).ok_or_else(|| format!("`{k}` 원소는 이름 문자열이어야 한다"))).collect::<Result<Vec<_>, _>>().map(Some)
+            a.iter().map(|x| tab_item(x, k)).collect::<Result<Vec<_>, _>>().map(Some)
         }
         Some(_) => Err(format!("`{k}` 는 이름 목록이어야 한다")),
     }
@@ -75,8 +107,7 @@ impl TabSpec {
         };
         let icon = match v.get("icon") {
             None | Some(serde_json::Value::Null) => None,
-            Some(serde_json::Value::String(t)) if !t.is_empty() && t.len() <= 97 => Some(t.clone()),
-            Some(_) => return Err("`icon` 은 이름 문자열이어야 한다".into()),
+            Some(x) => Some(tab_item(x, "icon").map_err(|_| "`icon` 은 이름 문자열 또는 {\"item\":이름,\"damage\":n} 이어야 한다".to_string())?),
         };
         let items = names(&v, "items")?;
         let hide = names(&v, "hide")?.unwrap_or_default();
@@ -93,11 +124,16 @@ pub struct Tab {
     pub items: Vec<(i32, u16)>,
 }
 
-/// 등록 한 줄 → 크리에이티브 칸 (블록·아이템 = (번호, 0), 엔티티 = 소환 알 (383, 번호), 알 없는 엔티티 = None)
-fn stack_of(kind: Kind, full: &str, num: u16, reg: &Reg) -> Option<(i32, u16)> {
+/// 등록 한 줄 → 크리에이티브 칸 (블록·아이템 = (번호, 0), 엔티티 = 소환 알 (383, 번호), 알 없는 엔티티 = 없음).
+/// ---- itemvar ---- `variants` 가 있는 아이템은 종류마다 (번호, 손상값) 한 칸씩 정의 순서대로
+fn stack_of(kind: Kind, full: &str, num: u16, reg: &Reg) -> Vec<(i32, u16)> {
     match kind {
-        Kind::Block | Kind::Item => Some((num as i32, 0)),
-        Kind::Entity => reg.ent(full).and_then(|d| d.egg).map(|_| (EGG_ITEM, num)),
+        Kind::Item => match reg.item(full).filter(|d| !d.variants.is_empty()) {
+            Some(d) => d.variants.iter().map(|(k, _)| (num as i32, *k)).collect(),
+            None => vec![(num as i32, 0)],
+        },
+        Kind::Block => vec![(num as i32, 0)],
+        Kind::Entity => reg.ent(full).and_then(|d| d.egg).map(|_| (EGG_ITEM, num)).into_iter().collect(),
     }
 }
 
@@ -105,12 +141,13 @@ fn stack_of(kind: Kind, full: &str, num: u16, reg: &Reg) -> Option<(i32, u16)> {
 /// 돌려주는 것: (탭, 못 찾은 이름 경고)
 pub fn build<'a>(mods: impl IntoIterator<Item = (&'a Manifest, &'a Reg)>, table: &HashMap<String, u16>, vanilla: &dyn Fn(&str) -> Option<(i32, u16)>) -> (Vec<Tab>, Vec<String>) {
     let mods: Vec<(&Manifest, &Reg)> = mods.into_iter().collect();
-    // 모든 모드의 등록 이름 → 칸 (다른 모드 것도 탭에 넣을 수 있다 — 포지도 그렇다)
-    let mut all: HashMap<&str, (i32, u16)> = HashMap::new();
+    // 모든 모드의 등록 이름 → 칸들 (다른 모드 것도 탭에 넣을 수 있다 — 포지도 그렇다)
+    let mut all: HashMap<&str, Vec<(i32, u16)>> = HashMap::new();
     for (_, reg) in &mods {
         for (kind, full) in &reg.entries {
             if let Some(&n) = table.get(full) {
-                if let Some(s) = stack_of(*kind, full, n, reg) {
+                let s = stack_of(*kind, full, n, reg);
+                if !s.is_empty() {
                     all.insert(full.as_str(), s);
                 }
             }
@@ -120,13 +157,26 @@ pub fn build<'a>(mods: impl IntoIterator<Item = (&'a Manifest, &'a Reg)>, table:
     let mut tabs = Vec::new();
     for (m, reg) in &mods {
         // 이 모드 것 (등록 순서)
-        let own: Vec<(&str, (i32, u16))> = reg.entries.iter().filter_map(|(_, full)| all.get(full.as_str()).map(|s| (full.as_str(), *s))).collect();
-        let resolve = |n: &str| -> Option<(i32, u16)> {
+        let own: Vec<(i32, u16)> = reg.entries.iter().filter_map(|(_, full)| all.get(full.as_str())).flatten().copied().collect();
+        let resolve = |t: &TabItem| -> Option<Vec<(i32, u16)>> {
+            let n = t.name.as_str();
             let full = if n.contains(':') { n.to_string() } else { format!("{}:{n}", m.id) };
-            if let Some(v) = full.strip_prefix("minecraft:") {
-                return vanilla(v);
+            let base = match full.strip_prefix("minecraft:") {
+                Some(v) => vec![vanilla(v)?],
+                None => all.get(full.as_str())?.clone(),
+            };
+            match t.damage {
+                None => Some(base),
+                // ---- itemvar ---- 손상값을 적었으면 그 한 칸 (소환 알은 손상값이 엔티티 번호라 못 바꾼다)
+                Some(d) => {
+                    let first = *base.first()?;
+                    (first.0 != EGG_ITEM || full.starts_with("minecraft:")).then_some(vec![(first.0, d)])
+                }
             }
-            all.get(full.as_str()).copied()
+        };
+        let label = |t: &TabItem| match t.damage {
+            Some(d) => format!("{}#{d}", t.name),
+            None => t.name.clone(),
         };
         let mut push = |id: String, title: String, icon: Option<(i32, u16)>, items: Vec<(i32, u16)>, warn: &mut Vec<String>| {
             if items.is_empty() {
@@ -144,7 +194,7 @@ pub fn build<'a>(mods: impl IntoIterator<Item = (&'a Manifest, &'a Reg)>, table:
             tabs.push(Tab { id, title, icon: icon.unwrap_or(items[0]), items });
         };
         if reg.tabs.is_empty() {
-            push(m.id.clone(), m.name.clone(), None, own.iter().map(|(_, s)| *s).collect(), &mut warn);
+            push(m.id.clone(), m.name.clone(), None, own.clone(), &mut warn);
             continue;
         }
         // 나누기: 이름을 적은 탭이 먼저 가져가고, items 가 없는 탭은 남은 것 (hide 빼고)
@@ -156,10 +206,10 @@ pub fn build<'a>(mods: impl IntoIterator<Item = (&'a Manifest, &'a Reg)>, table:
                 for n in l {
                     match resolve(n) {
                         Some(s) => {
-                            used.insert(s);
-                            out.push(s);
+                            used.extend(s.iter().copied());
+                            out.extend(s);
                         }
-                        None => warn.push(format!("{}: 탭 `{}` 의 `{n}` 를 못 찾음", m.id, t.id)),
+                        None => warn.push(format!("{}: 탭 `{}` 의 `{}` 를 못 찾음", m.id, t.id, label(n))),
                     }
                 }
                 out
@@ -169,14 +219,14 @@ pub fn build<'a>(mods: impl IntoIterator<Item = (&'a Manifest, &'a Reg)>, table:
             let items = match list {
                 Some(l) => l,
                 None => {
-                    let hide: HashSet<(i32, u16)> = t.hide.iter().filter_map(|n| resolve(n)).collect();
-                    own.iter().map(|(_, s)| *s).filter(|s| !used.contains(s) && !hide.contains(s)).collect()
+                    let hide: HashSet<(i32, u16)> = t.hide.iter().filter_map(|n| resolve(n)).flatten().collect();
+                    own.iter().copied().filter(|s| !used.contains(s) && !hide.contains(s)).collect()
                 }
             };
-            let icon = t.icon.as_deref().and_then(|n| {
-                let r = resolve(n);
+            let icon = t.icon.as_ref().and_then(|n| {
+                let r = resolve(n).and_then(|v| v.first().copied());
                 if r.is_none() {
-                    warn.push(format!("{}: 탭 `{}` 아이콘 `{n}` 를 못 찾음 — 첫 아이템", m.id, t.id));
+                    warn.push(format!("{}: 탭 `{}` 아이콘 `{}` 를 못 찾음 — 첫 아이템", m.id, t.id, label(n)));
                 }
                 r
             });
@@ -367,6 +417,49 @@ mod tests {
         assert_eq!((tabs[1].id.as_str(), tabs[1].title.as_str()), ("rtm:rest", "rtm 모드"));
         assert_eq!(tabs[1].items, vec![(EGG_ITEM, 32000), (4097, 0)], "이미 쓴 것·숨긴 것 빼고 나머지");
         assert_eq!(tabs[1].icon, (EGG_ITEM, 32000));
+    }
+
+    /// ---- itemvar ---- variants 아이템: 자동 탭·이름만 적은 칸은 종류를 정의 순서대로 모두 (원본 getSubItems),
+    /// `{"item","damage"}` 는 그 한 칸 (정품도), 아이콘도 객체로, hide 도 종류별. 알에 손상값을 적으면 못 찾음
+    #[test]
+    fn itemvar_종류_칸() {
+        let obj = r#"{"name":"obj","subtypes":true,"variants":[{"damage":10,"display":"ATC"},{"damage":3,"display":"애자"}]}"#;
+        let mk = |tabs: &[&str]| {
+            let mut r = Reg::default();
+            r.add("rtm", Kind::Item, "gem").unwrap();
+            r.add_item_def("rtm", obj.as_bytes()).unwrap();
+            r.add_ent_def("rtm", br#"{"name":"car"}"#).unwrap();
+            for t in tabs {
+                r.add_tab(t.as_bytes()).unwrap();
+            }
+            (Manifest { id: "rtm".into(), name: "RTM".into(), ..Default::default() }, r)
+        };
+        let a = mk(&[]);
+        let t = table(&[&a]);
+        let (tabs, warn) = build([(&a.0, &a.1)], &t, &van);
+        assert!(warn.is_empty(), "{warn:?}");
+        assert_eq!(tabs[0].items, vec![(4096, 0), (4097, 10), (4097, 3), (EGG_ITEM, 32000)], "자동 탭도 종류 펼침 (정의 순서)");
+        let b = mk(&[
+            r#"{"id":"a","icon":{"item":"obj","damage":3},"items":["obj",{"item":"obj","damage":99},{"item":"minecraft:stick","damage":2},{"item":"car","damage":1},{"item":"gem"}]}"#,
+            r#"{"id":"rest","hide":[{"item":"gem","damage":0}]}"#,
+        ]);
+        let t = table(&[&b]);
+        let (tabs, warn) = build([(&b.0, &b.1)], &t, &van);
+        assert_eq!(warn.len(), 1, "{warn:?}");
+        assert!(warn[0].contains("car#1"), "{warn:?}");
+        assert_eq!(tabs[0].items, vec![(4097, 10), (4097, 3), (4097, 99), (280, 2), (4096, 0)]);
+        assert_eq!(tabs[0].icon, (4097, 3), "아이콘 객체");
+        assert_eq!(tabs[1].items, vec![(EGG_ITEM, 32000)], "이미 쓴 것 빼고 나머지");
+        // 숨김도 종류별: 10 만 숨기면 나머지 종류는 남는다
+        let c = mk(&[r#"{"id":"rest","hide":[{"item":"obj","damage":10},"car"]}"#]);
+        let (tabs, _) = build([(&c.0, &c.1)], &table(&[&c]), &van);
+        assert_eq!(tabs[0].items, vec![(4096, 0), (4097, 3)]);
+        // 이름 문자열만 쓰는 옛 탭 정의는 읽은 값이 예전과 같다
+        let old = TabSpec::parse(br#"{"id":"r","icon":"gem","items":["a","minecraft:stick"],"hide":["b"]}"#).unwrap();
+        assert_eq!((old.icon, old.items, old.hide), (Some(TabItem::name("gem")), Some(vec![TabItem::name("a"), TabItem::name("minecraft:stick")]), vec![TabItem::name("b")]));
+        for bad in [r#"{"id":"a","items":[{"damage":1}]}"#, r#"{"id":"a","items":[{"item":"x","damage":-1}]}"#, r#"{"id":"a","items":[{"item":"x","damage":40000}]}"#, r#"{"id":"a","items":[5]}"#, r#"{"id":"a","icon":5}"#] {
+            assert!(TabSpec::parse(bad.as_bytes()).is_err(), "{bad}");
+        }
     }
 
     #[test]

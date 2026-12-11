@@ -140,6 +140,20 @@ pub fn fangs(srv: &mut Server, by: i32, x: f64, y: f64, z: f64, yaw: f32, warmup
     srv.dims.here.proj12.push(f);
 }
 
+/// `/summon shulker_bullet` (주인·대상 없는 셜커 탄)
+pub fn summon_bullet(srv: &mut Server, x: f64, y: f64, z: f64) {
+    let seed = srv.mobs.rng().next_long();
+    let b = new(srv, What::Bullet { target: 0, dir: None, steps: 0, t: (0.0, 0.0, 0.0) }, None, DVec3::new(x, y, z), seed);
+    srv.dims.here.proj12.push(b);
+}
+
+/// `/summon llama_spit` (주인 없는 라마 침)
+pub fn summon_spit(srv: &mut Server, x: f64, y: f64, z: f64) {
+    let seed = srv.mobs.rng().next_long();
+    let s = new(srv, What::Spit, None, DVec3::new(x, y, z), seed);
+    srv.dims.here.proj12.push(s);
+}
+
 /// aer.a(fa.a 축): 다음 방향·목표 속도 (축 = 지난 방향의 축 — 그 축으로는 안 꺾음)
 fn choose(srv: &Server, b: &mut Proj, axis: Option<u8>) {
     let What::Bullet { target, .. } = b.what else { return };

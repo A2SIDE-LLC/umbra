@@ -23,6 +23,13 @@ pub mod ev {
     pub const BUTTON: i32 = 5;
 }
 
+impl Hook {
+    /// (sbwengine) 엔티티 상자 사건이면 (키, 붙은 eid). 그때 `blk` = u32::MAX
+    pub fn entity(&self) -> Option<(i32, i32)> {
+        (self.blk == u32::MAX).then_some((self.x, self.y))
+    }
+}
+
 /// 면 (그 블록의 어느 면으로 들어가고 나오나). [`NONE`] = 면 없이 모든 칸
 pub mod side {
     pub const DOWN: i32 = 0;
@@ -73,6 +80,19 @@ pub struct Stack {
 
 #[cfg_attr(target_arch = "wasm32", link(wasm_import_module = "mc_container"))]
 extern "C" {
+    fn ent_make(key: i32, slots: i32) -> i32;
+    fn ent_open(player: i32, key: i32, bound: i32, slots: i32, tp: u32, tl: u32) -> i32;
+    fn ent_size(key: i32) -> i32;
+    fn ent_get(key: i32, slot: i32, p: u32) -> i32;
+    fn ent_set(key: i32, slot: i32, id: i32, count: i32, damage: i32) -> i32;
+    fn ent_viewers(key: i32) -> i32;
+    fn ent_close(key: i32) -> i32;
+    fn ent_close_for(player: i32, key: i32) -> i32;
+    fn ent_spill(key: i32, x: i32, y: i32, z: i32) -> i32;
+    fn ent_free(key: i32) -> i32;
+    fn ent_open_def(player: i32, key: i32, bound: i32, dp: u32, dl: u32, tp: u32, tl: u32) -> i32;
+    fn ent_get_item(key: i32, slot: i32, p: u32, cap: u32) -> i32;
+    fn ent_set_item(key: i32, slot: i32, p: u32, n: u32) -> i32;
     #[link_name = "size"]
     fn c_size(x: i32, y: i32, z: i32) -> i32;
     #[link_name = "get"]
@@ -177,4 +197,97 @@ pub fn max_stack(id: i32) -> Option<i32> {
 /// 연료 틱 (정품 getItemBurnTime + 모드 아이템 fuel). 연료가 아니면 0
 pub fn fuel(id: i32, damage: i32) -> i32 {
     unsafe { c_fuel(id, damage) }.max(0)
+}
+
+/// (sbwengine) 엔티티(탈것)에 붙은 상자 — 키는 모드가 정한 **안정된 번호**(eid 는 재시작하면 바뀜, 몹 데이터에 적어 둘 것).
+/// 칸은 호스트가 갖고 세계와 함께 저장한다 (NBT 그대로). 창은 정품 상자 창 9×N (최대 54). 사건은 `container_hook` 에
+/// [`Hook::entity`] = (키, 붙은 eid) 로 온다. 붙은 엔티티가 죽거나 사라지거나 8칸 밖이면 서버가 닫는다 (bound -1 = 거리 검사 없음).
+/// 예: `ent::open(player, key, vehicle_eid, 27, "BMP-2")` · 부서질 때 `ent::spill(key, x, y, z); ent::free(key);`
+pub mod ent {
+    /// 상자 만들기 (있으면 크기 그대로). 새로 만들었으면 true
+    pub fn make(key: i32, slots: usize) -> bool {
+        unsafe { super::ent_make(key, slots as i32) == 0 }
+    }
+    /// 플레이어에게 창 열기 (없으면 만든다). 창 번호
+    pub fn open(player: i32, key: i32, bound: i32, slots: usize, title: &str) -> Option<i32> {
+        let n = unsafe { super::ent_open(player, key, bound, slots as i32, title.as_ptr() as u32, title.len() as u32) };
+        (n > 0).then_some(n)
+    }
+    /// 모드 정의 화면으로 열기 — 54 칸 넘는 상자(최대 6×17 = 102)·원본 그림. `def` 는 블록 `inventory` JSON 꼴:
+    /// `{"cols":17,"rows":6,"gui":{"width":320,"height":222,"background":"huge.png","tex_w":328,"tex_h":328,"player":[80,139],
+    /// "inventory_label":false,"images":[{"tex":"inv.png","x":72,"y":131,"w":176,"h":90}]}}`. 그림은 내 자원 묶음.
+    /// (0.5.2 rtmgaps) 칸 규칙 `rules` 도 쓴다 — 블록 정의와 같은 꼴 `[{"accept":["rtm:item_cargo"],"max":1},…]` (넣을 수 있는 것·칸 최대·집기).
+    /// 창 클릭·쉬프트 클릭에 적용 (쉬프트로 넣을 때 칸 최대를 넘는 개수는 가방에 남는다). [`set`]·[`set_item`] 은 규칙을 안 본다. 면·진행값·훅은 못 씀.
+    /// 옛 게임 서버는 `rules` 가 있는 정의를 거절해 None (옛 우리 클라는 정의 화면 대신 정품 상자 창)
+    /// (rtmgaps2) `"shift_in":[시작, 끝]` — 가방에서 쉬프트 클릭하면 이 칸 범위(끝은 안 들어감)로만 넣는다 (원본 ContainerNPC: 가방 → main 27칸, 갑옷 칸 제외 → `[0,27]`).
+    /// 옛 게임 서버는 이 칸을 무시하고 예전 계획대로 넣는다
+    /// 우리 클라는 그 화면, 바닐라 클라는 정품 상자 창. 칸 수가 이미 있는 상자와 다르면 None
+    pub fn open_def(player: i32, key: i32, bound: i32, def: &str, title: &str) -> Option<i32> {
+        let n = unsafe { super::ent_open_def(player, key, bound, def.as_ptr() as u32, def.len() as u32, title.as_ptr() as u32, title.len() as u32) };
+        (n > 0).then_some(n)
+    }
+    pub fn size(key: i32) -> Option<usize> {
+        let n = unsafe { super::ent_size(key) };
+        (n >= 0).then_some(n as usize)
+    }
+    pub fn get(key: i32, slot: usize) -> Option<super::Stack> {
+        let mut b = [0u8; 8];
+        if unsafe { super::ent_get(key, slot as i32, b.as_mut_ptr() as u32) } != 0 {
+            return None;
+        }
+        super::decode(&b)
+    }
+    /// 칸 쓰기 (None = 비움, NBT 는 없어짐, changed 사건 없음)
+    pub fn set(key: i32, slot: usize, s: Option<(i32, u8, i32)>) -> bool {
+        let (id, n, d) = s.unwrap_or((-1, 0, 0));
+        unsafe { super::ent_set(key, slot as i32, id, n as i32, d) == 0 }
+    }
+    /// (0.5.2 rtmgaps) 칸 아이템 NBT 통째로 — [`crate::srvdata::slot`] 과 같은 형식 (정품 아이템 NBT `{id,Count,Damage,tag}`, 빈칸 = 빈 Vec).
+    /// 화물 짐의 `ModelName` 처럼 태그를 읽을 때. 없는 상자·칸 None. (옛 엔진은 이 import 가 없어 모드 로드가 실패한다 — 새 엔진 전용)
+    pub fn get_item(key: i32, slot: usize) -> Option<alloc::vec::Vec<u8>> {
+        let mut buf = alloc::vec![0u8; 512];
+        loop {
+            let n = unsafe { super::ent_get_item(key, slot as i32, buf.as_mut_ptr() as u32, buf.len() as u32) };
+            if n < 0 {
+                return None;
+            }
+            if n as usize <= buf.len() {
+                buf.truncate(n as usize);
+                return Some(buf);
+            }
+            buf.resize(n as usize, 0);
+        }
+    }
+    /// (0.5.2 rtmgaps) 칸 쓰기 NBT 그대로 (빈 슬라이스 = 비움, 64 KiB 까지) — 태그를 지키며 개수만 바꿀 때. 사건 없음·칸 규칙 안 봄.
+    /// (옛 엔진은 이 import 가 없어 모드 로드가 실패한다 — 새 엔진 전용)
+    pub fn set_item(key: i32, slot: usize, item: &[u8]) -> bool {
+        unsafe { super::ent_set_item(key, slot as i32, item.as_ptr() as u32, item.len() as u32) == 0 }
+    }
+    pub fn viewers(key: i32) -> i32 {
+        unsafe { super::ent_viewers(key) }
+    }
+    /// 연 사람 모두 닫기 (닫은 수)
+    pub fn close(key: i32) -> i32 {
+        unsafe { super::ent_close(key) }
+    }
+    /// (sbwengine 6) 그 사람(`player` = 엔티티 번호, [`crate::srvdata::player_list`] 값)이 이 상자 창을 열었으면 **그 사람만** 닫는다.
+    /// 1 = 닫음 · 0 = 그 사람은 이 상자를 안 보고 있음 · -1 = 없는 사람·없는 상자.
+    /// 원본 `AbstractVehicleContainerMenu.stillValid` (탈것 살아 있음 && `canReach(탈것, 3.0)`) 가 사람마다 false 일 때처럼 멀어진 사람만 닫을 때.
+    /// (옛 엔진은 이 함수가 없어 모드 로드가 실패한다 — 새 엔진 전용)
+    /// ```ignore
+    /// for &p in srvdata::player_list().iter() {
+    ///     if too_far(p, vehicle) { ent::close_for(p, KEY); }   // 다른 사람 창은 그대로
+    /// }
+    /// ```
+    pub fn close_for(player: i32, key: i32) -> i32 {
+        unsafe { super::ent_close_for(player, key) }
+    }
+    /// 내용물을 그 블록 자리에 떨구고 비움 (떨군 묶음 수)
+    pub fn spill(key: i32, x: i32, y: i32, z: i32) -> i32 {
+        unsafe { super::ent_spill(key, x, y, z) }
+    }
+    /// 상자 지우기 (창 닫힘, 내용물 없어짐)
+    pub fn free(key: i32) -> bool {
+        unsafe { super::ent_free(key) == 0 }
+    }
 }

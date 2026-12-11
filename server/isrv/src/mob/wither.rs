@@ -780,13 +780,24 @@ fn impact(srv: &mut Server, s: &mut Skull, h: Hit) {
             let src = crate::mob::living::Source::Arrow { shooter: s.shooter, player: false, kind };
             let dmg = if kind == Some(Kind::Wither) { 8.0 } else { 5.0 };
             let ok = crate::mob::living::hurt_mob(srv, e, dmg, src, Some(from), None);
-            if ok && kind == Some(Kind::Wither) {
-                // 살아 있으면 다시 머리 0 이 쏜다 (간단히 한 번 더)
-                let alive = srv.mobs.list.iter().any(|m| m.eid == e && m.alive());
-                if !alive {
-                    if let Some(b) = s.shooter {
-                        if let Some(m) = srv.mobs.list.iter_mut().find(|m| m.eid == b) {
-                            m.health = (m.health + 5.0).min(m.max_health());
+            if ok {
+                if kind == Some(Kind::Wither) {
+                    // 살아 있으면 다시 머리 0 이 쏜다 (간단히 한 번 더)
+                    let alive = srv.mobs.list.iter().any(|m| m.eid == e && m.alive());
+                    if !alive {
+                        if let Some(b) = s.shooter {
+                            if let Some(m) = srv.mobs.list.iter_mut().find(|m| m.eid == b) {
+                                m.health = (m.health + 5.0).min(m.max_health());
+                            }
+                        }
+                    }
+                }
+                // 위더 효과: 보통 10초, 어려움 40초, II (언데드·위더 제외)
+                let secs = if srv.level.difficulty() >= 3 { 40 } else if srv.level.difficulty() >= 2 { 10 } else { 0 };
+                if secs > 0 {
+                    if let Some(m) = srv.mobs.list.iter_mut().find(|m| m.eid == e && m.alive()) {
+                        if !super::effects::undead(m.kind) && m.kind != Kind::Wither {
+                            super::effects::add(m, crate::potion::Effect { id: 20, amp: 1, dur: secs * 20, ambient: false, particles: true });
                         }
                     }
                 }
@@ -808,7 +819,7 @@ fn impact(srv: &mut Server, s: &mut Skull, h: Hit) {
                             if id == 0 || !wither_breakable(id) {
                                 continue;
                             }
-                            if super::resist::RESIST[id as usize & 255] > 0.8 {
+                            if super::resist::explosion_resist(id) > 0.8 {
                                 continue;
                             }
                             let _ = &blocks;

@@ -25,6 +25,20 @@ pub fn play_at(name: &str, x: f64, y: f64, z: f64, vol: f32, pitch: f32) -> bool
 pub fn play_ui(name: &str, vol: f32, pitch: f32) -> bool {
     unsafe { s_play(name.as_ptr() as u32, name.len() as u32, 0.0, 0.0, 0.0, vol, pitch, 1) == 0 }
 }
+/// (sbwengine) 그 자리에서 한 번, **꼬리 소리**로 — 반사음·잔향처럼 끊겨도 되는 것.
+/// 모드 소리는 정품 28 목소리와 따로 96 칸(원본 1.20 은 ≈247)을 쓰고, 칸이 차면 꼬리 소리부터 끊긴다. 꼬리 소리는 보통 모드 소리를 밀어내지 않는다
+/// (칸이 보통 소리로만 꽉 찼으면 새 꼬리 소리는 버려진다). 초당 한도(모드마다 160)는 보통 소리와 공용.
+/// ```ignore
+/// sound::play_at("shoot", x, y, z, 1.0, 1.0);          // 발사음 (보통)
+/// sound::play_tail_at("shoot_echo", x, y, z, 0.6, 1.0); // 연사 반사음 (꼬리)
+/// ```
+pub fn play_tail_at(name: &str, x: f64, y: f64, z: f64, vol: f32, pitch: f32) -> bool {
+    unsafe { s_play(name.as_ptr() as u32, name.len() as u32, x, y, z, vol, pitch, 2) == 0 }
+}
+/// (sbwengine) 위치 없이, 꼬리 소리로 ([`play_tail_at`])
+pub fn play_tail_ui(name: &str, vol: f32, pitch: f32) -> bool {
+    unsafe { s_play(name.as_ptr() as u32, name.len() as u32, 0.0, 0.0, 0.0, vol, pitch, 3) == 0 }
+}
 /// 반복 소리 핸들
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Loop(pub i32);

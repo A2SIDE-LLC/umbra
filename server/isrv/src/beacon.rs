@@ -24,9 +24,9 @@ use crate::server::Server;
 const BEACON: u16 = 138;
 const PAY: [i16; 4] = [264, 265, 266, 388];
 
-/// akv.h(int): 허용 효과만
+/// akv.h(int): 허용 효과만 (1 이동·3 성급함·11 저항·8 점프 강화·5 힘·10 재생)
 fn effect_id(id: i32) -> i32 {
-    if matches!(id, 1 | 3 | 11 | 8 | 5) {
+    if matches!(id, 1 | 3 | 11 | 8 | 5 | 10) {
         id
     } else {
         0
@@ -160,4 +160,29 @@ pub fn on_plugin(srv: &mut Server, i: usize, data: &[u8]) {
             x.dirty = true;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn beacon_regeneration_secondary_power() {
+        assert_eq!(effect_id(10), 10, "Regeneration (10) must be allowed");
+        assert_eq!(effect_id(1), 1);
+        assert_eq!(effect_id(99), 0);
+
+        let mut srv = crate::server::test_server("beacon-regen", 2);
+        let (conn, _rx) = crate::conn::Conn::test();
+        let mut p = crate::player::Player::new(1, "p1".into(), 1, conn);
+        p.joined = true;
+        p.x = 0.5;
+        p.y = 5.0;
+        p.z = 0.5;
+        srv.players.push(p);
+
+        apply_effects(&mut srv, (0, 5, 0), 4, 1, 10);
+        assert!(crate::potion::has(&srv, 0, 1), "primary Speed applied");
+        assert!(crate::potion::has(&srv, 0, 10), "secondary Regeneration applied at Tier 4");
+    }
 }

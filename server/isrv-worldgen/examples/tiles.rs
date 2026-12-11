@@ -33,6 +33,8 @@ fn main() {
                 println!("{} {} {} {} {}", kind, k.0, k.1, k.2, s.join(" "));
             }
             Tile::Spawner(m) => println!("MobSpawner {} {} {} {}", k.0, k.1, k.2, m),
+            Tile::EndGateway { exit, exact, .. } => println!("EndGateway {} {} {} {:?} {}", k.0, k.1, k.2, exit, exact),
+            Tile::Nbt(n) => println!("Nbt {} {} {} {:?}", k.0, k.1, k.2, n.get("id").and_then(|i| i.str())),
         }
     }
 }

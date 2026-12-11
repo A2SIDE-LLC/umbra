@@ -117,24 +117,28 @@ pub fn tick(srv: &mut Server) {
     ensure(srv);
     let was = is_raining(srv);
     // adm.p(): !t.o() (하늘 있는 차원) && !D (서버)
+    // ---- fix12s-core ---- 1.12 amu.t(): 세 시계는 규칙 doWeatherCycle 이 참일 때만 (세기 0.01 걸음은 늘) — audit712 #32. 1.8.9 서버엔 규칙이 없다
+    let cycle = !crate::ver::current().v19() || srv.level.rule_bool("doWeatherCycle");
     if srv.world.dim == 0 {
-        let clear = int(srv, "clearWeatherTime");
-        if clear > 0 {
-            set_int(srv, "clearWeatherTime", clear - 1);
-            let t = if srv.level.data.boolean("thundering") { 1 } else { 2 };
-            set_int(srv, "thunderTime", t);
-            let r = if srv.level.data.boolean("raining") { 1 } else { 2 };
-            set_int(srv, "rainTime", r);
-        }
-        let thunder_time = int(srv, "thunderTime");
-        if thunder_time <= 0 {
-            let v = if srv.level.data.boolean("thundering") { srv.mobs.rng().next_int_n(12000) + 3600 } else { srv.mobs.rng().next_int_n(168000) + 12000 };
-            set_int(srv, "thunderTime", v);
-        } else {
-            set_int(srv, "thunderTime", thunder_time - 1);
-            if thunder_time - 1 <= 0 {
-                let t = srv.level.data.boolean("thundering");
-                set_bool(srv, "thundering", !t);
+        if cycle {
+            let clear = int(srv, "clearWeatherTime");
+            if clear > 0 {
+                set_int(srv, "clearWeatherTime", clear - 1);
+                let t = if srv.level.data.boolean("thundering") { 1 } else { 2 };
+                set_int(srv, "thunderTime", t);
+                let r = if srv.level.data.boolean("raining") { 1 } else { 2 };
+                set_int(srv, "rainTime", r);
+            }
+            let thunder_time = int(srv, "thunderTime");
+            if thunder_time <= 0 {
+                let v = if srv.level.data.boolean("thundering") { srv.mobs.rng().next_int_n(12000) + 3600 } else { srv.mobs.rng().next_int_n(168000) + 12000 };
+                set_int(srv, "thunderTime", v);
+            } else {
+                set_int(srv, "thunderTime", thunder_time - 1);
+                if thunder_time - 1 <= 0 {
+                    let t = srv.level.data.boolean("thundering");
+                    set_bool(srv, "thundering", !t);
+                }
             }
         }
         let thundering = srv.level.data.boolean("thundering");
@@ -142,15 +146,17 @@ pub fn tick(srv: &mut Server) {
         w.prev_thunder = w.thunder;
         w.thunder = if thundering { (w.thunder as f64 + 0.01) as f32 } else { (w.thunder as f64 - 0.01) as f32 };
         w.thunder = w.thunder.clamp(0.0, 1.0);
-        let rain_time = int(srv, "rainTime");
-        if rain_time <= 0 {
-            let v = if srv.level.data.boolean("raining") { srv.mobs.rng().next_int_n(12000) + 12000 } else { srv.mobs.rng().next_int_n(168000) + 12000 };
-            set_int(srv, "rainTime", v);
-        } else {
-            set_int(srv, "rainTime", rain_time - 1);
-            if rain_time - 1 <= 0 {
-                let r = srv.level.data.boolean("raining");
-                set_bool(srv, "raining", !r);
+        if cycle {
+            let rain_time = int(srv, "rainTime");
+            if rain_time <= 0 {
+                let v = if srv.level.data.boolean("raining") { srv.mobs.rng().next_int_n(12000) + 12000 } else { srv.mobs.rng().next_int_n(168000) + 12000 };
+                set_int(srv, "rainTime", v);
+            } else {
+                set_int(srv, "rainTime", rain_time - 1);
+                if rain_time - 1 <= 0 {
+                    let r = srv.level.data.boolean("raining");
+                    set_bool(srv, "raining", !r);
+                }
             }
         }
         let raining = srv.level.data.boolean("raining");

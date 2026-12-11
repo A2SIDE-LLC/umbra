@@ -28,6 +28,10 @@ fn 그룹_표는_겹치지_않고_비트가_고정이다() {
     assert_eq!(group_of("mc_input"), Some(Group::Gameplay));
     assert_eq!(group_of("mc_http"), Some(Group::Net));
     assert_eq!(group_of("mc_zzz"), None);
+    // ---- modgroups ---- v6 서버 레인 모듈도 묶음표에 (전에는 없어서 「쓰는 것」·심사에서 빠졌다)
+    for m in ["mc_srv_data", "mc_srv_event", "mc_net"] {
+        assert_eq!(group_of(m), Some(Group::Server), "{m}");
+    }
     // v5 의 서버·클라 모듈 목록이 모두 그룹을 가진다
     for m in crate::v5::CLIENT_MODULES.iter().chain([crate::v5::MOD_REG, crate::v5::MOD_SRV, crate::v5::MOD_SRV_BLOCK, crate::v5::MOD_SRV_ENT, crate::v5::MOD_SRV_ITEM].iter()) {
         assert!(group_of(m).is_some(), "{m}");
@@ -129,6 +133,50 @@ fn 정책_설정_읽기() {
     assert!(Policy::from_props(&props(&[("v6.policy", "open")])).is_err());
     assert!(Policy::from_props(&props(&[("v6.policy", "allowlist"), ("v6.policy.allowlist", "zz")])).is_err());
     assert!(Policy::from_props(&props(&[("v6.policy", "allow-all"), ("v6.policy.allow", "+fly")])).is_err());
+}
+
+/// ---- lanmods ---- LAN 열기 정책: 기본 = 모두 허용·gameplay 뺌, 끄면 안 보냄, gameplay 고르면 더함. `none` = 설정 없음
+#[test]
+fn lan_정책_기본과_고름() {
+    let d = Policy::lan_default();
+    assert_eq!((d.mode, d.groups, d.list.len()), (Mode::AllowAll, DEFAULT_REMOTE_GROUPS, 0));
+    assert_eq!(Policy::lan(true, false), Some(d.clone()));
+    assert_eq!(Policy::lan(false, true), None);
+    assert_eq!(Policy::lan(true, true).unwrap().groups, GroupSet::ALL);
+    // v6.policy=allow-all (그룹 안 줌) 과 같은 뜻
+    assert_eq!(Policy::from_props(&props(&[("v6.policy", "allow-all")])).unwrap(), Some(d));
+    assert_eq!(Policy::from_props(&props(&[("v6.policy", "none")])).unwrap(), None);
+    assert_eq!(Policy::from_props(&props(&[("v6.policy", " ")])).unwrap(), None);
+    // 바이트 왕복
+    let b = Policy::lan(true, true).unwrap().encode();
+    assert_eq!(Policy::decode(&b).unwrap(), Policy::lan(true, true));
+}
+
+/// ---- lanmods ---- 접속자에게 보낼 정책 순서: 설정(v6.policy) > LAN 고름 > 안 보냄. LAN 을 안 열었으면 LAN 고름은 안 쓴다
+#[test]
+fn join_정책_순서() {
+    let mut srv = crate::server::test_server("v6-lanjoin", 2);
+    // 혼자 노는 싱글 (LAN 안 염) — 안 보냄 (주인 클라는 싱글 문이라 상관없다)
+    assert_eq!(join_policy(&srv), None);
+    // LAN 염 (기본 정책)
+    srv.test_lan(Some((0, false)), Some(Policy::lan_default()));
+    assert_eq!(join_policy(&srv), Some(Policy::lan_default()));
+    // LAN 화면에서 「접속자 모드 허용」 끔
+    srv.test_lan(Some((0, false)), None);
+    assert_eq!(join_policy(&srv), None);
+    // LAN 고름이 있어도 LAN 을 닫았으면 안 쓴다
+    srv.test_lan(None, Some(Policy::lan_default()));
+    assert_eq!(join_policy(&srv), None);
+    // 서버 설정이 있으면 그쪽이 이긴다
+    srv.test_lan(Some((0, false)), Policy::lan(true, true));
+    srv.props.raw.insert("v6.policy".into(), "approved-only".into());
+    assert_eq!(join_policy(&srv), Some(Policy::remote_default()));
+    // `none` = 설정 없음 → LAN 고름
+    srv.props.raw.insert("v6.policy".into(), "none".into());
+    assert_eq!(join_policy(&srv), Policy::lan(true, true));
+    // 설정이 틀리면 LAN 고름으로 메우지 않고 안 보낸다 (가장 좁은 기본)
+    srv.props.raw.insert("v6.policy".into(), "open".into());
+    assert_eq!(join_policy(&srv), None);
 }
 
 #[test]
@@ -244,4 +292,22 @@ fn 바이트만으로_import_와_심사() {
     bad.truncate(w.len() - 3);
     assert!(wasm_imports(&bad).is_err() || review_wasm(&bad).is_err());
     assert!(wasm_imports(b"not wasm").is_err());
+}
+
+/// ---- modgroups ---- `mc_srv_data`(명령 실행·op·폭발)·`mc_srv_event`·`mc_net` 을 쓰면 server 묶음 → 자동 승인 아님 (사람 심사).
+/// groups 없는 옛 모드·`server` 를 적은 모드는 그대로 링크, `server` 를 안 적었으면 다른 server 모듈처럼 링크 거부
+#[test]
+fn 서버_레인_import_는_사람_심사() {
+    for (m, n) in [("mc_srv_data", "exec"), ("mc_srv_data", "op_set"), ("mc_srv_data", "explode"), ("mc_srv_data", "block"), ("mc_srv_event", "subscribe"), ("mc_net", "send"), ("mc_net", "send_to")] {
+        let imp = [("mc", "log"), (m, n)];
+        let r = review(imp.iter().copied(), Some(GroupSet::of(&[Group::Base, Group::Server]))).unwrap();
+        assert_eq!(r.used, GroupSet::of(&[Group::Base, Group::Server]), "{m}.{n}");
+        assert!(!r.auto() && r.flags.iter().any(|f| f.contains("server")), "{m}.{n}: {:?}", r.flags);
+        let old = review(imp.iter().copied(), None).unwrap();
+        assert!(!old.auto(), "{m}.{n}: groups 없는 옛 모드도 사람 심사");
+        let e = check_link(imp.iter().copied(), Some(GroupSet::of(&[Group::Base]))).unwrap_err();
+        assert!(e.contains(m) && e.contains("server"), "{e}");
+    }
+    // 대조: base 만 쓰는 모드는 그대로 자동 승인
+    assert!(review([("mc", "log")].into_iter(), Some(GroupSet::of(&[Group::Base]))).unwrap().auto());
 }

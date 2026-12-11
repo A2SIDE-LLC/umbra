@@ -64,6 +64,19 @@ pub struct VillagerTrades {
     pub initialized: bool,
 }
 
+/// ---- fix12s-mob ---- 1.12 ady.a(ua,vs,boolean) 끝의 dx(): 태어날 때 세부 직업·1단계 거래 (1단계엔 탐험 지도가 없다)
+pub fn roll_at_spawn(m: &mut Mob) {
+    let profession = match &m.x {
+        Extra::More(crate::mob::more::MoreExtra::Villager { profession, .. }) => profession.rem_euclid(6),
+        _ => return,
+    };
+    if let Some((t, rng)) = with_trades(m) {
+        if !t.initialized {
+            let _ = t.roll_or_advance(rng, profession);
+        }
+    }
+}
+
 /// wi.E(): 잠긴 거래의 maxUses 를 rand(6)+rand(6)+2 만큼 늘린다 (잠금 해제)
 pub fn resupply(offers: &mut [Offer], rng: &mut JRand) {
     for r in offers.iter_mut() {
@@ -75,7 +88,7 @@ pub fn resupply(offers: &mut [Offer], rng: &mut JRand) {
 
 impl VillagerTrades {
     /// wi.cw(): 세부 직업 고르기 / 단계 올리기 + 그 단계 거래 붙이기
-    pub fn roll_or_advance(&mut self, rng: &mut JRand, profession: i32) {
+    pub fn roll_or_advance(&mut self, rng: &mut JRand, profession: i32) -> Vec<Explorer> {
         self.initialized = true;
         if self.career != 0 && self.career_level != 0 {
             self.career_level += 1;
@@ -83,14 +96,33 @@ impl VillagerTrades {
             self.career = rng.next_int_n(careers(profession).max(1)) + 1;
             self.career_level = 1;
         }
-        for rec in table(profession, self.career, self.career_level) {
-            self.offers.push(rec.build(rng));
+        let mut pending = Vec::new();
+        let recs = if crate::ver::current().v19() { table12(profession, self.career, self.career_level) } else { table(profession, self.career, self.career_level) };
+        for rec in recs {
+            match rec {
+                // ady.h.a: 값 굴림 먼저 (구조물 찾기·지도 만들기는 세계가 있어야 해서 부른 쪽이 — 이 단계의 마지막 거래들이라 순서 같음)
+                Recipe::ExplorerMap(a, b, name, ty, color) => pending.push(Explorer { price: range(rng, a, b), name, ty, color }),
+                rec => self.offers.push(rec.build(rng)),
+            }
         }
+        pending
     }
 }
 
 /// wi.bC[profession].length
 pub fn careers(profession: i32) -> i32 {
+    // ---- fix12s-mob ---- 1.12 ady.bP: 사서에 지도 제작자(2)가 붙고, 6번째 직업 nitwit(5) 은 빈 세부 직업 하나
+    if crate::ver::current().v19() {
+        return match profession {
+            0 => 4,
+            1 => 2,
+            2 => 1,
+            3 => 3,
+            4 => 2,
+            5 => 1,
+            _ => 0,
+        };
+    }
     match profession {
         0 => 4,
         1 => 1,
@@ -117,6 +149,33 @@ enum Recipe {
     EmeraldForItem(i16, i32, i32),
     /// wi.e + new zx(양털, 1, 색): 에메랄드 N개 → 그 색 양털 1
     EmeraldForItemColored(i16, i32, i32),
+    /// ---- fix12s-mob ---- 1.12 ady.e(new aip(아이템, 1, 데이터)): 데이터 있는 아이템 (청금석 351:4)
+    EmeraldForItemData(i16, i16, i32, i32),
+    /// ---- fix12s-mob ---- 1.12 ady.h: 에메랄드 a..b + 나침반 → 탐험 지도 (구조물 이름, beu.a 번호, 색)
+    ExplorerMap(i32, i32, &'static str, u8, i32),
+}
+
+/// ---- fix12s-mob ---- 굴린 탐험 지도 거래 (값만 정한 것) — `finish_explorers` 가 구조물을 찾아 붙인다
+#[derive(Clone, Debug)]
+pub struct Explorer {
+    pub price: i32,
+    pub name: &'static str,
+    pub ty: u8,
+    pub color: i32,
+}
+
+/// ady.h.a 나머지: amu.a(이름, 주민 자리, true) 로 구조물을 찾으면 aiw.a 지도(크기 2) + "+" 표시 → acz(에메랄드 값, 나침반, 지도). 못 찾으면 안 붙임.
+/// 찾기는 /locate 와 같은 길 (gen.locate12) — Mansion 은 isrv 생성기가 짓지 않아 늘 못 찾음 (미확인: 정품 findUnexplored=true 는 안 봄)
+pub fn finish_explorers(srv: &mut Server, mi: usize, pending: Vec<Explorer>) {
+    for e in pending {
+        let (x, z) = (srv.mobs.list[mi].b.pos.x.floor() as i32, srv.mobs.list[mi].b.pos.z.floor() as i32);
+        let found = if srv.world.dim == 0 && e.name == "Monument" { srv.world.gen.locate12(e.name, x, z) } else { None };
+        let Some((sx, _, sz)) = found else { continue };
+        let map = crate::map::explorer(srv, sx, sz, e.ty, e.color, e.name);
+        if let Some((t, _)) = with_trades(&mut srv.mobs.list[mi]) {
+            t.offers.push(Offer::new(Item::new(EMERALD, e.price as i8, 0), Some(Item::new(345, 1, 0)), map));
+        }
+    }
 }
 
 impl Recipe {
@@ -135,6 +194,10 @@ impl Recipe {
                 crate::enchant::add_stored(&mut book, e.id, lvl);
                 // 2 + rand(5 + lvl*10) + 3*lvl, 64 넘으면 64
                 let mut price = 2 + rng.next_int_n(5 + lvl * 10) + 3 * lvl;
+                // ---- fix12s-core ---- 1.12 ady 839~845줄: alk.b.a(Random) (등록 순서 30종 — 정품 HashBiMap 값 순서를 돌려 봄), 보물이면 값 2배
+                if e.treasure {
+                    price *= 2;
+                }
                 if price > 64 {
                     price = 64;
                 }
@@ -164,6 +227,15 @@ impl Recipe {
                 let p = range(rng, a, b);
                 Offer::new(Item::new(EMERALD, p as i8, 0), None, Item::new(35, 1, color))
             }
+            Recipe::EmeraldForItemData(id, data, a, b) => {
+                let p = range(rng, a, b);
+                if p < 0 {
+                    Offer::new(Item::new(EMERALD, 1, 0), None, Item::new(id, (-p) as i8, data))
+                } else {
+                    Offer::new(Item::new(EMERALD, p as i8, 0), None, Item::new(id, 1, data))
+                }
+            }
+            Recipe::ExplorerMap(..) => unreachable!("roll_or_advance 가 따로 다룬다"),
         }
     }
 }
@@ -360,10 +432,84 @@ fn table(profession: i32, career: i32, level: i32) -> Vec<Recipe> {
     out
 }
 
+/// ---- fix12s-mob ---- 1.12.2 ady.bP[직업][세부 직업−1][단계−1] (정품 중괄호 그대로 — 단계마다 따로).
+/// 1.8.9 wi.bC 와 다른 곳: 농부 3단계 사과 −7..−5 (1.8 은 −5..−7), 4단계 쿠키 −10..−6, 사서에 지도 제작자, 성직자 금 주괴·청금석,
+/// 성직자 3단계 엔더 진주 4..7, nitwit(5) 은 거래 없음
+fn table12(profession: i32, career: i32, level: i32) -> Vec<Recipe> {
+    use Recipe::*;
+    if career < 1 || level < 1 {
+        return Vec::new();
+    }
+    let (c, l) = (career, level);
+    match (profession, c, l) {
+        // 0 농부 — farmer
+        (0, 1, 1) => vec![EmeraldForItems(296, 18, 22), EmeraldForItems(392, 15, 19), EmeraldForItems(391, 15, 19), EmeraldForItem(297, -4, -2)],
+        (0, 1, 2) => vec![EmeraldForItems(86, 8, 13), EmeraldForItem(400, -3, -2)],
+        (0, 1, 3) => vec![EmeraldForItems(103, 7, 12), EmeraldForItem(260, -7, -5)],
+        (0, 1, 4) => vec![EmeraldForItem(357, -10, -6), EmeraldForItem(354, 1, 1)],
+        // fisherman
+        (0, 2, 1) => vec![EmeraldForItems(287, 15, 20), EmeraldForItems(263, 16, 24), ItemAndEmeraldToItem { buy: (349, 6, 6), sell: (350, 6, 6) }],
+        (0, 2, 2) => vec![EnchantedItemForEmeralds(346, 7, 8)],
+        // shepherd
+        (0, 3, 1) => vec![EmeraldForItems(35, 16, 22), EmeraldForItem(359, 3, 4)],
+        (0, 3, 2) => (0..16).map(|color| EmeraldForItemColored(color, 1, 2)).collect(),
+        // fletcher
+        (0, 4, 1) => vec![EmeraldForItems(287, 15, 20), EmeraldForItem(262, -12, -8)],
+        (0, 4, 2) => vec![EmeraldForItem(261, 2, 3), ItemAndEmeraldToItem { buy: (13, 10, 10), sell: (318, 6, 10) }],
+        // 1 사서 — librarian
+        (1, 1, 1) => vec![EmeraldForItems(339, 24, 36), EnchantBookForEmeralds],
+        (1, 1, 2) => vec![EmeraldForItems(340, 8, 10), EmeraldForItem(345, 10, 12), EmeraldForItem(47, 3, 4)],
+        (1, 1, 3) => vec![EmeraldForItems(387, 2, 2), EmeraldForItem(347, 10, 12), EmeraldForItem(20, -5, -3)],
+        (1, 1, 4) | (1, 1, 5) => vec![EnchantBookForEmeralds],
+        (1, 1, 6) => vec![EmeraldForItem(421, 20, 22)],
+        // cartographer
+        (1, 2, 1) => vec![EmeraldForItems(339, 24, 36)],
+        (1, 2, 2) => vec![EmeraldForItems(345, 1, 1)],
+        (1, 2, 3) => vec![EmeraldForItem(395, 7, 11)],
+        (1, 2, 4) => vec![ExplorerMap(12, 20, "Monument", 9, 3830373), ExplorerMap(16, 28, "Mansion", 8, 5393476)],
+        // 2 성직자 — cleric
+        (2, 1, 1) => vec![EmeraldForItems(367, 36, 40), EmeraldForItems(266, 8, 10)],
+        (2, 1, 2) => vec![EmeraldForItem(331, -4, -1), EmeraldForItemData(351, 4, -2, -1)],
+        (2, 1, 3) => vec![EmeraldForItem(368, 4, 7), EmeraldForItem(89, -3, -1)],
+        (2, 1, 4) => vec![EmeraldForItem(384, 3, 11)],
+        // 3 대장장이 — armor
+        (3, 1, 1) => vec![EmeraldForItems(263, 16, 24), EmeraldForItem(306, 4, 6)],
+        (3, 1, 2) => vec![EmeraldForItems(265, 7, 9), EmeraldForItem(307, 10, 14)],
+        (3, 1, 3) => vec![EmeraldForItems(264, 3, 4), EnchantedItemForEmeralds(311, 16, 19)],
+        (3, 1, 4) => vec![EmeraldForItem(305, 5, 7), EmeraldForItem(304, 9, 11), EmeraldForItem(302, 5, 7), EmeraldForItem(303, 11, 15)],
+        // weapon
+        (3, 2, 1) => vec![EmeraldForItems(263, 16, 24), EmeraldForItem(258, 6, 8)],
+        (3, 2, 2) => vec![EmeraldForItems(265, 7, 9), EnchantedItemForEmeralds(267, 9, 10)],
+        (3, 2, 3) => vec![EmeraldForItems(264, 3, 4), EnchantedItemForEmeralds(276, 12, 15), EnchantedItemForEmeralds(279, 9, 12)],
+        // tool
+        (3, 3, 1) => vec![EmeraldForItems(263, 16, 24), EnchantedItemForEmeralds(256, 5, 7)],
+        (3, 3, 2) => vec![EmeraldForItems(265, 7, 9), EnchantedItemForEmeralds(257, 9, 11)],
+        (3, 3, 3) => vec![EmeraldForItems(264, 3, 4), EnchantedItemForEmeralds(278, 12, 15)],
+        // 4 도축업자 — butcher
+        (4, 1, 1) => vec![EmeraldForItems(319, 14, 18), EmeraldForItems(365, 14, 18)],
+        (4, 1, 2) => vec![EmeraldForItems(263, 16, 24), EmeraldForItem(320, -7, -5), EmeraldForItem(366, -8, -6)],
+        // leather
+        (4, 2, 1) => vec![EmeraldForItems(334, 9, 12), EmeraldForItem(300, 2, 4)],
+        (4, 2, 2) => vec![EnchantedItemForEmeralds(299, 7, 12)],
+        (4, 2, 3) => vec![EmeraldForItem(329, 8, 10)],
+        _ => Vec::new(),
+    }
+}
+
 // ───────── 창 열기 / 상호작용 ─────────
 
 /// wi.f_() 의 entity.Villager.<세부 직업> 번역 키
 pub fn title_key(profession: i32, career: i32) -> &'static str {
+    // ---- fix12s-mob ---- 1.12 ady.i_(): 지도 제작자·nitwit
+    if crate::ver::current().v19() {
+        match (profession, career) {
+            (1, 2) => return "entity.Villager.cartographer",
+            (1, 1) => return "entity.Villager.librarian",
+            (1, _) => return "entity.Villager.name",
+            (5, _) => return "entity.Villager.nitwit",
+            _ => {}
+        }
+    }
     match (profession, career) {
         (0, 1) => "entity.Villager.farmer",
         (0, 2) => "entity.Villager.fisherman",
@@ -380,13 +526,18 @@ pub fn title_key(profession: i32, career: i32) -> &'static str {
     }
 }
 
+fn is_wandering_trader(m: &Mob) -> bool {
+    m.kind == Kind::M16(crate::mob::m16::N16::WanderingTrader)
+}
+
 fn villager_index(srv: &Server, eid: i32) -> Option<usize> {
-    srv.mobs.list.iter().position(|m| m.eid == eid && m.kind == Kind::Villager)
+    srv.mobs.list.iter().position(|m| m.eid == eid && (m.kind == Kind::Villager || is_wandering_trader(m)))
 }
 
 fn trades(m: &Mob) -> Option<&VillagerTrades> {
     match &m.x {
         Extra::More(crate::mob::more::MoreExtra::Villager { trades, .. }) => Some(trades),
+        Extra::M16(s) if is_wandering_trader(m) => Some(&s.trader_trades),
         _ => None,
     }
 }
@@ -394,17 +545,72 @@ fn trades(m: &Mob) -> Option<&VillagerTrades> {
 fn trades_mut(m: &mut Mob) -> Option<&mut VillagerTrades> {
     match &mut m.x {
         Extra::More(crate::mob::more::MoreExtra::Villager { trades, .. }) => Some(trades),
+        Extra::M16(s) if m.kind == Kind::M16(crate::mob::m16::N16::WanderingTrader) => Some(&mut s.trader_trades),
         _ => None,
     }
 }
 
 /// 몹의 거래 상태와 그 몹의 Random 을 같이 (정품 wi.V 와 br 를 함께 고치는 자리)
 fn with_trades(m: &mut Mob) -> Option<(&mut VillagerTrades, &mut JRand)> {
+    let is_wt = is_wandering_trader(m);
     let Mob { rng, x, .. } = m;
     match x {
         Extra::More(crate::mob::more::MoreExtra::Villager { trades, .. }) => Some((trades, rng)),
+        Extra::M16(s) if is_wt => Some((&mut s.trader_trades, rng)),
         _ => None,
     }
+}
+
+/// ---- audit1165 ---- 1.16.5 떠돌이 상인(bfp) 거래 생성: 일반 5종 + 희귀 1종 (bfl.b WANDERING_TRADER_TRADES)
+pub fn roll_wandering_trader(t: &mut VillagerTrades, rng: &mut JRand) {
+    // (에메랄드 가격, 아이템 id, 메타, 개수, max_uses)
+    const COMMON: [(i8, i16, i16, i8, i32); 18] = [
+        (1, 295, 0, 1, 12), // 밀 씨앗
+        (1, 434, 0, 1, 12), // 비트 씨앗
+        (1, 361, 0, 1, 12), // 호박 씨앗
+        (1, 362, 0, 1, 12), // 수박 씨앗
+        (1, 351, 0, 3, 12), // 먹물 주머니
+        (1, 338, 0, 1, 8),  // 사탕수수
+        (1, 86, 0, 1, 4),   // 호박
+        (1, 39, 0, 1, 12),  // 갈색 버섯
+        (1, 40, 0, 1, 12),  // 빨간 버섯
+        (1, 106, 0, 1, 12), // 덩굴
+        (1, 111, 0, 2, 5),  // 수련잎
+        (1, 12, 0, 8, 8),   // 모래
+        (1, 12, 1, 4, 6),   // 붉은 모래
+        (2, 348, 0, 1, 5),  // 발광석 가루
+        (3, 81, 0, 1, 8),   // 선인장
+        (4, 341, 0, 1, 5),  // 슬라임볼
+        (5, 6, 0, 1, 8),    // 참나무 묘목
+        (5, 6, 5, 1, 8),    // 짙은 참나무 묘목
+    ];
+    const RARE: [(i8, i16, i16, i8, i32); 5] = [
+        (1, 289, 0, 1, 8),  // 화약
+        (3, 3, 2, 3, 6),    // 회백토
+        (3, 174, 0, 1, 6),  // 꽁꽁 언 얼음
+        (5, 326, 0, 1, 4),  // 물 양동이
+        (6, 174, 0, 2, 6),  // 꽁꽁 언 얼음 묶음
+    ];
+    t.initialized = true;
+    t.offers.clear();
+    let mut used = [false; COMMON.len()];
+    let mut picked = 0;
+    while picked < 5 {
+        let idx = rng.next_int_n(COMMON.len() as i32) as usize;
+        if used[idx] {
+            continue;
+        }
+        used[idx] = true;
+        let (em, id, dmg, cnt, max_u) = COMMON[idx];
+        let mut o = Offer::new(Item::new(EMERALD, em, 0), None, Item::new(id, cnt, dmg));
+        o.max_uses = max_u;
+        t.offers.push(o);
+        picked += 1;
+    }
+    let (em, id, dmg, cnt, max_u) = RARE[rng.next_int_n(RARE.len() as i32) as usize];
+    let mut o = Offer::new(Item::new(EMERALD, em, 0), None, Item::new(id, cnt, dmg));
+    o.max_uses = max_u;
+    t.offers.push(o);
 }
 
 /// wi.a(wn) interact: 빈손이든 아니든(막대기 제외) 거래 창. 처리했으면 true
@@ -419,27 +625,39 @@ pub fn interact(srv: &mut Server, i: usize, target: i32) -> bool {
     if is_spawn_egg || !srv.mobs.list[mi].alive() || srv.mobs.list[mi].child() {
         return false;
     }
+    let is_wt = is_wandering_trader(&srv.mobs.list[mi]);
     let profession = match &srv.mobs.list[mi].x {
         Extra::More(crate::mob::more::MoreExtra::Villager { profession, .. }) => *profession,
         _ => 0,
     };
-    {
+    // ---- fix12s-mob ---- 1.12 ady.dl(): max(직업 % 6, 0) (1.8.9 는 그대로)
+    let profession = if crate::ver::current().v19() { profession.rem_euclid(6) } else { profession };
+    let pending = {
         let m = &mut srv.mobs.list[mi];
         let Some((t, rng)) = with_trades(m) else { return false };
         // wi.b_(wn): br == null 이면 cw()
         if !t.initialized {
-            t.roll_or_advance(rng, profession);
+            if is_wt {
+                roll_wandering_trader(t, rng);
+                Vec::new()
+            } else {
+                t.roll_or_advance(rng, profession)
+            }
+        } else {
+            Vec::new()
         }
-        if t.offers.is_empty() {
-            // 정품은 offers 가 비어 있으면 창을 열지 않는다
-            return true;
-        }
-    }
-    let (career, key) = {
-        let t = trades(&srv.mobs.list[mi]).unwrap();
-        (t.career, title_key(profession, t.career))
     };
-    let _ = career;
+    finish_explorers(srv, mi, pending);
+    if trades(&srv.mobs.list[mi]).is_none_or(|t| t.offers.is_empty()) {
+        // 정품은 offers 가 비어 있으면 창을 열지 않는다 (1.12 ady.a(aed,ub): 비면 super — nitwit)
+        return !crate::ver::current().v19();
+    }
+    let key = if is_wt {
+        "entity.minecraft.wandering_trader"
+    } else {
+        let t = trades(&srv.mobs.list[mi]).unwrap();
+        title_key(profession, t.career)
+    };
     let id = container::open_villager(srv, i, target, key);
     // lf.a(acy): S2D 뒤 MC|TrList (창 번호 + 거래 목록)
     send_offers(srv, i, id, target);
@@ -671,6 +889,8 @@ pub fn tick(srv: &mut Server) {
             continue;
         }
         let mut thank = None;
+        let mut pending = Vec::new();
+        let profession = if crate::ver::current().v19() { profession.rem_euclid(6) } else { profession };
         {
             let m = &mut srv.mobs.list[mi];
             let village = crate::mob::villager::state(m).and_then(|s| s.village);
@@ -679,7 +899,7 @@ pub fn tick(srv: &mut Server) {
             if t.resupply {
                 // for (acz : br) if (☃.h()) ☃.a(rand.nextInt(6) + rand.nextInt(6) + 2)
                 resupply(&mut t.offers, rng);
-                t.roll_or_advance(rng, profession);
+                pending = t.roll_or_advance(rng, profession);
                 t.resupply = false;
                 // if (bm != null && bw != null): 상태 14 (초록 입자) + 산 사람 명성 +1
                 if let (Some(v), Some(b)) = (village, t.last_buyer) {
@@ -689,6 +909,7 @@ pub fn tick(srv: &mut Server) {
             // this.c(new pf(pe.l.H, 200, 0)) 재생 10초
             crate::mob::effects::add(m, crate::potion::Effect { id: 10, amp: 0, dur: 200, ambient: false, particles: true });
         }
+        finish_explorers(srv, mi, pending);
         if let Some((v, buyer)) = thank {
             let mut o = Out::id(0x1A);
             o.i32(eid).i8(14);
@@ -804,10 +1025,55 @@ mod tests {
         for s in 0..200 {
             let mut rng = JRand::new(s * 1_000_003 + 17);
             let mut t = VillagerTrades::default();
-            t.roll_or_advance(&mut rng, 0);
+            let _ = t.roll_or_advance(&mut rng, 0);
             seen[t.career as usize] = true;
         }
         assert!(seen[1] && seen[2] && seen[3] && seen[4]);
+    }
+
+    /// ---- fix12s-mob ---- 1.12.2 ady.bP 단계표 (정품 ady.java 28~129줄)
+    #[test]
+    fn v12_table_by_level() {
+        crate::ver::set_current(crate::ver::SrvVer::V1_12_2);
+        assert_eq!((careers(1), careers(5)), (2, 1));
+        let lens = |p: i32, c: i32| (1..=7).map(|l| table12(p, c, l).len()).collect::<Vec<_>>();
+        assert_eq!(lens(0, 1), vec![4, 2, 2, 2, 0, 0, 0], "농부");
+        assert_eq!(lens(1, 1), vec![2, 3, 3, 1, 1, 1, 0], "사서 6단계");
+        assert_eq!(lens(1, 2), vec![1, 1, 1, 2, 0, 0, 0], "지도 제작자");
+        assert_eq!(lens(2, 1), vec![2, 2, 2, 1, 0, 0, 0], "성직자");
+        assert_eq!(lens(3, 1), vec![2, 2, 2, 4, 0, 0, 0], "갑옷");
+        assert_eq!(lens(5, 1), vec![0; 7], "nitwit");
+        // 단계 올리기: 1단계 → 재보급 때 2단계 (사서 2 + 3)
+        let mut rng = JRand::new(5);
+        let mut t = VillagerTrades { career: 1, career_level: 1, ..Default::default() };
+        let _ = t.roll_or_advance(&mut rng, 1);
+        assert_eq!((t.career_level, t.offers.len()), (2, 3));
+        assert_eq!(t.offers[1].sell.id, 345, "나침반");
+        // 처음 굴림: 사서/지도 제작자 둘 다 나온다
+        let mut seen = [false; 3];
+        for sd in 0..100 {
+            let mut r = JRand::new(sd * 1_000_003 + 17);
+            let mut t = VillagerTrades::default();
+            let _ = t.roll_or_advance(&mut r, 1);
+            seen[t.career as usize] = true;
+            assert_eq!(t.offers.len(), if t.career == 1 { 2 } else { 1 });
+        }
+        assert!(seen[1] && seen[2]);
+        // 지도 제작자 4단계는 굴린 값만 남긴다 (구조물 찾기는 세계에서)
+        let mut t = VillagerTrades { career: 2, career_level: 3, initialized: true, ..Default::default() };
+        let p = t.roll_or_advance(&mut rng, 1);
+        assert_eq!(p.len(), 2);
+        assert!((12..=20).contains(&p[0].price) && (16..=28).contains(&p[1].price));
+        assert_eq!((p[0].name, p[0].ty, p[1].name, p[1].ty), ("Monument", 9, "Mansion", 8));
+        assert!(t.offers.is_empty());
+        // 성직자 2단계 청금석 (351:4) 1→1..2
+        let mut rng = JRand::new(9);
+        let o: Vec<Offer> = table12(2, 1, 2).into_iter().map(|r| r.build(&mut rng)).collect();
+        assert_eq!((o[1].sell.id, o[1].sell.damage, o[1].buy.count), (351, 4, 1));
+        assert_eq!(title_key(1, 2), "entity.Villager.cartographer");
+        assert_eq!(title_key(5, 1), "entity.Villager.nitwit");
+        crate::ver::set_current(crate::ver::SrvVer::V1_8_9);
+        assert_eq!(careers(1), 1, "1.8.9 그대로");
     }
 
     #[test]
@@ -873,5 +1139,15 @@ mod tests {
         assert!(back.willing);
         assert_eq!(back.riches, 5);
         assert_eq!(back.offers, t.offers);
+    }
+
+    #[test]
+    fn wandering_trader_rolls_six_offers() {
+        let mut t = VillagerTrades::default();
+        let mut rng = JRand::new(1165);
+        roll_wandering_trader(&mut t, &mut rng);
+        assert!(t.initialized);
+        assert_eq!(t.offers.len(), 6);
+        assert!(t.offers.iter().all(|o| o.buy.id == EMERALD && o.buy.count > 0 && o.sell.count > 0));
     }
 }

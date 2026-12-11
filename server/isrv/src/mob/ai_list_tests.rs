@@ -122,10 +122,13 @@ fn 좀비가_주민을_노린다() {
         rose: 0,
         color: 0,
         pumpkin: false,
+        gold_armor: false,
+        uuid: 0,
         player_spawned: false,
+        swimming: false,
     };
     let ents = vec![vill];
-    let c = Ctx { w: &w, ents: &ents, tick: 0, day_time: 18000, raining: false, difficulty: 2, griefing: true, mob_loot: true, sky_sub: super::sky_subtracted(18000, 0.0, 0.0) };
+    let c = Ctx { w: &w, ents: &ents, tick: 0, day_time: 18000, raining: false, difficulty: 2, griefing: true, mob_loot: true, cramming: 0, sky_sub: super::sky_subtracted(18000, 0.0, 0.0) };
     let mut m = Mob::new(Kind::Zombie, 0.5, 4.0, 0.5, 5);
     m.eid = 7;
     m.place(0.5, 4.0, 0.5, 0.0, 0.0);

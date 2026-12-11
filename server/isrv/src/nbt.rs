@@ -18,6 +18,8 @@ pub enum Tag {
     List(u8, Vec<Tag>),
     Compound(Compound),
     Ints(Vec<i32>),
+    /// ---- isflat ---- 12 long 배열 (1.13+ 청크 BlockStates·Heightmaps — 1.12 이전 세계에는 없다)
+    Longs(Vec<i64>),
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -89,6 +91,13 @@ impl Compound {
             _ => None,
         }
     }
+    /// ---- isflat ---- long 배열
+    pub fn longs(&self, k: &str) -> Option<&[i64]> {
+        match self.get(k) {
+            Some(Tag::Longs(v)) => Some(v),
+            _ => None,
+        }
+    }
     /// dn.a(String, int) 처럼 종류가 맞을 때만 숫자 (없으면 None)
     pub fn opt_int(&self, k: &str) -> Option<i64> {
         self.get(k).and_then(Tag::int)
@@ -110,6 +119,7 @@ impl Tag {
             Tag::List(..) => 9,
             Tag::Compound(_) => 10,
             Tag::Ints(_) => 11,
+            Tag::Longs(_) => 12,
         }
     }
     pub fn int(&self) -> Option<i64> {
@@ -309,6 +319,14 @@ impl<'a> Rd<'a> {
                 let raw = self.take(n * 4)?;
                 Tag::Ints(raw.chunks(4).map(|b| i32::from_be_bytes(b.try_into().unwrap())).collect())
             }
+            // ---- isflat ---- 1.12 정품 dw 표에 12 가 없어 예전엔 「모르는 종류」 — 1.16 세계(BlockStates)를 읽으려고 더함
+            12 => {
+                self.charge(192)?;
+                let n = self.len()?;
+                self.charge(64 * n as u64)?;
+                let raw = self.take(n * 8)?;
+                Tag::Longs(raw.chunks(8).map(|b| i64::from_be_bytes(b.try_into().unwrap())).collect())
+            }
             0 => {
                 self.charge(64)?;
                 Tag::End
@@ -416,6 +434,12 @@ fn put_payload(o: &mut Vec<u8>, t: &Tag) {
         }
         Tag::Compound(c) => put_compound(o, c),
         Tag::Ints(v) => {
+            o.extend_from_slice(&(v.len() as i32).to_be_bytes());
+            for x in v {
+                o.extend_from_slice(&x.to_be_bytes());
+            }
+        }
+        Tag::Longs(v) => {
             o.extend_from_slice(&(v.len() as i32).to_be_bytes());
             for x in v {
                 o.extend_from_slice(&x.to_be_bytes());

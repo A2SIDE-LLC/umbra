@@ -326,9 +326,19 @@ fn 트랩과_무한루프_몹_훅은_그_모드만_내린다() {
     let t = std::time::Instant::now();
     step(&mut srv, 3);
     assert!(t.elapsed() < std::time::Duration::from_secs(2), "무한 루프가 서버를 멈추지 않는다 {:?}", t.elapsed());
+    let dead_of = |srv: &crate::server::Server| -> Vec<String> { srv.v5.as_ref().unwrap().runner.as_ref().unwrap().mods.iter().filter(|m| !m.alive()).map(|m| m.manifest.id.clone()).collect() };
+    // ---- regfix ---- 트랩은 바로, 마감에 끊긴 무한 루프는 몰리면(10 초 안 3 번) 내린다 (v5/cut.rs)
+    assert!(dead_of(&srv).contains(&"trapper".to_string()));
+    for _ in 0..200 {
+        if dead_of(&srv).len() == 2 {
+            break;
+        }
+        // 예산 창은 서버 틱의 mc_server_tick 자리(Runner::tick)에서 닫힌다 — 이 시험 틀의 step 은 안 부른다
+        srv.v5.as_mut().unwrap().runner.as_mut().unwrap().tick();
+        step(&mut srv, 1);
+    }
+    assert_eq!(dead_of(&srv), vec!["looper", "trapper"]);
     let v = srv.v5.as_ref().unwrap();
-    let dead: Vec<&str> = v.runner.as_ref().unwrap().mods.iter().filter(|m| !m.alive()).map(|m| m.manifest.id.as_str()).collect();
-    assert_eq!(dead, vec!["looper", "trapper"]);
     assert!(!v.busy);
     for &eid in &e {
         assert!(mob(&srv, eid).alive(), "몹 몸은 남는다");
@@ -407,5 +417,35 @@ fn 모드_아이템도_떨군다() {
         })
         .collect();
     assert_eq!(got, vec![(shard as i16, 2)], "모르는 이름(nobody:thing)은 건너뜀");
+    done(srv, base);
+}
+
+/// ---- rtmgaps2 ---- 크기 하한 0.05 (RTM 원본 EntityBullet 0.05·EntityATC/TrainDetector 높이 0.0625):
+/// 정의가 읽히고, 몹 상자가 그 크기이고, 공중에서 떨어져 땅(Y)에 멈춘다 (충돌). 0.05 밑은 그대로 거절
+#[test]
+fn rtmgaps2_작은_엔티티_크기() {
+    let d = EntDef::parse("m", br#"{"name":"bullet","width":0.05,"height":0.05}"#).unwrap();
+    assert_eq!((d.width, d.height), (0.05, 0.05));
+    assert!((d.eye - 0.05 * 0.85).abs() < 1e-6, "눈 높이 기본 = 높이 × 0.85");
+    let atc = EntDef::parse("m", br#"{"name":"atc","width":1,"height":0.0625}"#).unwrap();
+    assert_eq!(atc.height, 0.0625);
+    for bad in [&br#"{"name":"a","width":0.049}"#[..], br#"{"name":"a","height":0.04}"#, br#"{"name":"a","width":0.0}"#] {
+        assert!(EntDef::parse("m", bad).is_err(), "{}", String::from_utf8_lossy(bad));
+    }
+    // 정규 바이트는 f32 비트 그대로 — 0.1 이상 정의는 예전과 같은 바이트, 작은 값은 다른 바이트
+    assert_ne!(d.canon(), EntDef::parse("m", br#"{"name":"bullet","width":0.1,"height":0.1}"#).unwrap().canon());
+    let m = ent::new_mob(32001, std::sync::Arc::new(atc), 0.5, 4.0, 0.5, 9);
+    let bb = m.b.bb;
+    assert!(((bb.max.x - bb.min.x) - 1.0).abs() < 1e-6 && ((bb.max.y - bb.min.y) - 0.0625).abs() < 1e-6, "몹 상자 = 정의 크기 {bb:?}");
+    // 떨어져서 땅에 멈춤
+    let bullet = ent_mod("tiny", r#","width":0.05,"height":0.05"#, "(i32.const 0)");
+    let (mut srv, base) = with_mods("tiny", &[("t.wasm", bullet)]);
+    let (num, def) = ent::by_name("tiny:b").unwrap();
+    assert_eq!((def.width, def.height), (0.05, 0.05), "모드 등록도 0.05");
+    let eid = ent::spawn(&mut srv, num, def, 0.5, Y + 3.0, 0.5);
+    step(&mut srv, 60);
+    let mb = mob(&srv, eid);
+    assert!((mb.b.pos.y - Y).abs() < 0.01 && mb.b.on_ground, "땅에 멈춤 {:?}", mb.b.pos);
+    assert!(((mb.b.bb.max.x - mb.b.bb.min.x) - 0.05).abs() < 1e-6, "스폰 뒤에도 상자 0.05");
     done(srv, base);
 }

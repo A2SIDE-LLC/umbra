@@ -17,6 +17,8 @@ impl Server {
     }
 
     pub(super) fn save_all_inner(&mut self, flush: bool) {
+        // ---- EK-08 ---- 모드에게 저장 직전 알림 (모드 저장소 save_stores 보다 앞 — 여기서 쓴 값이 이번 저장에 들어간다)
+        crate::v5::event::world_save(self, flush);
         let mut host_nbt = None;
         for d in crate::dim::ALL {
             if crate::dim::has_dim(self, d) {
@@ -42,6 +44,8 @@ impl Server {
         if let Some(r) = self.v5.as_mut().and_then(|v| v.runner.as_mut()) {
             r.save_stores();
         }
+        // ---- sbwengine ---- 엔티티에 붙은 모드 상자 (<세계>/gesshoku-store/<모드>.entinv)
+        crate::v5::entinv::save(&self.level.dir);
         t.done(&mut self.prof, "save.level");
         if flush {
             // ---- isrvscale ---- 플레이어 파일 쓰기까지 다 끝내고 돌아온다
@@ -62,6 +66,10 @@ impl Server {
     /// 지금 끼워진 차원의 플레이어·청크 저장. 주인 NBT 가 이 차원에 있으면 돌려준다
     pub(super) fn save_here(&mut self) -> Option<crate::nbt::Compound> {
         let dim = self.world.dim;
+        // ---- itemalias ---- 저장(자동 저장·끌 때)에도 별칭 합계를 내보낸다 (1200 틱 주기 전에 꺼져도 남게)
+        crate::v5::srv::alias_log(self);
+        // ---- raid1165 ---- data/raids*.dat
+        crate::mob::raid::save(self);
         let mut host_nbt = None;
         let tp = crate::prof::Mark::new();
         for p in &self.players {

@@ -6,7 +6,7 @@ use super::ai::ray_blocked;
 use super::blocks::floor;
 use super::phys::{Aabb, DVec3};
 use super::rand::JRand;
-use super::resist::RESIST;
+use super::resist::explosion_resist;
 use crate::proto::Out;
 use crate::server::Server;
 
@@ -32,9 +32,9 @@ pub fn affected(w: &crate::world::World, rng: &mut JRand, x: f64, y: f64, z: f64
                 while f > 0.0 {
                     let p = (floor(d4), floor(d6), floor(d8));
                     let st = if (0..256).contains(&p.1) { w.get(p.0, p.1, p.2) } else { 0 };
-                    let id = (st >> 4) as usize;
+                    let id = st >> 4;
                     if id != 0 {
-                        f -= (RESIST[id & 255] + 0.3) * 0.3;
+                        f -= (explosion_resist(id) + 0.3) * 0.3;
                     }
                     if f > 0.0 && set.insert(p) {
                         order.push(p);
@@ -88,6 +88,32 @@ pub fn density(c: &super::Ctx, v: DVec3, bb: &Aabb) -> f32 {
 /// `by` = 폭발을 일으킨 엔티티 (adi 의 this.h). 정품은 화염구·엔더 수정 폭발을 `null` 로 만든다
 /// (wu.a: `this.o.a(null, …)`, uf.a: `this.o.a(null, …)`) — 그때는 죽음 메시지가 generic 이고 넉백이 없다.
 pub fn explode(srv: &mut Server, by: Option<i32>, x: f64, y: f64, z: f64, size: f32, grief: bool) -> Vec<(i32, i32, i32)> {
+    let owner = by.filter(|&e| is_living(srv, e));
+    explode_full(srv, by, owner, x, y, z, size, false, grief)
+}
+
+/// isFlaming 지원 폭발 (침대·가스트 화염구 등: 터진 빈 칸 아래가 꽉 찬 블록이면 1/3 확률로 불)
+#[allow(clippy::too_many_arguments)]
+pub fn explode_flaming(srv: &mut Server, by: Option<i32>, x: f64, y: f64, z: f64, size: f32, flaming: bool, grief: bool) -> Vec<(i32, i32, i32)> {
+    let owner = by.filter(|&e| is_living(srv, e));
+    explode_full(srv, by, owner, x, y, z, size, flaming, grief)
+}
+
+/// ---- engfix ---- `by` 가 산 것(pr EntityLivingBase — 몹·플레이어)인가. adi.c() 의 `this.h instanceof pr` 갈래
+fn is_living(srv: &Server, eid: i32) -> bool {
+    srv.mobs.list.iter().any(|m| m.eid == eid && !m.removed) || srv.players.iter().any(|p| p.eid == eid && !p.dead)
+}
+
+/// [`explode`] 에 주인(adi.c() getExplosivePlacedBy)을 따로 준다: 불붙은 TNT 는 vj.j() 점화자(tnt.rs), 나머지는 [`explode`] 가
+/// `by` 가 산 것이면 그것·아니면 None 으로 채운다 (정품 adi.c(): null → null, vj → vj.j(), pr → 그것, 그 밖 → null).
+/// EXPLOSION 사건 0 번·연쇄 TNT(ake.a(adm,cj,adi) 의 `new vj(…, adi.c())`) 점화자가 이 값이다
+#[allow(clippy::too_many_arguments)]
+pub fn explode_owned(srv: &mut Server, by: Option<i32>, owner: Option<i32>, x: f64, y: f64, z: f64, size: f32, grief: bool) -> Vec<(i32, i32, i32)> {
+    explode_full(srv, by, owner, x, y, z, size, false, grief)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn explode_full(srv: &mut Server, by: Option<i32>, owner: Option<i32>, x: f64, y: f64, z: f64, size: f32, flaming: bool, grief: bool) -> Vec<(i32, i32, i32)> {
     let mut rng = JRand::new(srv.mobs.rng().next_long());
     #[allow(unused_mut)]
     let mut blocks = affected(&srv.world, &mut rng, x, y, z, size);
@@ -97,7 +123,8 @@ pub fn explode(srv: &mut Server, by: Option<i32>, x: f64, y: f64, z: f64, size: 
     let mut post_ev: Option<crate::v5::event::Event> = None;
     let boom = crate::v5::event::take_boom(srv, by);
     if crate::v5::event::wants(srv, crate::v5::event::kind::EXPLOSION, crate::v5::event::PRE | crate::v5::event::POST) {
-        let nums = vec![by.unwrap_or(-1) as f64, x, y, z, size as f64, grief as i32 as f64];
+        // 0 = 주인 (adi.c() getExplosivePlacedBy — 사건 동안 살아 있는 번호), 6 = 폭발을 일으킨 엔티티 그 자체 (adi.h exploder: TNT·크리퍼·수레·해골, 없으면 −1)
+        let nums = vec![owner.unwrap_or(-1) as f64, x, y, z, size as f64, grief as i32 as f64, by.unwrap_or(-1) as f64];
         let mut ev = crate::v5::event::Event::pre(crate::v5::event::kind::EXPLOSION, nums).muts(1 << 5, false, true).with_data(boom);
         ev.list = blocks.clone();
         if crate::v5::event::wants(srv, crate::v5::event::kind::EXPLOSION, crate::v5::event::PRE) {
@@ -151,11 +178,62 @@ pub fn explode(srv: &mut Server, by: Option<i32>, x: f64, y: f64, z: f64, size: 
         prot: f64,
     }
     let mut hits: Vec<Hit> = Vec::new();
+    let mut orb_hits: Vec<(i32, f32, (f64, f64, f64))> = Vec::new();
+    let mut item_hits: Vec<(i32, i32)> = Vec::new();
     let end_hits;
     {
         let c = super::living::ctx(srv, &ents);
         // 드래곤 조각·엔더 수정 (rs-dim end.rs)
         end_hits = crate::end::explosion_targets(srv, &c, center, f3, &area, by);
+        // 떨어진 아이템 (uz EntityItem, 0.25×0.25): 무적·네더의 별(399) 제외, 폭발 피해로 체력 깎고 0 이하면 제거
+        for e in &srv.entities {
+            if e.removed || e.base.boolean("Invulnerable") {
+                continue;
+            }
+            let crate::entity::Kind::Item { item, .. } = &e.kind else { continue };
+            if item.id == 399 {
+                continue;
+            }
+            let bb = Aabb::new(e.x - 0.125, e.y, e.z - 0.125, e.x + 0.125, e.y + 0.25, e.z + 0.125);
+            if !bb.intersects(&area) {
+                continue;
+            }
+            let pos = DVec3::new(e.x, e.y, e.z);
+            let d = super::dist_sq(pos, center).sqrt() / f3;
+            if d > 1.0 {
+                continue;
+            }
+            let d14 = density(&c, center, &bb) as f64;
+            let d10 = (1.0 - d) * d14;
+            let dmg = ((d10 * d10 + d10) / 2.0 * 8.0 * f3 + 1.0) as i32;
+            if dmg > 0 {
+                item_hits.push((e.eid, dmg));
+            }
+        }
+        // ---- eng4 ---- 경험치 구슬 (pp 0.5×0.5, 눈 0.85×0.5): adi.a 같은 식으로 pp.a(ow 폭발, 피해) + 밀기 (acr.a 는 pr 아니면 d10 그대로)
+        for (eid, p) in crate::xp::orbs_for_explosion() {
+            let bb = Aabb::new(p.0 - 0.25, p.1, p.2 - 0.25, p.0 + 0.25, p.1 + 0.5, p.2 + 0.25);
+            if !bb.intersects(&area) {
+                continue;
+            }
+            let pos = DVec3::new(p.0, p.1, p.2);
+            let d = super::dist_sq(pos, center).sqrt() / f3;
+            if d > 1.0 {
+                continue;
+            }
+            let (mut d5, mut d7, mut d9) = (p.0 - x, p.1 + 0.425f32 as f64 - y, p.2 - z);
+            let d13 = (d5 * d5 + d7 * d7 + d9 * d9).sqrt();
+            if d13 == 0.0 {
+                continue;
+            }
+            d5 /= d13;
+            d7 /= d13;
+            d9 /= d13;
+            let d14 = density(&c, center, &bb) as f64;
+            let d10 = (1.0 - d) * d14;
+            let dmg = ((d10 * d10 + d10) / 2.0 * 8.0 * f3 + 1.0) as i32 as f32;
+            orb_hits.push((eid, dmg, (d5 * d10, d7 * d10, d9 * d10)));
+        }
         for e in ents.iter() {
             if Some(e.eid) == by || immune.contains(&e.eid) || !e.alive || !e.bb.intersects(&area) {
                 continue;
@@ -224,12 +302,42 @@ pub fn explode(srv: &mut Server, by: Option<i32>, x: f64, y: f64, z: f64, size: 
     // 매달린 엔티티 (그림·액자): un.a(ow 폭발) 로 부서짐
     crate::hanging::explosion(srv, (x, y, z), f3, &area);
     crate::armorstand::explosion(srv, (x, y, z), f3, &area);
+    // ---- eng4 ---- 구슬: 맞고 (pp.a — 0 이하면 사라짐) 밀림
+    for (eid, dmg, push) in orb_hits {
+        crate::xp::hurt(srv, eid, dmg);
+        crate::xp::push(eid, push);
+    }
     for (eid, dmg) in end_hits {
         crate::end::hurt(srv, eid, dmg, crate::end::Src::Explosion);
     }
+    if !item_hits.is_empty() {
+        let mut gone = Vec::new();
+        for (eid, dmg) in item_hits {
+            if let Some(e) = srv.entities.iter_mut().find(|e| e.eid == eid && !e.removed) {
+                e.health -= dmg;
+                if e.health <= 0 {
+                    e.removed = true;
+                    gone.push(eid);
+                }
+            }
+        }
+        if !gone.is_empty() {
+            srv.entities.retain(|e| !e.removed);
+            let mut d = Out::id(0x13);
+            d.varint(gone.len() as i32);
+            for g in gone {
+                d.varint(g);
+            }
+            srv.broadcast(d);
+        }
+    }
     // doExplosionB
     let pitch = (1.0 + (rng.next_float() - rng.next_float()) * 0.2) * 0.7;
-    super::sound(srv, "random.explode", x, y, z, 4.0, pitch);
+    // ---- blk1165 ---- 1.16.5 brp.a(boolean): `if (level.isClientSide)` 일 때만 소리 — 서버는 안 보내고 클라가 폭발 패킷으로 낸다
+    // (int1 K: 정품 1번, 우리 2번)
+    if !crate::flat::on() {
+        super::sound(srv, "random.explode", x, y, z, 4.0, pitch);
+    }
     if grief {
         for &(bx, by_, bz) in &blocks {
             let st = srv.world.get(bx, by_, bz);
@@ -248,6 +356,24 @@ pub fn explode(srv: &mut Server, by: Option<i32>, x: f64, y: f64, z: f64, size: 
             }
             crate::tile::remove(srv, bx, by_, bz);
             crate::tick::set_block(srv, bx, by_, bz, 0);
+            // ---- engfix ---- ake.a(adm, cj, adi) onBlockDestroyedByExplosion: TNT 블록은 불붙은 TNT 로, 퓨즈 = nextInt(80/4) + 80/8,
+            // 점화자 = 이 폭발의 주인 adi.c(). 예전엔 tnt.rs 가 TNT 폭발에만 다른 난수의 칸 목록으로 따로 이었다 (크리퍼·화염구는 안 이음)
+            if id == 46 {
+                let fuse = (srv.rand() % 20) as i32 + 10;
+                crate::tnt::spawn(srv, bx as f64 + 0.5, by_ as f64, bz as f64 + 0.5, fuse, owner);
+            }
+        }
+    }
+    // adi.b(boolean) isFlaming: 터진 공기 칸 아래가 꽉 찬 블록이면 1/3 확률로 불(51)
+    if flaming {
+        for &(bx, by_, bz) in &blocks {
+            if by_ > 0
+                && srv.world.get(bx, by_, bz) >> 4 == 0
+                && crate::block::row(srv.world.get(bx, by_ - 1, bz) >> 4).opaque_cube
+                && rng.next_int_n(3) == 0
+            {
+                crate::tick::set_block(srv, bx, by_, bz, 51 << 4);
+            }
         }
     }
     // S27 (64 칸 안 플레이어)

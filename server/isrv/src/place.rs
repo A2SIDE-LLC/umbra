@@ -85,6 +85,8 @@ pub fn item_block(item: i16) -> Option<u16> {
         380 => 118,
         390 => 140,
         397 => 144,
+        // ---- fin1165 ---- ItemBanner(aak): 서 있는 현수막 176 / 벽 177 (아래 placement 에서 고름)
+        425 => 176,
         295 => 59,
         391 => 141,
         392 => 142,
@@ -118,6 +120,10 @@ pub struct Placement {
 /// 놓을 상태. clicked_state = 클릭한 칸, face = 클릭 면, cursor = 면 위 0..1 (C08 의 /16 값),
 /// below_solid = 놓는 자리 아래가 단단한지 (식물·횃불 판정용)
 pub fn placement(item: i16, damage: i16, clicked_state: u16, face: u8, cursor: (f32, f32, f32), yaw: f32) -> Option<Placement> {
+    // ---- isflat ---- 1.16.5 모드 새 아이템 (속성 규칙은 놓은 뒤 flat::place::after)
+    if let Some(p) = crate::flat::place::placement(item, clicked_state, face, cursor) {
+        return Some(p);
+    }
     let id = item_block(item)?;
     // ---- mods v5 2단계 ---- v5 블록 아이템: 등록 데이터의 놓기 규칙(fixed·facing4·half·facing4_half)으로 meta
     if let Some(d) = crate::v5::block::def(id) {
@@ -135,6 +141,10 @@ pub fn placement(item: i16, damage: i16, clicked_state: u16, face: u8, cursor: (
     let top_half = face == DOWN || (face != UP && cursor.1 > 0.5);
     let mut p = Placement { state: base_meta(if sub && block::item(item as i32).map(|r| r.block >= 0).unwrap_or(false) { dmg } else { 0 }), extra: None, at_clicked: false };
     match id {
+        // ---- fin1165 ---- 잎: ItemLeaves.getMetadata(d) = d | 4 (붙인 잎은 썩지 않음 — 1.16 LeavesBlock.getStateForPlacement persistent=true)
+        18 | 161 => {
+            p.state = (id << 4) | (dmg & 3) | 4;
+        }
         // 반 블록: 같은 종류 아래쪽 반 위를 누르면 겹 반 블록 (aax.a)
         _ if SLABS.iter().any(|s| s.0 == id) => {
             let (_, double) = *SLABS.iter().find(|s| s.0 == id).unwrap();
@@ -206,6 +216,11 @@ pub fn placement(item: i16, damage: i16, clicked_state: u16, face: u8, cursor: (
             p.state = (id << 4) | lower;
             p.extra = Some((0, 1, 0, (id << 4) | 8));
         }
+        // ---- fin1165 ---- 이층 식물 (aga BlockDoublePlant.onBlockPlacedBy: 위 칸 = 8 · canPlaceBlockAt 이 위 칸 빈 것도 봄 — use_block 의 extra 검사)
+        // 전에는 아래 칸만 놓여 해바라기·라일락·장미 덤불·모란·큰 잔디·큰 고사리 위 반쪽이 없었다 (정품 1.16 서버 전수 대조 p3)
+        175 => {
+            p.extra = Some((0, 1, 0, (175 << 4) | 8));
+        }
         // 표지판: 위 면이면 서 있는 것(63, 회전 16방향), 옆 면이면 벽 표지판(68, 면)
         63 => {
             if face == DOWN {
@@ -224,6 +239,14 @@ pub fn placement(item: i16, damage: i16, clicked_state: u16, face: u8, cursor: (
                 return None;
             }
             p.state = (144 << 4) | if face == UP { 1 } else { face as u16 };
+        }
+        // ---- fin1165 ---- 현수막 (aak ItemBanner.onItemUse): 아래 면 실패, 위 면 = 서 있는 것(176, 회전 floor((yaw+180)·16/360 + 0.5) & 15),
+        // 옆 면 = 벽(177, 면). 바탕색·무늬는 타일 (use_block banner_placed). 전에는 아이템→블록 짝이 없어 놓이지 않았다 (정품 전수 대조)
+        176 => {
+            if face == DOWN {
+                return None;
+            }
+            p.state = if face == UP { (176 << 4) | ((((yaw + 180.0) * 16.0 / 360.0 + 0.5).floor() as i32) & 15) as u16 } else { (177 << 4) | face as u16 };
         }
         // 침대: 발쪽 = 놓는 칸, 머리 = 플레이어 방향으로 한 칸 (ze ItemBed). meta = horizontalIndex, 머리 | 8
         26 => {

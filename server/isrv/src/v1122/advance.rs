@@ -9,7 +9,9 @@
 //! · entity_hurt_player(damage.type.is_projectile·blocked) · slept_in_bed · summoned_entity · used_totem · villager_trade · consume_item · bred_animals(parent)
 //! · tame_animal · placed_block(block) · enchanted_item · brewed_potion · construct_beacon(level) · effects_changed(effects 이름 집합) · nether_travel(distance.horizontal)
 //! · levitation(distance.y) · item_durability_changed(item·durability) · cured_zombie_villager · enter_block(block). 못 맞추는 조건 키는 거짓 (미구현은 미확인으로 남김).
-//! 못함: 조합법 발전 과제(recipes/… — 조합법 책 없음), 보상 loot·recipes·function (표시 있는 것엔 경험치만 있음), 위치 predicate 의 EndCity·position.
+//! ---- isrv12c ---- 조합법 발전 과제 433개(recipes/root + recipes/…, 표시 없음 — 정품 np.f: 0 대에서 다 했으면 보임, 표시 없으면 거기서 거짓) +
+//! 보상 recipes(l.a → oq.a(nf[]) → v1122::recipe::unlock) + recipe_unlocked(ay) · inventory_changed 의 slots(occupied·full·empty, al.b.a(aec)).
+//! 못함: 보상 loot·function, 위치 predicate 의 EndCity·position.
 
 use crate::proto::Out;
 use crate::server::Server;
@@ -37,13 +39,16 @@ pub struct Disp {
 pub struct Adv {
     pub key: &'static str,
     pub parent: Option<usize>,
-    pub disp: Disp,
+    /// ---- isrv12c ---- 표시 없음(None) = 조합법 발전 과제 (i.c() == null)
+    pub disp: Option<Disp>,
     /// (조건 이름, 트리거, 조건 JSON)
     pub criteria: &'static [(&'static str, &'static str, &'static str)],
     /// 요구 String[][] (없으면 조건마다 한 무리)
     pub req: &'static [&'static [&'static str]],
     /// l.b 경험치 보상
     pub xp: i32,
+    /// ---- isrv12c ---- l.d 조합법 보상 (nf 이름)
+    pub recipes: &'static [&'static str],
 }
 
 pub use super::adv_table::ADV;
@@ -138,7 +143,7 @@ impl Progress {
             self.got[ai][ci] = Some(now);
             self.prog_changed.insert(ai);
             if !was && self.done(ai) {
-                first = Some(ADV[ai].disp.announce);
+                first = Some(ADV[ai].disp.as_ref().is_some_and(|d| d.announce));
             }
         }
         if self.done(ai) {
@@ -190,10 +195,12 @@ impl Progress {
             if depth == 0 && self.has_done_child(c) {
                 return true;
             }
+            // np.f: i.c() == null 이면 거짓 (조합법 발전 과제는 0 대에서 다 했을 때만 보임)
+            let Some(d) = ADV[c].disp.as_ref() else { return false };
             if self.done(c) {
                 return true;
             }
-            if ADV[c].disp.hidden {
+            if d.hidden {
                 return false;
             }
             cur = ADV[c].parent;
@@ -243,7 +250,12 @@ impl Progress {
                 }
             }
             // r.a(gy): 제목·설명 (hp json), 아이콘 (1.12 칸: id·개수·손상·NBT 없음 0), 틀, 깃발, 배경, x, y
-            let d = &ad.disp;
+            // ---- isrv12c ---- 표시 없음: bool false 만
+            match &ad.disp {
+                None => {
+                    o.bool(false);
+                }
+                Some(d) => {
             o.bool(true);
             o.string(d.title);
             o.string(d.desc);
@@ -255,6 +267,8 @@ impl Progress {
                 o.string(bg);
             }
             o.f32(d.x).f32(d.y);
+                }
+            }
             // n.a(Map, gy): 조건 이름 (조건 본문은 보내지 않음)
             o.varint(ad.criteria.len() as i32);
             for c in ad.criteria {
@@ -315,7 +329,7 @@ impl Progress {
     /// np.a(i) setSelectedTab: 뿌리이고 표시가 있으면, 바뀌면 jy
     pub fn select_tab(&mut self, key: Option<&str>) -> Option<Out> {
         let old = self.tab;
-        self.tab = key.and_then(index).filter(|&i| ADV[i].parent.is_none());
+        self.tab = key.and_then(index).filter(|&i| ADV[i].parent.is_none() && ADV[i].disp.is_some());
         (old != self.tab).then(|| {
             let mut o = Out::id(0x37);
             match self.tab {
@@ -403,6 +417,10 @@ pub fn award(srv: &mut Server, i: usize, ai: usize, ci: usize) -> bool {
         if ADV[ai].xp > 0 {
             crate::xp::add_xp(srv, i, ADV[ai].xp);
         }
+        // ---- isrv12c ---- l.a(oq): 경험치 → (loot) → 조합법 oq.a(nf[]) → (function)
+        if !ADV[ai].recipes.is_empty() {
+            super::recipe::unlock_names(srv, i, ADV[ai].recipes);
+        }
         if ann && srv.level.rule("announceAdvancements") != "false" {
             let msg = announce_json(srv, i, ai);
             srv.chat_all_json(&msg);
@@ -417,6 +435,8 @@ pub fn on(srv: &Server) -> bool {
 
 /// m.X.a(oq, …) 공통: 아직 안 한 발전 과제의 그 트리거 조건 중 `test` 가 참인 것을 준다
 pub fn trigger(srv: &mut Server, i: usize, trig: &str, test: impl Fn(&Server, &Value) -> bool) {
+    // ---- isdpack ---- 1.13+ 데이터팩 발전 과제의 같은 트리거 (1.12 판정기를 빌림)
+    crate::datapack::advance::trigger(srv, i, trig, &test);
     if !on(srv) || i >= srv.players.len() || !srv.players[i].adv12.on {
         return;
     }
@@ -760,6 +780,20 @@ pub fn durability(srv: &mut Server, i: usize, it: &crate::proto::Item, left: i32
     });
 }
 
+/// `enchant::damage_item` 호출 뒤 `item_durability_changed` 트리거를 발사하는 보조 함수
+pub fn on_item_damaged(srv: &mut Server, i: usize, before: &crate::proto::Item, after_damage: i16) {
+    let delta = after_damage as i32 - before.damage as i32;
+    if delta <= 0 {
+        return;
+    }
+    let max = crate::block::item(before.id as i32).map(|r| r.max_damage).unwrap_or(0);
+    if max <= 0 {
+        return;
+    }
+    let left = max - after_damage as i32;
+    durability(srv, i, before, left, delta);
+}
+
 /// m.? cured_zombie_villager (zombie villager 치료 끝): zombie · villager (조건 없는 것만)
 pub fn cured(srv: &mut Server, i: usize) {
     trigger(srv, i, "cured_zombie_villager", |_, c| only(c, &[]));
@@ -922,7 +956,7 @@ pub fn tick(srv: &mut Server) {
             trigger(srv, i, "inventory_changed", |s, c| {
                 let inv = &s.players[i].inv;
                 only(c, &["items", "slots"])
-                    && c.get("slots").is_none()
+                    && c.get("slots").is_none_or(|sl| slots_ok(inv, sl))
                     && c.get("items").and_then(Value::as_array).is_none_or(|items| {
                         items.iter().all(|want| inv.main.iter().chain(inv.armor.iter()).chain(std::iter::once(&inv.offhand)).any(|s| s.as_ref().is_some_and(|it| item_ok(want, it))))
                     })
@@ -982,6 +1016,26 @@ pub fn tick(srv: &mut Server) {
     }
 }
 
+/// ---- isrv12c ---- al.b.a(aec): slots {occupied · full · empty} — aec 41칸(가방 36 · 갑옷 4 · 보조손) 을 센다. full = 개수 ≥ 최대 쌓기
+pub(crate) fn slots_ok(inv: &crate::inventory::Inventory, sl: &Value) -> bool {
+    if !only(sl, &["occupied", "full", "empty"]) {
+        return false;
+    }
+    let (mut full, mut empty, mut occ) = (0, 0, 0);
+    for s in inv.main.iter().chain(inv.armor.iter()).chain(std::iter::once(&inv.offhand)) {
+        match s {
+            None => empty += 1,
+            Some(it) => {
+                occ += 1;
+                if it.count as i32 >= it.max_stack() {
+                    full += 1;
+                }
+            }
+        }
+    }
+    range_ok(sl.get("full"), full as f64) && range_ok(sl.get("empty"), empty as f64) && range_ok(sl.get("occupied"), occ as f64)
+}
+
 /// m.o location: 조건은 bg LocationPredicate 하나
 fn simple_location(srv: &mut Server, i: usize) {
     let p = &srv.players[i];
@@ -1003,7 +1057,7 @@ fn inv_sig(inv: &crate::inventory::Inventory) -> u64 {
 
 /// np.a(i,String) 의 hp("chat.type.advancement." + 틀 이름, 플레이어 이름, i.h) — i.h = "[" (틀 색) + 제목(호버: 제목(틀 색) "\n" 설명) + "]"
 pub fn announce_json(srv: &Server, i: usize, ai: usize) -> String {
-    let d = &ADV[ai].disp;
+    let Some(d) = ADV[ai].disp.as_ref() else { return String::new() };
     let (frame, color) = match d.frame {
         1 => ("challenge", "dark_purple"),
         2 => ("goal", "green"),

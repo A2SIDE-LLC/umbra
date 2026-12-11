@@ -108,7 +108,7 @@ pub fn update_sign(srv: &mut Server, i: usize, x: i32, y: i32, z: i32, lines: Ve
         eprintln!("[isrv] Player {} just tried to change non-editable sign", srv.players[i].name);
         return;
     }
-    if !srv.world.is_loaded(x >> 4, z >> 4) || !matches!(srv.world.get(x, y, z) >> 4, 63 | 68) {
+    if !srv.world.is_loaded(x >> 4, z >> 4) || !(matches!(srv.world.get(x, y, z) >> 4, 63 | 68) || crate::flat::is_sign_id(srv.world.get(x, y, z) >> 4)) {
         return;
     }
     srv.players[i].sign_edit = None;
@@ -130,6 +130,10 @@ pub fn send_chunk_tiles(srv: &Server, i: usize, cx: i32, cz: i32) {
                 "Sign" => srv.players[i].conn.send(sign_packet(tc)),
                 // 정품 akz(TileEntityCommandBlock) 와 og(TileEntityMobSpawner) 는 S35 로 NBT 를 보낸다
                 "Control" | "MobSpawner" | "Comparator" | "Piston" | "Music" | "RecordPlayer" | "FlowerPot" => srv.players[i].conn.send(tile_packet(tc)),
+                // ---- fix12s-content ---- 1.12 awf 끝 관문 (ih 동작 8)
+                "EndGateway" => srv.players[i].conn.send(tile_packet(tc)),
+                // ---- fix12s-struct ---- 1.12 awe 구조물 블록 (ih 동작 7)
+                "Structure" => srv.players[i].conn.send(tile_packet(tc)),
                 // ---- mods v5 3단계 ---- 클라에 보낼 바이트(K)가 있는 v5 타일 → gesshoku:te (정품 getDescriptionPacket 자리)
                 crate::v5::logic::TE_ID => {
                     if let Some(o) = crate::v5::logic::te_packet(tc) {
@@ -154,6 +158,8 @@ pub fn tile_packet(c: &Compound) -> Out {
         "Skull" => 4,
         "FlowerPot" => 5,
         "Banner" => 6,
+        "EndGateway" => 8,
+        "Structure" => 7,
         _ => 0,
     };
     o.u8(action);
@@ -439,5 +445,5 @@ mod sign_click_tests {
 
 /// afh.z() hasTileEntity (ITileEntityProvider) — 정품 server.jar 에서 afh.c(i).z() 로 뽑은 27개
 pub fn has_tile_block(id: u16) -> bool {
-    matches!(id, 23 | 25 | 36 | 52 | 54 | 61 | 62 | 63 | 68 | 84 | 116 | 117 | 119 | 130 | 137 | 138 | 140 | 144 | 146 | 149 | 150 | 151 | 154 | 158 | 176 | 177 | 178)
+    matches!(id, 23 | 25 | 36 | 52 | 54 | 61 | 62 | 63 | 68 | 84 | 116 | 117 | 119 | 130 | 137 | 138 | 140 | 144 | 146 | 149 | 150 | 151 | 154 | 158 | 176 | 177 | 178) || crate::flat::is_sign_id(id) // ---- isflat ----
 }

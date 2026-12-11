@@ -29,6 +29,8 @@ pub const SPRINT_UUID: u128 = 0x662A6B8D_DA3E_4C1C_8813_96EA6097278D;
 pub const SPEED_UUID: u128 = 0x91AEAA56_376B_4498_935B_2F7F68070635;
 /// pe.d slowness
 pub const SLOW_UUID: u128 = 0x7107DE5E_7CE8_4030_940E_514C1F160890;
+/// pe.w healthBoost
+pub const HEALTH_BOOST_UUID: u128 = 0x5D6F0BA2_1186_46AC_B896_C61C5CEE99CC;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Modifier {
@@ -87,7 +89,12 @@ pub fn packet(srv: &Server, i: usize, which: u8) -> Out {
     let mut o = Out::id(0x20);
     o.varint(eid).i32(which.count_ones() as i32);
     if which & MAX_HEALTH != 0 {
-        o.string("generic.maxHealth").f64(20.0).varint(0);
+        if let Some(l) = crate::potion::amplifier(eid, 21) {
+            o.string("generic.maxHealth").f64(20.0).varint(1);
+            o.uuid(HEALTH_BOOST_UUID).f64(4.0 * (l + 1) as f64).u8(0);
+        } else {
+            o.string("generic.maxHealth").f64(20.0).varint(0);
+        }
     }
     if which & MOVE_SPEED != 0 {
         let mods = speed_modifiers(srv, i);

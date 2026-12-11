@@ -1,3 +1,5 @@
+//! [예제 · 판 5 · 보통] 에너지 생산 블록 (p4). 전체 표: mods-examples/README.md
+//!
 //! 1틱마다 10 EK 생산, 동쪽 이웃의 서쪽 면에 동기 offer. 남은 에너지는 타일에 보존.
 #![no_std]
 use mc189_mod_sdk::{

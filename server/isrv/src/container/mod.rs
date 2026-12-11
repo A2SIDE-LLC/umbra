@@ -40,6 +40,20 @@ pub enum Kind {
     Horse,
     /// ---- mods v6 컨테이너 ---- v5 블록 인벤토리 (정품 상자 창으로 열고 칸 규칙은 정의)
     V5,
+    /// ---- sbwengine ---- 엔티티(또는 모드 가상 키)에 붙은 모드 상자 (v5/entinv.rs, 정품 상자 창)
+    EntInv,
+    /// ---- isflat ---- 1.16 대장장이 작업대 (container/flat.rs)
+    Smithing,
+    /// ---- isflat ---- 1.16 석재 절단기 (container/flat.rs): local 0 재료 · 1 결과, recipe = 고른 번호
+    Stonecutter,
+    /// ---- blk1165 ---- 1.16 숫돌 biw GrindstoneMenu: local 0·1 재료 · 2 결과 (container/flat.rs)
+    Grindstone,
+    /// ---- blk1165 ---- 1.16 베틀 bjc LoomMenu: local 0 깃발 · 1 염료 · 2 무늬 · 3 결과 (결과 계산은 미완)
+    Loom,
+    /// ---- blk1165 ---- 1.16 지도 제작대 bii CartographyTableMenu: local 0 지도 · 1 재료 · 2 결과 (결과 계산은 미완)
+    Cartography,
+    /// ---- blk1165 ---- 1.16 독서대 bjb LecternMenu: 칸 하나 (Tile 0 = 책), 진행값 0 = 쪽
+    Lectern,
 }
 
 /// 칸이 가리키는 저장소
@@ -56,6 +70,8 @@ pub enum St {
     Local(usize),
     /// 탈것(상자·호퍼 수레)의 칸 — minecart.rs 저장소
     Cart(i32, usize),
+    /// ---- sbwengine ---- 모드 엔티티 상자 칸 (손잡이 = v5/entinv.rs handle, 칸)
+    Ent(u32, usize),
     /// ---- mods v6 컨테이너 ---- 정품 상자 창을 9 의 배수로 채우는 잠긴 빈칸 (늘 비고, 못 넣음)
     Pad,
 }
@@ -74,6 +90,10 @@ pub struct Window {
     pub pos: Option<Pos>,
     /// 탈것 eid (상자·호퍼 수레 창)
     pub cart: Option<i32>,
+    /// ---- sbwengine ---- 모드 엔티티 상자: (손잡이, 붙은 eid — -1 이면 가상 상자)
+    pub ent: Option<(u32, i32)>,
+    /// ---- rtmgaps ---- 모드 엔티티 상자 정의(`ent_open_def`)의 칸 규칙 — 넣을 수 있는 것·칸 최대·집기 (원본 IInventory.getInventoryStackLimit·Slot 규칙)
+    pub ent_def: Option<std::sync::Arc<crate::v5::inv::InvDef>>,
     /// xx 말 창: 말 eid (칸을 바꿀 때 말 인벤토리·깃발로 되쓴다)
     pub horse: Option<i32>,
     /// xx: 말 종류 (tp.cl) — 갑옷 칸은 종류 0 만 쓸 수 있다
@@ -99,6 +119,8 @@ pub struct Window {
 
 pub mod anvil;
 pub mod enchant;
+pub mod flat; // ---- isflat ----
+pub mod recipe12;
 
 impl Window {
     fn new(id: u8, kind: Kind) -> Window {
@@ -113,6 +135,8 @@ impl Window {
             taken: 0,
             pos: None,
             cart: None,
+            ent: None,
+            ent_def: None,
             horse: None,
             horse_type: 0,
             chests: Vec::new(),
@@ -150,6 +174,10 @@ impl Window {
             w.slots.push(St::Inv(39 - k));
         }
         w.add_player_slots();
+        // ---- isrv12c ---- 1.12 agi: 45 = 보조손 (aec 40)
+        if crate::ver::current().v19() {
+            w.slots.push(St::Inv(40));
+        }
         w
     }
 
@@ -206,6 +234,17 @@ fn take_win(eid: i32) -> (Window, bool) {
     })
 }
 
+/// ---- eng3 ---- 시험: 플레이어 창(2×2)의 결과 칸 다시 셈 → 결과
+#[cfg(test)]
+pub fn test_player_result(srv: &mut Server, i: usize) -> Option<Item> {
+    let eid = srv.players[i].eid;
+    let (mut w, open) = take_win(eid);
+    update_result(srv, i, &mut w);
+    let r = w.result.clone();
+    put_win(eid, w, open);
+    r
+}
+
 fn put_win(eid: i32, w: Window, open: bool) {
     WINS.with(|m| {
         let mut m = m.borrow_mut();
@@ -237,6 +276,7 @@ fn inv_get(srv: &Server, i: usize, k: usize) -> Option<Item> {
     match k {
         0..=35 => inv.main[k].clone(),
         36..=39 => inv.armor[k - 36].clone(),
+        40 => inv.offhand.clone(),
         _ => None,
     }
 }
@@ -246,6 +286,7 @@ fn inv_set(srv: &mut Server, i: usize, k: usize, v: Option<Item>) {
     match k {
         0..=35 => inv.main[k] = v,
         36..=39 => inv.armor[k - 36] = v,
+        40 => inv.offhand = v,
         _ => {}
     }
 }
@@ -264,6 +305,7 @@ pub fn get(srv: &Server, i: usize, w: &Window, s: usize) -> Option<Item> {
         St::Tile(p, k) => tiles::get(p, k),
         St::Local(k) => w.local[k].clone(),
         St::Cart(eid, k) => crate::minecart::slot_get(eid, k),
+        St::Ent(h, k) => crate::v5::entinv::slot_get(h, k),
         St::Pad => None,
     }
 }
@@ -287,6 +329,7 @@ pub fn set(srv: &mut Server, i: usize, w: &mut Window, s: usize, v: Option<Item>
             local_changed(srv, i, w, k);
         }
         St::Cart(eid, k) => crate::minecart::slot_set(eid, k, v),
+        St::Ent(h, k) => crate::v5::entinv::slot_set(h, k, v, w.ent.map(|e| e.1).unwrap_or(-1)),
         St::Pad => {}
     }
 }
@@ -300,6 +343,35 @@ fn local_changed(srv: &mut Server, i: usize, w: &mut Window, k: usize) {
                 anvil::update(srv, i, w);
             }
         }
+        // ---- isflat ----
+        Kind::Smithing => {
+            if k < 2 {
+                flat::smithing_update(w);
+            }
+        }
+        Kind::Stonecutter => {
+            if k == 0 {
+                flat::cutter_input_changed(w);
+            }
+        }
+        // ---- blk1165 ---- biw.a(aon) slotsChanged → createResult
+        Kind::Grindstone => {
+            if k < 2 {
+                flat::grind_update(w);
+            }
+        }
+        // ---- fin1165 ---- bii.a(aon) slotsChanged
+        Kind::Cartography => {
+            if k < 2 {
+                flat::carto_changed(srv, w);
+            }
+        }
+        // ---- fin1165 ---- bjc.a(aon) slotsChanged (재료 칸 0..2)
+        Kind::Loom => {
+            if k < 3 {
+                flat::loom_changed(w);
+            }
+        }
         Kind::Villager => {
             if k < 2 {
                 crate::trade::update(srv, w);
@@ -311,7 +383,7 @@ fn local_changed(srv: &mut Server, i: usize, w: &mut Window, k: usize) {
 }
 
 /// xq/xy.a(og) onCraftMatrixChanged: 결과 칸 = abt.a(xp, adm)
-pub fn update_result(srv: &Server, i: usize, w: &mut Window) {
+pub fn update_result(srv: &mut Server, i: usize, w: &mut Window) {
     if !matches!(w.kind, Kind::Player | Kind::Workbench) {
         return;
     }
@@ -319,9 +391,24 @@ pub fn update_result(srv: &Server, i: usize, w: &mut Window) {
     let dir = srv.level.dir.clone();
     let maps = move |id: i16| map_scale(&dir, id);
     match craft::find(&craft::Grid { slots: &grid, w: n, h: n }, &maps) {
+        // ---- isrv12c ---- afr.a(...): 1.12 은 숨은 조합법(c()) 이거나 doLimitedCrafting 꺼짐 이거나 아는 조합법일 때만 결과
+        Some((_, k))
+            if srv.props.ver.v19()
+                && !crate::v1122::recipe::hidden(k)
+                && srv.level.rule_bool("doLimitedCrafting")
+                && !srv.players[i].rbook.knows(k) =>
+        {
+            w.result = None;
+            w.recipe = None;
+        }
         Some((it, k)) => {
-            w.result = Some(it);
-            w.recipe = Some(k);
+            // ---- eng3 ---- 결과가 `craft` 훅을 받는 v5 아이템이면 모드가 재료를 보고 손상값을 정한다 (없음이면 빈 결과)
+            #[cfg(feature = "mods")]
+            let it = crate::v5::srvitem::on_craft(srv, i, &grid, n, it);
+            #[cfg(not(feature = "mods"))]
+            let it = Some(it);
+            w.recipe = it.as_ref().map(|_| k);
+            w.result = it;
         }
         None => {
             w.result = None;
@@ -335,10 +422,23 @@ pub fn map_scale(dir: &std::path::Path, id: i16) -> Option<i32> {
     crate::map::scale(dir, id)
 }
 
+/// ---- isrv12c ---- 1.12 vq.d(aip) getSlotForItemStack: 0 머리 1 가슴 2 다리 3 발 4 보조손, None 주손
+pub fn equip_slot12(it: &Item) -> Option<usize> {
+    match it.id {
+        86 | 397 => Some(0),
+        443 => Some(1),
+        442 => Some(4),
+        298..=317 => Some(((it.id - 298) % 4) as usize),
+        _ => None,
+    }
+}
+
 /// yg.a(zx) isItemValid
 fn valid(w: &Window, s: usize, it: &Item) -> bool {
     match (w.kind, w.slots[s]) {
         (_, St::Result) => false,
+        // ---- isrv12c ---- 1.12 agi 갑옷 칸: vq.d(aip) == 그 칸
+        (Kind::Player, St::Inv(k @ 36..=39)) if crate::ver::current().v19() => equip_slot12(it) == Some(39 - k),
         (Kind::Player, St::Inv(k @ 36..=39)) => {
             let want = 39 - k; // 0 머리 .. 3 발 (yj.b armorType)
             if (298..=317).contains(&it.id) {
@@ -350,9 +450,17 @@ fn valid(w: &Window, s: usize, it: &Item) -> bool {
         // xt SlotFurnaceFuel: 연료 또는 빈 양동이, xv 결과는 못 넣음
         (Kind::Furnace, St::Tile(_, 1)) => craft::burn_time(Some(it)) > 0 || it.id == 325,
         (Kind::Furnace, St::Tile(_, 2)) => false,
+        // ---- fix12s-core ---- 1.12 afu.c(병: 물약·투척·잔류·유리병)·afu.b(akh.a 재료)·afu.a(블레이즈 가루) — 창 칸은 비었나를 안 봄
+        (Kind::Brewing, St::Tile(_, k)) if crate::ver::current().v19() => crate::brewing::valid12(k, it, true),
         (Kind::Brewing, St::Tile(_, k)) => brewing_valid(k, it),
         (Kind::Enchant, St::Local(k)) => enchant::valid(k, it),
         (Kind::Anvil, St::Local(2)) => false,
+        (Kind::Smithing, St::Local(2)) => false,
+        (Kind::Stonecutter, St::Local(1)) => false,
+        // ---- blk1165 ---- biw 재료 칸: 손상될 수 있음 · 마법이 부여된 책 · 마법 부여됨. 결과 칸·독서대는 못 넣음
+        (Kind::Grindstone, St::Local(k)) => k < 2 && flat::grind_valid(it),
+        (Kind::Loom | Kind::Cartography, St::Local(k)) => flat::input16_valid(w.kind, k, it),
+        (Kind::Lectern, _) => false,
         // yc.a(zx) isItemValid = false
         (Kind::Villager, St::Local(2)) => false,
         // akv.b(int, zx): 다이아·철·금·에메랄드만 결제 칸에
@@ -365,6 +473,8 @@ fn valid(w: &Window, s: usize, it: &Item) -> bool {
         // ---- mods v6 컨테이너 ---- 정의 칸 규칙 (v5/inv.rs accepts)
         (_, St::Pad) => false,
         (Kind::V5, St::Tile(p, k)) => v5_inv_at(p).is_some_and(|d| d.rules.get(k).is_some_and(|r| crate::v5::inv::accepts(&r.accept, it.id, it.damage))),
+        // ---- rtmgaps ---- 엔티티 상자 정의 칸 규칙 (정의 없는 ent_open 은 예전처럼 아무거나)
+        (Kind::EntInv, St::Ent(_, k)) => w.ent_def.as_ref().is_none_or(|d| d.rules.get(k).is_some_and(|r| crate::v5::inv::accepts(&r.accept, it.id, it.damage))),
         _ => true,
     }
 }
@@ -385,6 +495,8 @@ fn limit(w: &Window, s: usize, it: &Item) -> i32 {
         (Kind::Horse, St::Local(0 | 1)) => 1,
         // ---- mods v6 컨테이너 ---- 칸 규칙 max (빈 양동이 연료 칸 1)
         (Kind::V5, St::Tile(p, k)) => v5_inv_at(p).map(|d| d.limit(k, it.id, 64)).unwrap_or(64),
+        // ---- rtmgaps ---- 엔티티 상자 칸 최대 (원본 EntityFreightCar.getInventoryStackLimit = 1)
+        (Kind::EntInv, St::Ent(_, k)) => w.ent_def.as_ref().map(|d| d.limit(k, it.id, 64)).unwrap_or(64),
         _ => 64,
     }
 }
@@ -414,7 +526,7 @@ fn decr(srv: &mut Server, i: usize, w: &mut Window, s: usize, n: i32) -> Option<
     if counted {
         w.taken += n.min(cur.count as i32);
     }
-    if matches!(w.slots[s], St::Result) || (w.kind == Kind::Anvil && w.slots[s] == St::Local(2)) {
+    if matches!(w.slots[s], St::Result) || (matches!(w.kind, Kind::Anvil | Kind::Smithing) && w.slots[s] == St::Local(2)) || (w.kind == Kind::Stonecutter && w.slots[s] == St::Local(1)) || flat::result16(w, s) {
         // ye.a(int,int): 결과는 통째로
         set(srv, i, w, s, None);
         return Some(cur);
@@ -462,6 +574,12 @@ fn on_crafting(srv: &mut Server, i: usize, w: &mut Window, s: usize, it: &Item) 
         }
         w.taken = 0;
         crate::achievement::on_craft(srv, i, it.id, it.damage);
+        // ---- isrv12c ---- ago.c(aip): 쓴 조합법이 숨은 것이 아니면 배운다 (oq.a(List<akt>))
+        if srv.props.ver.v19() {
+            if let Some(k) = w.recipe.filter(|&k| !crate::v1122::recipe::hidden(k)) {
+                crate::v1122::recipe::unlock(srv, i, &[k]);
+            }
+        }
         // zw.d onCreated — 지도 늘리기(aab.d): 꺼낸 그 아이템의 번호를 바꾼다 (손 커서, 없으면 가방에서 같은 것)
         if let Some(id) = crate::map::on_created(srv, it) {
             let same = |x: &Item| x.id == it.id && x.damage == it.damage && x.tag == it.tag;
@@ -529,6 +647,11 @@ fn on_pickup(srv: &mut Server, i: usize, w: &mut Window, s: usize, it: &Item) {
             }
         }
         St::Local(2) if w.kind == Kind::Anvil => anvil::take(srv, i, w),
+        St::Local(2) if w.kind == Kind::Smithing => flat::smithing_take(srv, w),
+        St::Local(1) if w.kind == Kind::Stonecutter => flat::cutter_take(srv, w),
+        St::Local(2) if w.kind == Kind::Grindstone => flat::grind_take(srv, w),
+        St::Local(3) if w.kind == Kind::Loom => flat::loom_take(srv, w),
+        St::Local(2) if w.kind == Kind::Cartography => flat::carto_take(srv, i, w, it),
         // yc.a(wn, zx): 재료를 빼고 useRecipe
         St::Local(2) if w.kind == Kind::Villager => crate::trade::take(srv, i, w),
         _ => {}
@@ -537,7 +660,7 @@ fn on_pickup(srv: &mut Server, i: usize, w: &mut Window, s: usize, it: &Item) {
 
 /// xi.a(zx, yg) canMergeSlot (두 번 누르기 모으기): 결과 칸 빼고
 fn can_merge(w: &Window, s: usize) -> bool {
-    !matches!(w.slots[s], St::Result) && !(w.kind == Kind::Anvil && w.slots[s] == St::Local(2))
+    !matches!(w.slots[s], St::Result) && !(matches!(w.kind, Kind::Anvil | Kind::Smithing) && w.slots[s] == St::Local(2)) && !(w.kind == Kind::Stonecutter && w.slots[s] == St::Local(1)) || flat::result16(w, s)
 }
 
 /// yg.a(wn) canTakeStack
@@ -545,9 +668,23 @@ fn can_take(srv: &Server, i: usize, w: &Window, s: usize) -> bool {
     if w.kind == Kind::Anvil && w.slots[s] == St::Local(2) {
         return anvil::can_take(srv, i, w);
     }
+    // ---- fix12s-core ---- 1.12 agi 갑옷 칸 a(aed) canTakeStack: 창작이 아니면 귀속 저주(10) 붙은 갑옷은 못 뺀다 (alm.d(aip) hasBindingCurse)
+    if let (Kind::Player, St::Inv(k @ 36..=39)) = (w.kind, w.slots[s]) {
+        if crate::ver::current().v19() && !srv.players[i].creative() {
+            if let Some(it) = srv.players[i].inv.armor.get(k - 36).and_then(|x| x.as_ref()) {
+                if crate::enchant::level(Some(it), crate::enchant::BINDING_CURSE) > 0 {
+                    return false;
+                }
+            }
+        }
+    }
     // ---- rtmb ---- v5 칸 규칙 `take: false` (견본 칸)
     if let (Kind::V5, St::Tile(p, k)) = (w.kind, w.slots[s]) {
         return v5_inv_at(p).map_or(true, |d| d.rules.get(k).map_or(true, |r| r.take));
+    }
+    // ---- rtmgaps ---- 엔티티 상자도 같은 칸 규칙
+    if let (Kind::EntInv, St::Ent(_, k)) = (w.kind, w.slots[s]) {
+        return w.ent_def.as_ref().is_none_or(|d| d.rules.get(k).map_or(true, |r| r.take));
     }
     true
 }
@@ -580,7 +717,7 @@ fn merge_order(srv: &mut Server, i: usize, w: &mut Window, it: &mut Item, order:
             if let Some(mut h) = get(srv, i, w, k) {
                 if h.id == it.id && (!has_sub(it.id) || it.damage == h.damage) && it.tag == h.tag {
                     let total = h.count as i32 + it.count as i32;
-                    let max = it.max_stack();
+                    let max = ent_cap(w, k, it, it.max_stack());
                     if total <= max {
                         it.count = 0;
                         h.count = total as i8;
@@ -599,6 +736,21 @@ fn merge_order(srv: &mut Server, i: usize, w: &mut Window, it: &mut Item, order:
     if it.count > 0 {
         for &k in order {
             if get(srv, i, w, k).is_none() {
+                // ---- rtmgaps ---- 칸 규칙이 있는 엔티티 상자: 받는 칸만, 칸 최대만큼 넣고 남은 것은 다음 칸으로
+                if is_ent_ruled(w, k) {
+                    if !valid(w, k, it) {
+                        continue;
+                    }
+                    let cap = ent_cap(w, k, it, it.max_stack());
+                    if (it.count as i32) > cap {
+                        let mut put = it.clone();
+                        put.count = cap as i8;
+                        set(srv, i, w, k, Some(put));
+                        it.count -= cap as i8;
+                        moved = true;
+                        continue;
+                    }
+                }
                 set(srv, i, w, k, Some(it.clone()));
                 it.count = 0;
                 moved = true;
@@ -609,6 +761,17 @@ fn merge_order(srv: &mut Server, i: usize, w: &mut Window, it: &mut Item, order:
     moved
 }
 
+/// ---- rtmgaps ---- 칸 규칙이 있는 엔티티 상자 칸인가 (정품 mergeItemStack 은 칸 최대를 안 본다 — 원본 RTM 화물차는 그 뒤
+/// setInventorySlotContents 가 1 로 잘라 남는 개수가 사라진다. 우리는 칸 최대만큼만 넣고 남은 것은 가방에 둔다)
+fn is_ent_ruled(w: &Window, k: usize) -> bool {
+    matches!((w.kind, w.slots.get(k)), (Kind::EntInv, Some(St::Ent(..)))) && w.ent_def.as_ref().is_some_and(|d| !d.chest_like())
+}
+
+/// 쉬프트 클릭 합치기의 칸 최대: 칸 규칙 엔티티 상자면 규칙 max, 아니면 아이템 최대 그대로
+fn ent_cap(w: &Window, k: usize, it: &Item, item_max: i32) -> i32 {
+    if is_ent_ruled(w, k) { limit(w, k, it).min(item_max) } else { item_max }
+}
+
 /// xi.b(wn, int) transferStackInSlot — 창 종류별 (xy, xq, xo, xu, xr, xw, xm, xs, xk)
 fn transfer(srv: &mut Server, i: usize, w: &mut Window, s: usize) -> Option<Item> {
     let mut it = get(srv, i, w, s)?;
@@ -616,6 +779,26 @@ fn transfer(srv: &mut Server, i: usize, w: &mut Window, s: usize) -> Option<Item
     let n = w.slots.len();
     // (성공, onSlotChange 부를지, 개수 같으면 null + onPickup 부를지)
     let (ok, slot_change, check) = match w.kind {
+        // ---- isrv12c ---- 1.12 agi.b: vq.d 장비 칸(호박·머리 → 머리, 겉날개 → 가슴, 방패 → 보조손 45)
+        Kind::Player if crate::ver::current().v19() => {
+            let eq = equip_slot12(&it);
+            let r = if s == 0 {
+                merge(srv, i, w, &mut it, 9, 45, true)
+            } else if (1..9).contains(&s) {
+                merge(srv, i, w, &mut it, 9, 45, false)
+            } else if let Some(t) = eq.filter(|&t| t < 4 && get(srv, i, w, 5 + t).is_none()) {
+                merge(srv, i, w, &mut it, 5 + t, 6 + t, false)
+            } else if eq == Some(4) && get(srv, i, w, 45).is_none() {
+                merge(srv, i, w, &mut it, 45, 46, false)
+            } else if (9..36).contains(&s) {
+                merge(srv, i, w, &mut it, 36, 45, false)
+            } else if (36..45).contains(&s) {
+                merge(srv, i, w, &mut it, 9, 36, false)
+            } else {
+                merge(srv, i, w, &mut it, 9, 45, false)
+            };
+            (r, s == 0, true)
+        }
         Kind::Player => {
             let armor = (298..=317).contains(&it.id).then(|| ((it.id - 298) % 4) as usize);
             let r = if s == 0 {
@@ -650,7 +833,14 @@ fn transfer(srv: &mut Server, i: usize, w: &mut Window, s: usize) -> Option<Item
             let r = if s < c { merge(srv, i, w, &mut it, c, n, true) } else { merge(srv, i, w, &mut it, 0, c, false) };
             (r, false, false)
         }
-        Kind::CartChest | Kind::CartHopper => {
+        // ---- rtmgaps ---- 칸 규칙이 있는 엔티티 상자: 블록 모드 창과 같은 계획 (v5/inv.rs shift_plan — 클라 예측도 같은 정의로 같은 계획)
+        Kind::EntInv if w.ent_def.is_some() => {
+            let Some(d) = w.ent_def.clone() else { return None };
+            let (order, check) = d.shift_plan(s, n - 36, it.id, it.damage);
+            let r = merge_order(srv, i, w, &mut it, &order);
+            (r, false, check)
+        }
+        Kind::CartChest | Kind::CartHopper | Kind::EntInv => {
             let c = n - 36;
             let r = if s < c { merge(srv, i, w, &mut it, c, n, true) } else { merge(srv, i, w, &mut it, 0, c, false) };
             (r, false, false)
@@ -693,6 +883,27 @@ fn transfer(srv: &mut Server, i: usize, w: &mut Window, s: usize) -> Option<Item
             };
             (r, s == 2, true)
         }
+        // ---- fix12s-core ---- 1.12 afu.b: 0..2 병 · 3 재료 · 4 연료 · 5.. 가방 (재료 칸이 비었나는 안 봄, 병은 원래 개수 1 일 때만)
+        Kind::Brewing if crate::ver::current().v19() => {
+            let r = if s > 4 {
+                if valid(w, 3, &it) {
+                    merge(srv, i, w, &mut it, 3, 4, false)
+                } else if matches!(it.id, 373 | 438 | 441 | 374) && orig.count == 1 {
+                    merge(srv, i, w, &mut it, 0, 3, false)
+                } else if it.id == crate::brewing::BLAZE_POWDER {
+                    merge(srv, i, w, &mut it, 4, 5, false)
+                } else if (5..32).contains(&s) {
+                    merge(srv, i, w, &mut it, 32, 41, false)
+                } else if (32..41).contains(&s) {
+                    merge(srv, i, w, &mut it, 5, 32, false)
+                } else {
+                    merge(srv, i, w, &mut it, 5, 41, false)
+                }
+            } else {
+                merge(srv, i, w, &mut it, 5, 41, true)
+            };
+            (r, s <= 4, true)
+        }
         Kind::Brewing => {
             // xm ContainerBrewingStand: 0..2 물약, 3 재료, 4.. 가방
             let r = if s > 3 {
@@ -725,7 +936,55 @@ fn transfer(srv: &mut Server, i: usize, w: &mut Window, s: usize) -> Option<Item
             (r, false, false)
         }
         Kind::Enchant => return enchant::transfer(srv, i, w, s),
-        Kind::Anvil => {
+        // StonecutterMenu.quickMoveStack: 결과 → 2..38 거꾸로 · 재료 → 2..38 · 절단 조합법 재료 → 0 · 2..29 ↔ 29..38
+        Kind::Stonecutter => {
+            let r = if s == 1 {
+                merge(srv, i, w, &mut it, 2, 38, true)
+            } else if s == 0 {
+                merge(srv, i, w, &mut it, 2, 38, false)
+            } else if flat::cutter_has(&it) {
+                merge(srv, i, w, &mut it, 0, 1, false)
+            } else if (2..29).contains(&s) {
+                merge(srv, i, w, &mut it, 29, 38, false)
+            } else {
+                (29..38).contains(&s) && merge(srv, i, w, &mut it, 2, 29, false)
+            };
+            (r, s == 1, true)
+        }
+        // ---- blk1165 ---- biw.b(bfw, int) quickMoveStack: 결과 → 3..39 거꾸로 · 재료 → 3..39 · 재료 둘 다 차 있으면 가방 ↔ 단축칸, 아니면 → 0..2
+        Kind::Grindstone => {
+            let full = w.local[0].is_some() && w.local[1].is_some();
+            let r = if s == 2 {
+                merge(srv, i, w, &mut it, 3, 39, true)
+            } else if s != 0 && s != 1 {
+                if full {
+                    if (3..30).contains(&s) {
+                        merge(srv, i, w, &mut it, 30, 39, false)
+                    } else {
+                        (30..39).contains(&s) && merge(srv, i, w, &mut it, 3, 30, false)
+                    }
+                } else {
+                    merge(srv, i, w, &mut it, 0, 2, false)
+                }
+            } else {
+                merge(srv, i, w, &mut it, 3, 39, false)
+            };
+            (r, s == 2, true)
+        }
+        // ---- fin1165 ---- bjc.b(bfw, int) quickMoveStack
+        Kind::Loom => {
+            let (a, b, rev) = flat::loom_quick_target(s, &it);
+            let r = merge(srv, i, w, &mut it, a, b, rev);
+            (r, s == 3, true)
+        }
+        // ---- fin1165 ---- bii.b(bfw, int) quickMoveStack
+        Kind::Cartography => {
+            let (a, b, rev) = flat::carto_quick_target(s, &it);
+            let r = merge(srv, i, w, &mut it, a, b, rev);
+            (r, s == 2, true)
+        }
+        Kind::Lectern => return None,
+        Kind::Anvil | Kind::Smithing => {
             let r = if s == 2 {
                 merge(srv, i, w, &mut it, 3, 39, true)
             } else if s != 0 && s != 1 {
@@ -1117,10 +1376,24 @@ fn props(srv: &Server, _i: usize, w: &Window) -> Vec<i32> {
         }
         Kind::Brewing => {
             let p = w.pos.unwrap();
-            tiles::with(|t| t.map.get(&p).map(|x| vec![x.brew]).unwrap_or_default())
+            // ---- fix12s-core ---- 1.12 avk.c(int): 0 BrewTime · 1 Fuel (afu.b 가 둘 다 보냄)
+            if crate::ver::current().v19() {
+                tiles::with(|t| t.map.get(&p).map(|x| vec![x.brew, x.fuel]).unwrap_or_default())
+            } else {
+                tiles::with(|t| t.map.get(&p).map(|x| vec![x.brew]).unwrap_or_default())
+            }
         }
         Kind::Enchant => enchant::props(w),
         Kind::Anvil => vec![w.anvil.cost],
+        // StonecutterMenu.selectedRecipeIndex (DataSlot 0, 처음 -1)
+        Kind::Stonecutter => vec![w.recipe.map(|r| r as i32).unwrap_or(-1)],
+        // ---- fin1165 ---- bjc.d selectedBannerPatternIndex (DataSlot 0, 처음 0)
+        Kind::Loom => vec![w.recipe.map(|r| r as i32).unwrap_or(0)],
+        // ---- blk1165 ---- cdb.b (bil) 0 = 쪽
+        Kind::Lectern => {
+            let p = w.pos.unwrap();
+            tiles::with(|t| t.map.get(&p).map(|x| vec![x.page]).unwrap_or_default())
+        }
         // ---- mods v6 컨테이너 ---- 모드가 적은 진행값 (정의 props 개수만큼, 안 적은 것은 0)
         Kind::V5 => {
             let p = w.pos.unwrap();
@@ -1215,6 +1488,9 @@ pub fn on_close(srv: &mut Server, i: usize, _window: u8) {
         closed_player(srv, i, &mut w);
         put_win(eid, w, false);
     }
+    // ---- sbwengine ---- 모드 엔티티 상자 close 사건
+    #[cfg(feature = "mods")]
+    crate::v5::entinv::drain(srv);
 }
 
 /// xi.b(wn) onContainerClosed: 커서는 던지고 (wn.a(zx,boolean)) 창 종류별 정리
@@ -1248,7 +1524,36 @@ fn closed(srv: &mut Server, i: usize, mut w: Window) {
                 v5_event(srv, p, crate::v5::inv::ev::CLOSE, eid, w.id as i32);
             }
         }
-        Kind::Enchant | Kind::Anvil => {
+        // ---- sbwengine ---- 모드 엔티티 상자: close 사건 (a = 플레이어 eid)
+        Kind::EntInv => {
+            if let Some((h, bound)) = w.ent {
+                if let Some((m, key)) = crate::v5::entinv::of_handle(h) {
+                    let eid = srv.players[i].eid;
+                    crate::v5::entinv::push(&m, crate::v5::inv::ev::CLOSE, key, bound, eid, w.id as i32);
+                }
+            }
+        }
+        // StonecutterMenu.removed: 결과는 버리고 재료는 돌려줌 (clearContainer)
+        Kind::Stonecutter => {
+            if let Some(it) = w.local[0].take() {
+                if let Some(left) = srv.players[i].inv.add(it) {
+                    crate::entity::drop_from_player(srv, i, left, false);
+                }
+            }
+        }
+        // ---- blk1165 ---- bic.a(bfw, brx, aon) clearContainer: 살아 있으면 가방으로 (placeItemBackInInventory), 넘치면 떨굼
+        Kind::Grindstone | Kind::Loom | Kind::Cartography => {
+            let n = if w.kind == Kind::Grindstone { 2 } else { w.local.len() - 1 };
+            for k in 0..n {
+                if let Some(it) = w.local[k].take() {
+                    if let Some(left) = srv.players[i].inv.add(it) {
+                        crate::entity::drop_from_player(srv, i, left, false);
+                    }
+                }
+            }
+            srv.send_inventory(i);
+        }
+        Kind::Enchant | Kind::Anvil | Kind::Smithing => {
             for k in 0..2 {
                 if let Some(it) = w.local[k].take() {
                     crate::entity::drop_from_player(srv, i, it, true);
@@ -1506,7 +1811,7 @@ pub fn open_block(srv: &mut Server, i: usize, x: i32, y: i32, z: i32) -> bool {
                 TKind::Hopper => (Kind::Hopper, "minecraft:hopper"),
                 TKind::Brewing => (Kind::Brewing, "minecraft:brewing_stand"),
                 TKind::Beacon => (Kind::Beacon, "minecraft:beacon"),
-                TKind::Chest | TKind::Shulker | TKind::V5(_) => unreachable!(),
+                TKind::Chest | TKind::Shulker | TKind::V5(_) | TKind::Barrel | TKind::Lectern | TKind::Campfire => unreachable!(),
             };
             let mut w = Window::new(0, wk);
             w.pos = Some(p);
@@ -1568,6 +1873,8 @@ pub fn v5_event(srv: &mut Server, p: Pos, ev: i32, a: i32, b: i32) {
 pub fn v5_drain(srv: &mut Server) {
     #[cfg(feature = "mods")]
     crate::v5::container::drain(srv);
+    #[cfg(feature = "mods")]
+    crate::v5::entinv::drain(srv);
     #[cfg(not(feature = "mods"))]
     {
         let _ = srv;
@@ -1577,7 +1884,8 @@ pub fn v5_drain(srv: &mut Server) {
 
 /// 이 블록이 v5 컨테이너인가 (tick.rs 놓기 갈래)
 pub fn is_v5_container(id: u16) -> bool {
-    id >= crate::v5::block::BLOCK_FIRST && TKind::of_block(id).is_some()
+    // ---- isflat ---- 1.16.5 확장 블록(용광로·훈연기)은 v5 가 아니다
+    id >= crate::v5::block::BLOCK_FIRST && matches!(TKind::of_block(id), Some(TKind::V5(_)))
 }
 
 /// v5 컨테이너 창 열기 (정품 lf.a(og) displayGUIChest + xo/xu 생성자의 openInventory).
@@ -1628,6 +1936,8 @@ pub fn open_v5(srv: &mut Server, i: usize, p: Pos) -> bool {
 
 /// 우리 클라에 v5 컨테이너 창을 알리는 채널
 pub const CH_WIN: &str = "gesshoku:win";
+/// ---- sbwengine ---- 모드 정의 엔티티 상자 창 (open_ent)
+pub const CH_EWIN: &str = "gesshoku:ewin";
 
 /// v5 컨테이너가 사라질 때 (블록이 바뀐 뒤 — v5/logic.rs block_changed): 정의 drop_on_break 면 내용물 떨굼 (정품 BlockFurnace.breakBlock)
 pub fn v5_removed(srv: &mut Server, p: Pos, old_num: u16) {
@@ -1680,6 +1990,12 @@ pub fn chest_parts(srv: &Server, p: Pos) -> Option<Vec<Pos>> {
 
 fn open_chest(srv: &mut Server, i: usize, p: Pos) {
     let Some(parts) = chest_parts(srv, p) else { return };
+    // ---- isdpack ---- 1.13+ LootTable 상자 채우기 (데이터팩 노획표)
+    let luck = crate::v1122::fish12::player_luck(srv, i);
+    for q in &parts {
+        crate::datapack::loot::unpack_tile(*q);
+        crate::v1122::loot12::unpack_tile(*q, luck); // ---- fix12s-struct ---- 1.12 노획표 상자
+    }
     let names: Vec<Option<String>> = parts.iter().map(|q| tiles::with(|t| t.map.get(q).and_then(|x| x.name.clone()))).collect();
     let name = names.iter().flatten().find(|n| !n.is_empty()).cloned();
     let key = if parts.len() > 1 { "container.chestDouble" } else { "container.chest" };
@@ -1715,6 +2031,79 @@ pub fn open_cart(srv: &mut Server, i: usize, eid: i32, kind: Kind, slots: usize)
     open(srv, i, w, gui, title_json(name.as_deref(), "container.minecart"), slots as u8);
 }
 
+/// ---- sbwengine ---- 모드 엔티티 상자 창 (v5/entinv.rs): 정품 상자 창 `minecraft:chest`, 칸 수 9 의 배수 (남는 칸은 잠긴 빈칸).
+/// 정품 1.12 lf.a(og) displayGUIChest 와 같은 길 (원본 SBW 는 NetworkHooks.openScreen + generic_9xN). 창 번호
+/// `def` = (모드 id, 정의 JSON) 이면 우리 클라에 S2D 바로 앞 S3F `gesshoku:ewin` = 창 번호 u8 ‖ 모드 id(u16be+utf8) ‖ 정의(u16be+utf8)
+/// (open_v5 의 gesshoku:win 과 같은 방법 — 우리 클라는 그 정의 화면으로, 바닐라 클라는 정품 상자 창으로 본다)
+pub fn open_ent(srv: &mut Server, i: usize, h: u32, bound: i32, n: usize, title: &str, def: Option<(&str, &str)>) -> u8 {
+    open_ent_def(srv, i, h, bound, n, title, def, None)
+}
+
+/// ---- rtmgaps ---- [`open_ent`] + 정의의 칸 규칙 (`ent_open_def` 가 읽은 InvDef)
+#[allow(clippy::too_many_arguments)]
+pub fn open_ent_def(srv: &mut Server, i: usize, h: u32, bound: i32, n: usize, title: &str, def: Option<(&str, &str)>, rules: Option<crate::v5::inv::InvDef>) -> u8 {
+    let c = n.div_ceil(9) * 9;
+    if let Some((m, json)) = def {
+        let eid = srv.players[i].eid;
+        let next = WINS.with(|w| w.borrow().get(&eid).map(|pw| pw.next % 100 + 1).unwrap_or(1));
+        if srv.players[i].v5.st == crate::v5::srv::St::Ready {
+            let mut d = vec![next];
+            for s in [m, json] {
+                d.extend((s.len() as u16).to_be_bytes());
+                d.extend(s.as_bytes());
+            }
+            let mut o = Out::id(0x3F);
+            o.string(CH_EWIN).bytes(&d);
+            srv.players[i].conn.send(o);
+        }
+    }
+    let mut w = Window::new(0, Kind::EntInv);
+    w.ent = Some((h, bound));
+    // ---- rtmgaps2 ---- 쉬프트 범위만 있는 정의도 (칸 규칙 없이) 정의 계획으로
+    w.ent_def = rules.filter(|d| !d.plain_ent()).map(std::sync::Arc::new);
+    for k in 0..c {
+        w.slots.push(if k < n { St::Ent(h, k) } else { St::Pad });
+    }
+    w.add_player_slots();
+    let t = if title.is_empty() { title_json(None, "container.chest") } else { crate::proto::chat_json(title) };
+    let id = open(srv, i, w, "minecraft:chest", t, c as u8);
+    if let Some((m, key)) = crate::v5::entinv::of_handle(h) {
+        let eid = srv.players[i].eid;
+        crate::v5::entinv::push(&m, crate::v5::inv::ev::OPEN, key, bound, eid, id as i32);
+    }
+    id
+}
+
+/// 이 모드 엔티티 상자 창을 연 플레이어 순번들
+pub fn ent_viewers(srv: &Server, h: u32) -> Vec<usize> {
+    (0..srv.players.len())
+        .filter(|&i| {
+            let peid = srv.players[i].eid;
+            WINS.with(|m| m.borrow().get(&peid).and_then(|p| p.open.as_ref()).is_some_and(|w| w.ent.is_some_and(|e| e.0 == h)))
+        })
+        .collect()
+}
+
+/// 이 모드 엔티티 상자 창을 연 사람 모두 닫기 (S2E). 닫은 수
+pub fn close_ent(srv: &mut Server, h: u32) -> i32 {
+    let v = ent_viewers(srv, h);
+    for &i in &v {
+        close_screen(srv, i);
+    }
+    v.len() as i32
+}
+
+/// ---- sbwengine 6 ---- 이 사람이 이 모드 엔티티 상자 창을 열었으면 그 사람만 닫기 (S2E). 1 닫음 · 0 안 열었음.
+/// 원본 AbstractVehicleContainerMenu.stillValid(살아 있음 && canReach(3.0)) 가 사람마다 틱에서 false 면 그 사람만 closeContainer 하는 것과 같은 범위
+pub fn close_ent_for(srv: &mut Server, h: u32, i: usize) -> i32 {
+    if ent_viewers(srv, h).contains(&i) {
+        close_screen(srv, i);
+        1
+    } else {
+        0
+    }
+}
+
 /// 수레가 사라졌을 때 그 수레 창을 연 사람을 닫는다
 pub fn close_cart(srv: &mut Server, eid: i32) {
     for i in 0..srv.players.len() {
@@ -1739,6 +2128,13 @@ fn chest_viewers(srv: &mut Server, p: Pos, d: i32) {
         })
     });
     let Some(n) = n else { return };
+    // ---- blk1165 ---- 통 ccc: 블록 동작 없음 — 열림 상태·소리는 flat::use16 (startOpen / 5틱 recheck)
+    if tiles::kind(p) == Some(TKind::Barrel) {
+        if d > 0 {
+            crate::flat::use16::barrel_opened(srv, p);
+        }
+        return;
+    }
     let mut o = Out::id(0x24);
     o.pos(p.0, p.1, p.2).u8(1).u8(n as u8).varint(id as i32);
     srv.broadcast(o);
@@ -1827,14 +2223,45 @@ fn still_valid(srv: &Server, i: usize, w: &Window) -> bool {
         let d = (pl.x - x).powi(2) + (pl.y - y).powi(2) + (pl.z - z).powi(2);
         return d <= 64.0;
     }
+    // ---- sbwengine ---- 모드 엔티티 상자: 상자가 있고, 붙은 엔티티가 살아 있고 8칸 안 (정품 1.12 Entity 상자 isUsableByPlayer: getDistanceSq ≤ 64)
+    if let Some((h, bound)) = w.ent {
+        if !crate::v5::entinv::exists(h) {
+            return false;
+        }
+        if bound < 0 {
+            return true;
+        }
+        let pos = if let Some(m) = srv.mobs.list.iter().find(|m| m.eid == bound) {
+            (!m.removed && m.alive()).then_some((m.b.pos.x, m.b.pos.y, m.b.pos.z))
+        } else if let Some(q) = srv.players.iter().find(|q| q.joined && q.eid == bound) {
+            (!q.dead).then_some((q.x, q.y, q.z))
+        } else {
+            srv.entities.iter().find(|e| e.eid == bound && !e.removed).map(|e| (e.x, e.y, e.z))
+        };
+        let Some((x, y, z)) = pos else { return false };
+        let pl = &srv.players[i];
+        return (pl.x - x).powi(2) + (pl.y - y).powi(2) + (pl.z - z).powi(2) <= 64.0;
+    }
     let Some(p) = w.pos else { return true };
     let id = srv.world.get(p.0, p.1, p.2) >> 4;
     let ok_block = match w.kind {
         Kind::Workbench => id == 58,
-        Kind::Chest => w.chests.iter().all(|q| matches!(srv.world.get(q.0, q.1, q.2) >> 4, 54 | 146 | b12::SHULKER_FIRST..=b12::SHULKER_LAST) && tiles::kind(*q).is_some()),
+        Kind::Chest => w.chests.iter().all(|q| (matches!(srv.world.get(q.0, q.1, q.2) >> 4, 54 | 146 | b12::SHULKER_FIRST..=b12::SHULKER_LAST) && tiles::kind(*q).is_some()) || (tiles::kind(*q) == Some(TKind::Barrel) && TKind::of_block(srv.world.get(q.0, q.1, q.2) >> 4) == Some(TKind::Barrel))),
+        // ---- blk1165 ---- 숫돌·베틀·지도 제작대 (bic.a(bim, bfw, buo) stillValid) · 독서대 (cdb 칸 a(bfw): 그 자리 독서대 + 책)
+        Kind::Grindstone | Kind::Loom | Kind::Cartography => {
+            let want = match w.kind {
+                Kind::Grindstone => "grindstone",
+                Kind::Loom => "loom",
+                _ => "cartography_table",
+            };
+            crate::flat::ext(srv.world.get(p.0, p.1, p.2)).is_some_and(|(b, _)| b.local() == want)
+        }
+        Kind::Lectern => tiles::kind(p) == Some(TKind::Lectern) && TKind::of_block(id) == Some(TKind::Lectern) && tiles::get(p, 0).is_some_and(|b| crate::flat::use16::is_lectern_book(&b)),
         Kind::Ender => id == 130,
         Kind::Enchant => id == 116,
         Kind::Anvil => id == 145,
+        Kind::Smithing => crate::flat::ext(srv.world.get(p.0, p.1, p.2)).is_some_and(|(b, _)| b.local() == "smithing_table"),
+        Kind::Stonecutter => crate::flat::ext(srv.world.get(p.0, p.1, p.2)).is_some_and(|(b, _)| b.local() == "stonecutter"),
         _ => tiles::kind(p).is_some() && TKind::of_block(id) == tiles::kind(p),
     };
     let pl = &srv.players[i];
@@ -1857,6 +2284,8 @@ fn tick_tiles(srv: &mut Server) {
             TKind::Beacon => crate::beacon::tick(srv, p),
             // ---- mods v6 컨테이너 ---- ITickable.update 자리 (alh.c 처럼 청크가 올라와 있는 동안 틱마다)
             TKind::V5(_) => v5_event(srv, p, crate::v5::inv::ev::TICK, 0, 0),
+            // ---- blk1165 ---- ccm.aj_ 모닥불 굽기
+            TKind::Campfire => crate::flat::use16::campfire_tick(srv, p),
             _ => {}
         }
     }

@@ -72,10 +72,29 @@ fn can_take(m: &Mob, it: &Item) -> bool {
 
 /// 몹 틱 뒤 한 번에 (정품은 몹마다 onLivingUpdate 안 — 순서 차이는 같은 아이템을 두 몹이 노릴 때만)
 pub fn pick_up(srv: &mut Server) {
+    // ---- sp1165b ---- 판다 bal.k.d spawnAtLocation (mobGriefing 과 무관)
+    for (x, y, z, it) in super::panda::take_drops() {
+        crate::entity::spawn_item(srv, x, y, z, it, false);
+    }
     if !srv.level.rule_bool("mobGriefing") {
         return;
     }
     for k in 0..srv.mobs.list.len() {
+        // ---- sp1165b ---- 1.16 판다는 bal.b(bcv) 로 덮어씀 (생성자 p(true) — 늘 줍는다)
+        if srv.mobs.list[k].kind == Kind::M16(super::m16::N16::Panda) {
+            super::panda::pick_up(srv, k);
+            continue;
+        }
+        // ---- sp1165b ---- 1.16 여우 bah.e(bmb) · bah.b(bcv) (생성자 p(true))
+        if srv.mobs.list[k].kind == Kind::M16(super::m16::N16::Fox) {
+            super::fox::pick_up(srv, k);
+            continue;
+        }
+        // ---- audit1165 ---- 1.16 피글린 바닥 금괴 줍기 → 물물교환
+        if srv.mobs.list[k].kind == Kind::M16(super::m16::N16::Piglin) {
+            super::m16::piglin_pick_up(srv, k);
+            continue;
+        }
         {
             let m = &srv.mobs.list[k];
             if !m.can_pick_up || !m.alive() || m.removed || m.kind == Kind::Villager {

@@ -1,5 +1,5 @@
 //! mods v6 서버 레인 E2E (docs/lanes/mods-v6-server.md): 진짜 isrv + 47 프로토콜 봇.
-//! 예제 `srv_showcase` 로 `/home`·지역 TNT·흡혈 검(모드 마법 부여)·모드 패킷 왕복을 본다. 127.0.0.1:25960~25963.
+//! 예제 `srv_showcase` 로 `/home`·지역 TNT·흡혈 검(모드 마법 부여)·모드 패킷 왕복을 본다. 127.0.0.1, 포트 0 (OS 가 고름 — isplug2).
 mod common;
 
 use common::Bot;
@@ -13,7 +13,7 @@ fn server(world: &Path, mods: &Path, port: u16) -> mc189_isrv::Handle {
     // lx.h: 치트 켜진 싱글에서 명령 권한은 주인(host)만 — 봇 이름 tester 가 주인
     o.host = Some("tester".into());
     o.create = Some(mc189_isrv::NewWorld { name: "v6s".into(), seed: 6, game_mode: 1, hardcore: false, cheats: true, generator: "flat".into(), generator_options: String::new(), map_features: false, difficulty: 1 });
-    o.port = port;
+    o.port = port; // ---- isplug2 ---- 부르는 쪽이 0 (빈 포트를 OS 가 고른다 — 고정 포트 충돌)
     o.view_distance = 2;
     o.work_threads = 1;
     o.login_ticks = 200;
@@ -71,7 +71,7 @@ fn tmp(tag: &str) -> std::path::PathBuf {
 #[test]
 fn 집_저장과_순간이동() {
     let d = tmp("v6s-home");
-    let h = server(&d.join("w"), &d.join("mods"), 25960);
+    let h = server(&d.join("w"), &d.join("mods"), 0);
     let mut b = enter(h.port, "tester");
     let home = b.pos;
     b.chat("/home set");
@@ -91,7 +91,7 @@ fn 집_저장과_순간이동() {
 #[test]
 fn 지역_TNT_는_블록을_안_부순다() {
     let d = tmp("v6s-tnt");
-    let h = server(&d.join("w"), &d.join("mods"), 25961);
+    let h = server(&d.join("w"), &d.join("mods"), 0);
     let mut b = enter(h.port, "tester");
     b.chat("/setworldspawn 0 4 0");
     b.chat("/tp tester 0.5 4 0.5");
@@ -116,7 +116,7 @@ fn 지역_TNT_는_블록을_안_부순다() {
 #[test]
 fn 흡혈_검은_때린_쪽을_회복시킨다() {
     let d = tmp("v6s-leech");
-    let h = server(&d.join("w"), &d.join("mods"), 25962);
+    let h = server(&d.join("w"), &d.join("mods"), 0);
     let mut b = enter(h.port, "tester");
     b.pump(3.2); // 접속 무적 60틱 (lf.bQ) 을 지운다
     b.chat("/setworldspawn 0 4 0");
@@ -149,7 +149,7 @@ fn 흡혈_검은_때린_쪽을_회복시킨다() {
 #[test]
 fn 모드_패킷_왕복() {
     let d = tmp("v6s-net");
-    let h = server(&d.join("w"), &d.join("mods"), 25963);
+    let h = server(&d.join("w"), &d.join("mods"), 0);
     let mut b = enter(h.port, "tester");
     b.chat("/ping");
     assert!(

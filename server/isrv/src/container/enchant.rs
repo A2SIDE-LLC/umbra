@@ -5,6 +5,9 @@
 //! 1.7.10 (정품 1.7.10 aag ContainerEnchantment, afv EnchantmentHelper): 칸 0 아이템만 (청금석 없음), 1..37 가방·단축칸.
 //! 창마다 new Random() (aag.l) 하나를 계속 쓴다 — 레벨 계산 앞 nextLong, 인챈트 목록도 같은 Random (XpSeed·미리보기 없음).
 //! 값은 레벨 전체 (g[k] 만큼 깎음), 진행값은 0..2 레벨만.
+//!
+//! ---- fix12s-core ---- 1.9 이후 (1.12.2 agb ContainerEnchantment): 진행값 10개 — 0..2 레벨, 3 = XpSeed & -16,
+//! 4..6 = 미리보기 인챈트 id (h), 7..9 = 그 레벨 (i), 없으면 둘 다 -1 (audit712 #18). 인챈트하면 block.enchantment_table.use 소리.
 
 use super::{get, merge, set, Kind, St, Window};
 use crate::enchant as en;
@@ -16,6 +19,8 @@ use crate::server::Server;
 pub struct State {
     pub levels: [i32; 3],
     pub ids: [i32; 3],
+    /// ---- fix12s-core ---- 1.12 agb.i 미리보기 레벨 (1.12 는 ids 에 레벨을 섞지 않고 따로 보냄)
+    pub hint_lvl: [i32; 3],
     pub seed: i32,
     /// 1.7.10 aag.l (창마다 new Random()). 1.8.9 에서는 None
     pub r17: Option<JRandom>,
@@ -44,11 +49,11 @@ pub fn open(srv: &mut Server, i: usize, p: (i32, i32, i32)) {
     if v17() {
         // 1.7.10 aag(): aai 칸 0 하나 + 가방 (청금석 칸 없음). Random 씨앗은 정품도 맞출 수 없는 값 (seedUniquifier ^ nanoTime)
         w.add_player_slots();
-        w.ench = State { levels: [0; 3], ids: [-1; 3], seed: 0, r17: Some(JRandom::new(srv.rand() as i64)) };
+        w.ench = State { levels: [0; 3], ids: [-1; 3], hint_lvl: [-1; 3], seed: 0, r17: Some(JRandom::new(srv.rand() as i64)) };
     } else {
         w.slots.push(St::Local(1));
         w.add_player_slots();
-        w.ench = State { levels: [0; 3], ids: [-1; 3], seed: xp_seed(srv, i), r17: None };
+        w.ench = State { levels: [0; 3], ids: [-1; 3], hint_lvl: [-1; 3], seed: xp_seed(srv, i), r17: None };
     }
     // ale.e_(): 이름이 있으면 그 글자, 없으면 container.enchant
     let name = chunk_tile_name(srv, p);
@@ -72,6 +77,10 @@ pub fn props(w: &Window) -> Vec<i32> {
     if e.r17.is_some() {
         // 1.7.10 aag.b(): 0..2 = g[k] 만
         return e.levels.to_vec();
+    }
+    if crate::ver::current().v19() {
+        // 1.12 agb.a(afx)/b(): it 0..9
+        return vec![e.levels[0], e.levels[1], e.levels[2], e.seed & -16, e.ids[0], e.ids[1], e.ids[2], e.hint_lvl[0], e.hint_lvl[1], e.hint_lvl[2]];
     }
     vec![e.levels[0], e.levels[1], e.levels[2], e.seed & -16, e.ids[0], e.ids[1], e.ids[2]]
 }
@@ -99,7 +108,7 @@ fn bookshelves(srv: &Server, p: (i32, i32, i32)) -> i32 {
 }
 
 /// xs.a(zx, int, int): setSeed(seed + 칸) 뒤 buildEnchantmentList, 책은 하나 뺌
-fn list_for(r: &mut JRandom, seed: i32, it: &Item, slot: i32, level: i32) -> Option<Vec<(i16, i32)>> {
+pub(crate) fn list_for(r: &mut JRandom, seed: i32, it: &Item, slot: i32, level: i32) -> Option<Vec<(i16, i32)>> {
     // 정품 xs.k 하나를 다시 씨앗만 바꿔 쓴다 (미리보기 고르기도 같은 Random 이어서)
     r.set_seed(seed as i64 + slot as i64);
     let mut l = en::build_list(r, it, level);
@@ -139,6 +148,7 @@ pub fn changed(srv: &mut Server, _i: usize, w: &mut Window) {
             for k in 0..3 {
                 w.ench.levels[k] = en::table_level(&mut r, k as i32, n, &it);
                 w.ench.ids[k] = -1;
+                w.ench.hint_lvl[k] = -1;
                 if w.ench.levels[k] < k as i32 + 1 {
                     w.ench.levels[k] = 0;
                 }
@@ -148,7 +158,13 @@ pub fn changed(srv: &mut Server, _i: usize, w: &mut Window) {
                     if let Some(l) = list_for(&mut r, w.ench.seed, &it, k as i32, w.ench.levels[k]) {
                         if !l.is_empty() {
                             let c = l[r.next_int_n(l.len() as i32) as usize];
-                            w.ench.ids[k] = c.0 as i32 | c.1 << 8;
+                            if crate::ver::current().v19() {
+                                // 1.12 agb: h = alk.b(id), i = 레벨
+                                w.ench.ids[k] = c.0 as i32;
+                                w.ench.hint_lvl[k] = c.1;
+                            } else {
+                                w.ench.ids[k] = c.0 as i32 | c.1 << 8;
+                            }
                         }
                     }
                 }
@@ -157,6 +173,7 @@ pub fn changed(srv: &mut Server, _i: usize, w: &mut Window) {
         None => {
             w.ench.levels = [0; 3];
             w.ench.ids = [-1; 3];
+            w.ench.hint_lvl = [-1; 3];
         }
     }
 }
@@ -209,6 +226,15 @@ fn enchant_item(srv: &mut Server, i: usize, w: &mut Window, k: usize) -> bool {
     }
     // ---- isrv12b ---- aed.a(aip, int) onEnchant → m.i enchanted_item (levels = 비용 k+1)
     crate::v1122::advance::enchanted(srv, i, &it, cost);
+    // ---- fix12s-core ---- 1.12 agb.a(aed,int) 끝: j.a(null, k, qf.aR block.enchantment_table.use, BLOCKS, 1, rand×0.1+0.9)
+    if crate::ver::current().v19() {
+        if let Some(p) = w.pos {
+            let pitch = srv.randf() * 0.1 + 0.9;
+            let mut o = crate::proto::Out::id(0x29);
+            o.string("block.enchantment_table.use").i32(p.0 * 8 + 4).i32(p.1 * 8 + 4).i32(p.2 * 8 + 4).f32(1.0).u8((pitch * 63.0) as u8);
+            srv.broadcast(o);
+        }
+    }
     w.local[0] = Some(it);
     // na.W 통계 (없음) → p_() → 새 씨앗 → 다시 계산
     w.ench.seed = xp_seed(srv, i);

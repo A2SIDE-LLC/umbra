@@ -30,6 +30,8 @@ pub struct Fireball {
     pub air: i32,
     /// wu.e explosionPower
     pub power: i32,
+    /// ---- fix12s-content ---- 1.12 aei 드래곤 화염구 (S0E 93 · 맞으면 드래곤 숨 구름 · 못 튕김 · 화살 안 맞음)
+    pub dragon: bool,
     yaw: f32,
     pitch: f32,
     rng: JRand,
@@ -79,6 +81,7 @@ pub fn spawn_free(srv: &mut Server, small: bool, pos: (f64, f64, f64), accel: (f
         shooter_player: false,
         air: 0,
         power: 1,
+        dragon: false,
         yaw: 0.0,
         pitch: 0.0,
         rng: JRand::new(seed),
@@ -113,6 +116,7 @@ pub fn spawn(srv: &mut Server, by: i32, small: bool, pos: (f64, f64, f64), accel
         shooter_player: false,
         air: 0,
         power,
+        dragon: false,
         yaw: 0.0,
         pitch: 0.0,
         rng,
@@ -123,10 +127,48 @@ pub fn spawn(srv: &mut Server, by: i32, small: bool, pos: (f64, f64, f64), accel
     srv.dims.here.fireballs.push(f);
 }
 
+/// ---- fix12s-content ---- aei(amu, abd, ax, ay, az) + b(머리 자리): ael 생성자 그대로 (가우스 0.4 · 길이 0.1)
+pub fn spawn_dragon(srv: &mut Server, by: i32, pos: (f64, f64, f64), accel: (f64, f64, f64), seed: i64) {
+    spawn(srv, by, false, pos, accel, 0, seed);
+    if let Some(f) = srv.dims.here.fireballs.last_mut() {
+        f.dragon = true;
+    }
+}
+
+/// `/summon dragon_fireball` (주인·가속 0)
+pub fn summon_dragon(srv: &mut Server, x: f64, y: f64, z: f64) {
+    let seed = srv.mobs.rng().next_long();
+    let f = Fireball {
+        eid: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        small: false,
+        x,
+        y,
+        z,
+        vx: 0.0,
+        vy: 0.0,
+        vz: 0.0,
+        ax: 0.0,
+        ay: 0.0,
+        az: 0.0,
+        shooter: None,
+        shooter_player: false,
+        air: 0,
+        power: 0,
+        dragon: true,
+        yaw: 0.0,
+        pitch: 0.0,
+        rng: JRand::new(seed),
+        life: 0,
+        dead: false,
+        watchers: Default::default(),
+    };
+    srv.dims.here.fireballs.push(f);
+}
+
 fn spawn_packet(f: &Fireball) -> Out {
     let mut o = Out::id(0x0E);
     let ang = |v: f32| (v * 256.0 / 360.0) as i32 as i8;
-    o.varint(f.eid).u8(if f.small { 64 } else { 63 });
+    o.varint(f.eid).u8(if f.dragon { 93 } else if f.small { 64 } else { 63 });
     o.i32((f.x * 32.0).floor() as i32).i32((f.y * 32.0).floor() as i32).i32((f.z * 32.0).floor() as i32).i8(ang(f.pitch)).i8(ang(f.yaw));
     let data = f.shooter.unwrap_or(0).max(1);
     o.i32(data);
@@ -136,16 +178,16 @@ fn spawn_packet(f: &Fireball) -> Out {
 
 /// 이 차원 화염구 (eid, 상자) — 화살이 맞히는 후보 (큰 것만: ww.ad() = false)
 pub fn boxes(srv: &Server) -> Vec<(i32, crate::mob::phys::Aabb)> {
-    srv.dims.here.fireballs.iter().filter(|f| !f.small && !f.dead).map(|f| (f.eid, f.bb())).collect()
+    srv.dims.here.fireballs.iter().filter(|f| !f.small && !f.dragon && !f.dead).map(|f| (f.eid, f.bb())).collect()
 }
 
 pub fn is_fireball(srv: &Server, eid: i32) -> bool {
-    srv.dims.here.fireballs.iter().any(|f| f.eid == eid && !f.small)
+    srv.dims.here.fireballs.iter().any(|f| f.eid == eid && !f.small && !f.dragon)
 }
 
 /// ws.a(ow, float): 엔티티가 친 화염구 — 그 엔티티 시선 방향으로 (가속 = 시선 × 0.1), 쏜 쪽이 그 엔티티
 pub fn deflect(srv: &mut Server, eid: i32, by: i32, by_player: bool, look: (f64, f64, f64)) -> bool {
-    let Some(f) = srv.dims.here.fireballs.iter_mut().find(|f| f.eid == eid && !f.small) else { return false };
+    let Some(f) = srv.dims.here.fireballs.iter_mut().find(|f| f.eid == eid && !f.small && !f.dragon) else { return false };
     f.vx = look.0;
     f.vy = look.1;
     f.vz = look.2;
@@ -222,7 +264,8 @@ pub fn tick(srv: &mut Server) {
 
 fn step(srv: &mut Server, f: &mut Fireball) {
     // ws.t_: 쏜 쪽이 죽었거나 청크가 안 올라와 있으면 사라짐
-    let shooter_dead = f.shooter.is_some_and(|s| !srv.players.iter().any(|p| p.eid == s && !p.dead) && !srv.mobs.list.iter().any(|m| m.eid == s && !m.removed));
+    let dragon_alive = |s: i32| srv.dims.here.end.dragon.as_ref().is_some_and(|d| d.eid == s && d.health > 0.0);
+    let shooter_dead = f.shooter.is_some_and(|s| !srv.players.iter().any(|p| p.eid == s && !p.dead) && !srv.mobs.list.iter().any(|m| m.eid == s && !m.removed) && !dragon_alive(s));
     let loaded = srv.world.chunks.contains_key(&((f.x.floor() as i32) >> 4, (f.z.floor() as i32) >> 4));
     if shooter_dead || !loaded || f.y < -64.0 {
         f.dead = true;
@@ -259,7 +302,12 @@ fn step(srv: &mut Server, f: &mut Fireball) {
     for m in srv.mobs.list.iter().filter(|m| !m.removed) {
         consider(Hit::Mob(m.eid), m.eid, m.b.bb);
     }
+    // aei.a(bhc): 쏜 드래곤·그 조각은 무시 (vg.s isEntityEqual)
+    let own = if f.dragon { srv.dims.here.end.dragon.as_ref().filter(|d| Some(d.eid) == f.shooter).map(|d| d.eid) } else { None };
     for (eid, b) in crate::end::boxes(srv) {
+        if own.is_some_and(|o| eid > o && eid <= o + 8) {
+            continue;
+        }
         consider(Hit::End(eid), eid, b);
     }
     let hit = best.map(|b| b.0).or(block.map(|(p, _)| Hit::Block(p)));
@@ -340,8 +388,49 @@ fn shooter_kind(srv: &Server, f: &Fireball) -> Option<crate::mob::Kind> {
     srv.mobs.list.iter().find(|m| m.eid == s).map(|m| m.kind)
 }
 
+/// ---- fix12s-content ---- aei.a(bhc): 둘레 (4,2,4) 생물 중 거리² < 16 인 첫 것 자리로 구름 (반지름 3 · 600틱 ·
+/// 틱당 (7−3)/600 · 즉시 피해 II), 이벤트 2006
+fn dragon_impact(srv: &mut Server, f: &mut Fireball) {
+    let area = f.bb().grow(4.0, 2.0, 4.0);
+    let mut c = crate::v1122::cloud::Cloud::new(f.x, f.y, f.z);
+    c.owner = f.shooter;
+    c.owner_dragon = true;
+    c.particle = crate::v1122::cloud::DRAGON_BREATH;
+    c.radius = 3.0;
+    c.duration = 600;
+    c.radius_per_tick = (7.0 - c.radius) / c.duration as f32;
+    c.add_effect(crate::potion::Effect { id: 7, amp: 1, dur: 1, ambient: false, particles: true });
+    let near = srv
+        .players
+        .iter()
+        .filter(|p| p.joined && !p.dead && p.bb().intersects(&area))
+        .map(|p| (p.x, p.y, p.z))
+        .chain(srv.mobs.list.iter().filter(|m| m.alive() && m.b.bb.intersects(&area)).map(|m| (m.b.pos.x, m.b.pos.y, m.b.pos.z)))
+        .find(|q| (q.0 - f.x).powi(2) + (q.1 - f.y).powi(2) + (q.2 - f.z).powi(2) < 16.0);
+    if let Some(q) = near {
+        c.x = q.0;
+        c.y = q.1;
+        c.z = q.2;
+    }
+    let mut o = Out::id(0x28);
+    let (bx, by, bz) = (f.x.floor() as i32, f.y.floor() as i32, f.z.floor() as i32);
+    o.i32(2006).pos(bx, by, bz).i32(0).bool(false);
+    for p in srv.players.iter().filter(|p| p.joined) {
+        let (dx, dy, dz) = (bx as f64 - p.x, by as f64 - p.y, bz as f64 - p.z);
+        if dx * dx + dy * dy + dz * dz < 64.0 * 64.0 {
+            p.conn.send_raw(o.0.clone());
+        }
+    }
+    srv.dims.here.clouds12.push(c);
+    f.dead = true;
+}
+
 /// wu.a / ww.a onImpact
 fn impact(srv: &mut Server, f: &mut Fireball, h: Hit) {
+    if f.dragon {
+        dragon_impact(srv, f);
+        return;
+    }
     let dmg = if f.small { 5.0 } else { 6.0 };
     let from = shooter_pos(srv, f).unwrap_or(DVec3::new(f.x, f.y, f.z));
     let kind = shooter_kind(srv, f);
@@ -429,15 +518,7 @@ fn impact(srv: &mut Server, f: &mut Fireball, h: Hit) {
         // wu: 폭발 (힘 = ExplosionPower, 불·부숨 = mobGriefing)
         let grief = srv.level.rule_bool("mobGriefing");
         crate::v5::event::set_boom("Fireball"); // ---- mods v6 서버 ----
-        let blocks = crate::mob::explode::explode(srv, None, f.x, f.y, f.z, f.power as f32, grief);
-        if grief {
-            // Explosion.doExplosionB isFlaming: 공기 칸이고 아래가 꽉 찬 블록이면 1/3 로 불
-            for (bx, by, bz) in blocks {
-                if srv.world.get(bx, by, bz) >> 4 == 0 && crate::block::row(srv.world.get(bx, by - 1, bz) >> 4).opaque_cube && f.rng.next_int_n(3) == 0 {
-                    crate::tick::set_block(srv, bx, by, bz, 51 << 4);
-                }
-            }
-        }
+        let _ = crate::mob::explode::explode_flaming(srv, None, f.x, f.y, f.z, f.power as f32, grief, grief);
     }
     if let Some((k, v)) = s12 {
         let c = |x: f64| (x.clamp(-3.9, 3.9) * 8000.0) as i16;

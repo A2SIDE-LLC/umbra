@@ -593,7 +593,8 @@ fn legacy_commands_and_small_gaps() {
     // 정품 bi: "Seed: 42" (괄호 없음)
     assert!(bot.until(3.0, |b| chat_has(b, r#"commands.seed.success","with":["42"]"#)), "seed: {:?}", bot.chat);
     bot.chat("/say hello all");
-    assert!(bot.until(3.0, |b| chat_has(b, "chat.type.announcement") && chat_has(b, "hello all")), "say: {:?}", bot.chat);
+    // ---- iscmd2 ---- 정품 1.8.9 서버: 내용은 getChatComponentFromNthArg 꼴 {"extra":["hello"," ","all"],"text":""}
+    assert!(bot.until(3.0, |b| chat_has(b, "chat.type.announcement") && chat_has(b, r#"{"extra":["hello"," ","all"],"text":""}"#)), "say: {:?}", bot.chat);
 
     // time query / weather / toggledownfall / difficulty / gamerule
     bot.chat("/time set 1000");

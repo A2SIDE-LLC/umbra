@@ -1,3 +1,5 @@
+//! [예제 · 판 5 · 보통] 에너지 저장 블록 (p4). 전체 표: mods-examples/README.md
+//!
 //! 같은 제공자 코드가 서버 타일과 클라 동기화 사본을 조회한다. 용량 1000 EK.
 #![no_std]
 extern crate alloc;

@@ -21,6 +21,11 @@ pub fn ctx<'a>(srv: &'a Server, ents: &'a [Ent]) -> Ctx<'a> {
     // adm.j(1)/h(1) 비·천둥 세기 (weather.rs — 하늘 없는 차원은 세계를 열 때 값 그대로)
     let rain = crate::weather::rain_strength(srv);
     let thunder = crate::weather::thunder_strength(srv);
+    // ---- sp1165b ---- 1.16 판다 걱정(bal.j l.W()) — 1.16.5 서버에서만
+    if crate::flat::on() {
+        super::panda::set_thundering(crate::weather::is_thundering(srv) && srv.world.dim == 0);
+        super::panda::set_items(srv);
+    }
     Ctx {
         w: &srv.world,
         ents,
@@ -32,6 +37,7 @@ pub fn ctx<'a>(srv: &'a Server, ents: &'a [Ent]) -> Ctx<'a> {
         difficulty: srv.level.difficulty(),
         griefing: srv.level.rule_bool("mobGriefing"),
         mob_loot: srv.level.rule_bool("doMobLoot"),
+        cramming: if srv.props.ver.v19() { srv.level.rule("maxEntityCramming").trim().parse().unwrap_or(0) } else { 0 },
         // 네더 calculateCelestialAngle = 0.5 → 11, 엔드 0.0 → 0 (anv/anu WorldProviderHell/End.a(long, float)) — rs-dim
         sky_sub: match srv.world.dim {
             -1 => 11,
@@ -245,6 +251,11 @@ fn attack_base(m: &mut Mob, src: Source, amount: f32, from: Option<DVec3>, c_mob
     if m.removed || m.health <= 0.0 {
         return false;
     }
+    // ---- eng3 ---- 걸이 전용 모드 엔티티: 몸 피해(불·익사·낙하·벽 낌 — 몹 틱의 self_damage)는 없다 (정품 un 은 pr 이 아니고 pk.K 도 안 돈다).
+    // 바깥에서 오는 피해는 hurt_mob_inner 의 hanging_hit 이 먼저 받는다
+    if crate::v5::ent::is_hanging(m) {
+        return false;
+    }
     // uk.a(ow,float): 무적·화살·언데드 면역
     if super::wither::immune(m, &src) {
         return false;
@@ -344,9 +355,13 @@ fn attack_base(m: &mut Mob, src: Source, amount: f32, from: Option<DVec3>, c_mob
     // ---- mods v5 5단계 ---- 맞음 훅 사건 (부르기는 v5::ent 가 몹 틱 밖에서) · 소리는 정의 값
     crate::v5::ent::queue(m, crate::v5::ent::hook::HURT, &src, amount);
     let v5_snd = if let Extra::V5(v) = &m.x { Some((v.def.hurt_sound, v.def.death_sound)) } else { None };
+    // ---- fix12s-mob ---- 1.12 vp.a(ur,float): 체력 ≤ 0 이면 e(ur) 토템 — 쓰면 죽음·맞음 소리 둘 다 없다
+    if v12() && m.health <= 0.0 && totem12(m, matches!(src, Source::OutOfWorld), fx) {
+        return true;
+    }
     if m.health <= 0.0 {
         super::more2::horse_on_death(m);
-        let s = if let Some((_, d)) = v5_snd { d } else if m.kind == Kind::Guardian { super::guardian::death_sound(m) } else if let Some(s) = variant_sound(m, true) { s } else { m.kind.death_sound(big) };
+        let s = if let Some((_, d)) = v5_snd { d } else if m.kind == Kind::Guardian { super::guardian::death_sound(m) } else if let Some(s) = variant_sound(m, true).or_else(|| super::m16::variant_sound(m, true)) { s } else { m.kind.death_sound(big) };
         if flag && !s.is_empty() {
             let (v, p) = sound_vp(m);
             fx.push(Fx::Sound { name: s, x: m.b.pos.x, y: m.b.pos.y, z: m.b.pos.z, vol: v, pitch: p });
@@ -357,12 +372,43 @@ fn attack_base(m: &mut Mob, src: Source, amount: f32, from: Option<DVec3>, c_mob
         if flag {
             super::more2::horse_on_hurt(m);
         }
-        let s = if let Some((h, _)) = v5_snd { h } else if m.kind == Kind::Guardian { super::guardian::hurt_sound(m) } else if let Some(s) = variant_sound(m, false).or_else(|| super::m12::hurt_sound(m)) { s } else { m.kind.hurt_sound(big) };
+        let s = if let Some((h, _)) = v5_snd { h } else if m.kind == Kind::Guardian { super::guardian::hurt_sound(m) } else if let Some(s) = variant_sound(m, false).or_else(|| super::m12::hurt_sound(m)).or_else(|| super::m16::variant_sound(m, false)) { s } else { m.kind.hurt_sound(big) };
         if flag && !s.is_empty() {
             let (v, p) = sound_vp(m);
             fx.push(Fx::Sound { name: s, x: m.b.pos.x, y: m.b.pos.y, z: m.b.pos.z, vol: v, pitch: p });
         }
     }
+    true
+}
+
+/// ---- fix12s-mob ---- vp.e(ur) checkTotemDeathProtection (몹): 공허(ur.g)가 아니면 ub.values() 순 — 주손(equipment 0) → 보조손 — 에서 토템(449)
+/// 하나 줄이고, 체력 1 · bZ() 효과 다 지움 · 재생 900 세기 1 · 흡수 100 세기 1 · 상태 35. 썼으면 true
+pub fn totem12(m: &mut Mob, void: bool, fx: &mut Vec<Fx>) -> bool {
+    if void {
+        return false;
+    }
+    let slot = if m.equipment[0].as_ref().is_some_and(|it| it.id == 449) {
+        &mut m.equipment[0]
+    } else if m.offhand.as_ref().is_some_and(|it| it.id == 449) {
+        &mut m.offhand
+    } else {
+        return false;
+    };
+    if let Some(it) = slot.as_mut() {
+        it.count -= 1;
+        if it.count <= 0 {
+            *slot = None;
+        }
+    }
+    m.health = 1.0;
+    m.meta_dirty = true;
+    let ids: Vec<i32> = m.effects.keys().copied().collect();
+    for id in ids {
+        super::effects::remove(m, id);
+    }
+    super::effects::add(m, crate::potion::Effect { id: 10, amp: 1, dur: 900, ambient: false, particles: true });
+    super::effects::add(m, crate::potion::Effect { id: 22, amp: 1, dur: 100, ambient: false, particles: true });
+    fx.push(Fx::Status { eid: m.eid, status: 35 });
     true
 }
 
@@ -436,7 +482,7 @@ fn armor12(m: &Mob) -> f32 {
         Kind::LavaSlime => (m.slime_size() * 3) as f64,
         Kind::Wither => 4.0,
         _ => 0.0,
-    } + super::m12::armor_bonus(m);
+    } + super::m12::armor_bonus(m) + super::m16::armor_bonus(m);
     let items: i32 = m.equipment[1..].iter().flatten().map(|a| crate::items::armor_points(a.id)).sum();
     (base + items as f64).clamp(0.0, 30.0).floor() as f32
 }
@@ -499,19 +545,51 @@ fn set_revenge(m: &mut Mob, e: Option<i32>) {
     m.revenge_seq = m.ticks;
 }
 
+thread_local! {
+    /// hurt_mob_inner 가 세우는 죽인 플레이어의 약탈(21) 단계 — on_death 에서 읽고 바로 0 으로 되돌린다
+    static KILLER_LOOTING: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+}
+
 /// pr.a(ow) onDeath
 fn on_death(m: &mut Mob, src: Source, mob_loot: bool, fx: &mut Vec<Fx>) {
-    let looting = 0;
+    let looting = KILLER_LOOTING.with(|l| l.get());
     // wi.a(ow): 플레이어가 죽이면 명성 −2, 몬스터면 짝짓기 철 끝, 원인이 없으면 16칸 안 플레이어가 있을 때 끝
     if m.kind == Kind::Villager {
         fx.push(Fx::Village { eid: m.eid, ev: super::villager::VEvent::Died { by: src.entity() } });
     }
+    // ---- raid1165 ---- bhc.a(apk) Raider.die (1.16.5 서버만)
+    if crate::flat::on() && super::raid::is_raider(m.kind) {
+        fx.push(Fx::Raid(super::raid::RaidFx::Died { eid: m.eid, killer: src.entity() }));
+    }
     if !m.child() && mob_loot {
         let hit = m.recently_hit > 0;
-        drop_few(m, hit, looting, fx);
-        drop_equipment(m, hit, looting, fx);
-        if hit && m.rng.next_float() < 0.025 + looting as f32 * 0.01 {
-            rare_drop(m, fx);
+        // ---- isdpack ---- 1.13+ 데이터팩 노획표 minecraft:entities/<이름> 이 있으면 dropFewItems·rareDrop 자리를 그 표로 (장비 떨굼은 그대로)
+        let on_fire = m.fire > 0;
+        // 팩 표가 걸린 몹일 때만 난수를 뽑는다 (내장 노획의 난수 차례를 바꾸지 않게)
+        let name16 = crate::datapack::tags::entity_name16(m.kind).filter(|n| crate::datapack::loot::entity_overridden(n));
+        let seed = if name16.is_some() { m.rng.next_int() as i64 } else { 0 };
+        let pack = name16.and_then(|n| {
+            let killer = match src {
+                Source::Player { .. } => Some("minecraft:player"),
+                Source::Arrow { player: true, .. } => Some("minecraft:player"),
+                _ => None,
+            };
+            crate::datapack::loot::entity_override(n, hit, killer, looting, on_fire, seed)
+        });
+        match pack {
+            Some(items) => {
+                for it in items {
+                    fx.push(Fx::Drop { x: m.b.pos.x, y: m.b.pos.y, z: m.b.pos.z, item: it, vy_add: 0.0, vx_add: 0.0, vz_add: 0.0 });
+                }
+                drop_equipment(m, hit, looting, fx);
+            }
+            None => {
+                drop_few(m, hit, looting, fx);
+                drop_equipment(m, hit, looting, fx);
+                if hit && m.rng.next_float() < 0.025 + looting as f32 * 0.01 {
+                    rare_drop(m, fx);
+                }
+            }
         }
     }
     // wa.a(ow): super.a 뒤 — 직접 엔티티가 화살(wq)이고 쏜 쪽이 플레이어면 거리 보고 snipeSkeleton
@@ -557,7 +635,7 @@ fn drop_few(m: &mut Mob, hit: bool, looting: i32, fx: &mut Vec<Fx>) {
     if v5_drops(m, fx) {
         return;
     }
-    if super::nether::drop_few(m, hit, looting, fx) || super::more2::drop_few(m, hit, looting, fx) || super::more2::horse_drop(m, looting, fx) || super::more2::rabbit_drop(m, looting, fx) || super::guardian::drop_few(m, hit, looting, fx) || super::wither::drop_few(m, hit, looting, fx) || super::more::drop_few(m, hit, looting, fx) || super::m12::drop_few(m, hit, looting, fx) {
+    if super::nether::drop_few(m, hit, looting, fx) || super::more2::drop_few(m, hit, looting, fx) || super::more2::horse_drop(m, looting, fx) || super::more2::rabbit_drop(m, looting, fx) || super::guardian::drop_few(m, hit, looting, fx) || super::wither::drop_few(m, hit, looting, fx) || super::more::drop_few(m, hit, looting, fx) || super::m12::drop_few(m, hit, looting, fx) || super::m16::drop_few(m) {
         return;
     }
     let burning = m.fire > 0;
@@ -744,7 +822,7 @@ fn xp_points(m: &mut Mob, world_rng: &mut JRand) -> i32 {
     let jockey = (m.kind == Kind::Chicken && matches!(&m.x, Extra::Animal(a) if a.jockey)).then_some(10);
     // ---- mods v5 5단계 ---- 정의 xp (ps.b_ experienceValue)
     let v5_xp = if let Extra::V5(v) = &m.x { Some(v.def.xp) } else { None };
-    let base = match v5_xp.or(jockey).or_else(|| super::more2::xp(m)).or_else(|| super::nether::xp_base(m)).or_else(|| super::guardian::xp(m)).or_else(|| super::wither::xp(m)).or_else(|| super::m12::xp(m)).or_else(|| super::more::xp_base(m, world_rng)) {
+    let base = match v5_xp.or(jockey).or_else(|| super::more2::xp(m)).or_else(|| super::nether::xp_base(m)).or_else(|| super::guardian::xp(m)).or_else(|| super::wither::xp(m)).or_else(|| super::m12::xp(m)).or_else(|| super::m16::xp(m)).or_else(|| super::more::xp_base(m, world_rng)) {
         Some(b) => b,
         None => match m.kind {
             k if k.animal() => 1 + world_rng.next_int_n(3),
@@ -846,7 +924,7 @@ fn inside_opaque(m: &Mob, c: &Ctx) -> bool {
 }
 
 /// pk.a(arm.h) isInsideOfMaterial(water): 눈 높이가 물 높이 아래
-fn eyes_in_water(m: &Mob, c: &Ctx) -> bool {
+pub fn eyes_in_water(m: &Mob, c: &Ctx) -> bool {
     let d0 = m.b.pos.y + m.eye_height() as f64;
     let (x, y, z) = (floor(m.b.pos.x), floor(d0), floor(m.b.pos.z));
     let raw = c.block(x, y, z);
@@ -907,7 +985,7 @@ pub(crate) fn tick_one(m: &mut Mob, c: &Ctx, peaceful: bool, world_rng: &mut JRa
         m.fire = 0;
     }
     // pk.K: 불에 안 타는 몹 (ab isImmuneToFire) 은 불 시간 4씩 줄고 피해 없음
-    let immune = super::nether::fire_immune(m) || super::wither::fire_immune(m.kind) || super::m12::fire_immune(m.kind) || matches!(&m.x, Extra::V5(v) if v.def.fire_immune);
+    let immune = super::nether::fire_immune(m) || super::wither::fire_immune(m.kind) || super::m12::fire_immune(m.kind) || super::m16::fire_immune(m.kind) || matches!(&m.x, Extra::V5(v) if v.def.fire_immune);
     if m.fire > 0 {
         if immune {
             m.fire = (m.fire - 4).max(0);
@@ -941,7 +1019,7 @@ pub(crate) fn tick_one(m: &mut Mob, c: &Ctx, peaceful: bool, world_rng: &mut JRa
     if m.alive() && !frozen && inside_opaque(m, c) {
         self_damage(m, Source::InWall, 1.0, c, fx);
     }
-    if super::more::water_mob_air(m, c, fx) {
+    if super::more::water_mob_air(m, c, fx) || super::m16::water_air(m, c, fx) {
         // 오징어: tz.K
     } else if m.alive() && eyes_in_water(m, c) {
         m.air -= 1;
@@ -951,6 +1029,12 @@ pub(crate) fn tick_one(m: &mut Mob, c: &Ctx, peaceful: bool, world_rng: &mut JRa
         }
         m.fire = 0;
         m.meta_dirty = true;
+    } else if crate::flat::on() {
+        // ---- sp1165b ---- 1.16 aqm.aG baseTick: 공기 < 최대면 l(공기) increaseAirSupply = min(공기 + 4, 최대) (1.8 은 바로 300)
+        if m.air < 300 {
+            m.air = (m.air + 4).min(300);
+            m.meta_dirty = true;
+        }
     } else if m.air != 300 {
         m.air = 300;
         m.meta_dirty = true;
@@ -1034,6 +1118,9 @@ pub(crate) fn tick_one(m: &mut Mob, c: &Ctx, peaceful: bool, world_rng: &mut JRa
         super::guardian::pre_living(m, c, fx);
         super::wither::pre_living(m, c, fx);
         super::m12::pre_living(m, c, fx);
+        super::m16::pre_living(m, c, fx);
+        // ---- raid1165 ---- bhc.k Raider.aiStep 앞부분
+        super::raid::raider_step(m, c, fx);
     }
     // ── pr.m onLivingUpdate ──
     if frozen {
@@ -1133,6 +1220,10 @@ fn living_sound(m: &mut Mob) -> Option<&'static str> {
     }
     // ---- isrv12b ---- 아기 북극곰·닫힌 셜커
     if let Some(s) = super::m12::living_sound(m) {
+        return s;
+    }
+    // ---- mob1165 ---- 물속 돌고래·드라운드, 화난 호글린 …
+    if let Some(s) = super::m16::living_sound(m) {
         return s;
     }
     // 말: tp.z() 가 입을 벌리고 1/10 로 일어선다
@@ -1389,13 +1480,15 @@ fn on_living_update(m: &mut Mob, c: &Ctx, fx: &mut Vec<Fx>) {
         m.b.vel.y *= 0.98;
         m.b.vel.z *= 0.98;
     }
-    if m.b.vel.x.abs() < 0.005 {
+    // ---- ai165 ---- 1.16 aqm.aiStep 은 0.003 아래를 버린다 (1.8 pr.m 은 0.005) — 1.16 접속(flat)만. 드라운드 물속 걸음(틱당 0.0035)이 지워지던 것
+    let eps = if crate::flat::on() { 0.003 } else { 0.005 };
+    if m.b.vel.x.abs() < eps {
         m.b.vel.x = 0.0;
     }
-    if m.b.vel.y.abs() < 0.005 {
+    if m.b.vel.y.abs() < eps {
         m.b.vel.y = 0.0;
     }
-    if m.b.vel.z.abs() < 0.005 {
+    if m.b.vel.z.abs() < eps {
         m.b.vel.z = 0.0;
     }
     if m.health <= 0.0 {
@@ -1427,9 +1520,10 @@ fn on_living_update(m: &mut Mob, c: &Ctx, fx: &mut Vec<Fx>) {
     m.move_forward *= 0.98;
     m.b.landed = 0.0;
     let (yaw, s, f, sp) = (m.yaw, m.move_strafe, m.move_forward, m.ai_speed);
-    if !super::more2::custom_move(m, c) && !super::more::custom_move(m, c) && !super::nether::custom_move(m, c) && !super::guardian::custom_move(m, c) && !super::wither::custom_move(m, c) && !super::m12::custom_move(m, c) {
+    if !super::more2::custom_move(m, c) && !super::more::custom_move(m, c) && !super::nether::custom_move(m, c) && !super::guardian::custom_move(m, c) && !super::wither::custom_move(m, c) && !super::m12::custom_move(m, c) && !super::m16::custom_move(m, c) {
         // pr.g(float, float) moveEntityWithHeading: 통째로 `if (this.bM())` 안 — NoAI(ps.ce) 면 움직이지 않는다 (넉백 속도도 그대로 남음)
         if !m.no_ai {
+            m.b.levitation = if crate::ver::current().v19() { super::effects::amp(m, 25).unwrap_or(-1) } else { -1 };
             m.b.move_with_heading(c.w, yaw, s, f, sp, 0.02);
         }
     }
@@ -1450,7 +1544,7 @@ fn on_living_update(m: &mut Mob, c: &Ctx, fx: &mut Vec<Fx>) {
     if m.b.landed > 0.0 {
         super::pig::on_fall(m, m.b.landed, c, fx);
     }
-    if m.b.landed > 0.0 && m.kind != Kind::Chicken && !super::more::no_fall(m.kind) && !super::nether::no_fall(m.kind) && !super::wither::no_fall(m.kind) && !super::m12::no_fall(m.kind) {
+    if m.b.landed > 0.0 && m.kind != Kind::Chicken && !super::more::no_fall(m.kind) && !super::nether::no_fall(m.kind) && !super::wither::no_fall(m.kind) && !super::m12::no_fall(m.kind) && !super::m16::no_fall(m.kind) {
         let dist = m.b.landed;
         let below = c.block(floor(m.b.pos.x), floor(m.b.pos.y - 0.2f32 as f64), floor(m.b.pos.z)) >> 4;
         let mult = match below {
@@ -1466,7 +1560,16 @@ fn on_living_update(m: &mut Mob, c: &Ctx, fx: &mut Vec<Fx>) {
         }
     }
     // pr.bL collideWithNearbyEntities (양쪽 틱에서 한 번씩 → 한 틱에 두 번 밀림)
-    let bb = m.b.bb.grow(0.2f32 as f64, 0.0, 0.2f32 as f64);
+    // ---- isrv12c ---- 1.12 vp.cB: 상자는 bw() 그대로 (0.2 안 늘림) · maxEntityCramming: 닿은 수 > 규칙−1 이고 S.nextInt(4)==0 이면
+    // 타지 않은 것(aS) 수가 규칙−1 넘을 때 ur.g cramming 6 (갑옷 무시 k() — isrv 는 InWall 원인으로, 죽음 글은 미확인). 탄 것 세기는 isrv Ent 에 없어 전부 셈 (근사)
+    let v12 = crate::ver::current().v19();
+    let bb = if v12 { m.b.bb } else { m.b.bb.grow(0.2f32 as f64, 0.0, 0.2f32 as f64) };
+    if v12 && c.cramming > 0 && m.kind != Kind::Bat {
+        let n = c.ents.iter().filter(|e| e.eid != m.eid && e.alive && bb.intersects(&e.bb) && !crate::v7::no_push(e.eid)).count() as i32;
+        if n > c.cramming - 1 && m.rng.next_int_n(4) == 0 && n > c.cramming - 1 {
+            self_damage(m, Source::InWall, 6.0, c, fx);
+        }
+    }
     // tk.bL: 박쥐는 밀지도 않는다
     for e in c.ents.iter().filter(|_| m.kind != Kind::Bat) {
         if e.eid == m.eid || !e.alive || !bb.intersects(&e.bb) || crate::v7::no_push(e.eid) {
@@ -1513,7 +1616,8 @@ fn update_ai(m: &mut Mob, c: &Ctx, fx: &mut Vec<Fx>) {
 
 /// ps.D despawnEntity
 fn despawn(m: &mut Mob, c: &Ctx) {
-    if m.persistent || !m.custom_name.is_empty() {
+    // ---- raid1165 ---- bhc.h removeWhenFarAway: 습격 중이면 안 사라짐
+    if m.persistent || !m.custom_name.is_empty() || super::raid::keep(m) {
         m.entity_age = 0;
         return;
     }
@@ -1571,9 +1675,25 @@ pub fn apply(srv: &mut Server, fx: Vec<Fx>) {
             Fx::Attack { by, target, damage, knock, fire } => mob_attack(srv, by, target, damage, knock, fire),
             Fx::Fireball { by, small, pos, accel, power, seed } => crate::fireball::spawn(srv, by, small, pos, accel, power, seed),
             Fx::Explode { by, x, y, z, power, grief } => {
+                // ---- engfix ---- 크리퍼 xs.cr explode: adm.a(this, …) 폭발 **뒤에** J() setDead — 폭발(EXPLOSION 사건 포함) 동안은 살아 있다.
+                // 틱 안에서 removed 를 먼저 세웠으므로 폭발 동안만 내렸다가 다시 세운다
+                let revived = match srv.mobs.list.iter_mut().find(|m| m.eid == by && m.removed && m.health > 0.0) {
+                    Some(m) => {
+                        m.removed = false;
+                        true
+                    }
+                    None => false,
+                };
                 super::explode::explode(srv, Some(by), x, y, z, power, grief);
+                if revived {
+                    if let Some(m) = srv.mobs.list.iter_mut().find(|m| m.eid == by) {
+                        m.removed = true;
+                    }
+                }
             }
             Fx::M12(f) => super::m12::apply(srv, f),
+            Fx::Bee(f) => super::bee::apply(srv, f),
+            Fx::Raid(f) => super::raid::apply(srv, f),
             Fx::Spawn(m) => {
                 super::add(srv, *m);
             }
@@ -1643,6 +1763,22 @@ pub fn apply(srv: &mut Server, fx: Vec<Fx>) {
                         let mut o = Out::id(0x1A);
                         o.i32(eid).i8(11);
                         watchers_send(srv, eid, &o, None);
+                    }
+                }
+            }
+            Fx::PandaSneeze { eid } => {
+                // bal.fr: l.a(bal.class, cc().g(10.0)) — 겹침은 엄격 (min < max)
+                let bb = srv.mobs.list.iter().find(|m| m.eid == eid && !m.removed).map(|m| m.b.bb.grow(10.0, 10.0, 10.0));
+                if let Some(bb) = bb {
+                    for p in srv.mobs.list.iter_mut() {
+                        if p.removed || p.kind != Kind::M16(super::m16::N16::Panda) {
+                            continue;
+                        }
+                        let o = &p.b.bb;
+                        let hit = bb.min.x < o.max.x && bb.max.x > o.min.x && bb.min.y < o.max.y && bb.max.y > o.min.y && bb.min.z < o.max.z && bb.max.z > o.min.z;
+                        if hit && !p.child() && p.b.on_ground && !p.b.in_water && super::panda::can_act(p) {
+                            super::panda::jump_from_ground(p);
+                        }
                     }
                 }
             }
@@ -1717,6 +1853,9 @@ pub fn apply(srv: &mut Server, fx: Vec<Fx>) {
                 } else if srv.mobs.list.iter().any(|m| m.eid == by && m.kind == Kind::Llama) {
                     // ---- isrv12b ---- aas.a(vp, float) → e(vp) 침
                     super::m12::apply(srv, super::m12::M12Fx::Spit { by, target });
+                } else if srv.mobs.list.iter().any(|m| m.eid == by && m.kind == Kind::M16(super::m16::N16::Drowned)) {
+                    // ---- mob1165 ---- bde.a(aqm, float): 드라운드는 삼지창을 던진다
+                    crate::bow::mob_trident(srv, by, target);
                 } else if let Some(h) = srv.mobs.hooks.shoot_arrow {
                     h(srv, by, target, force);
                 }
@@ -1731,9 +1870,19 @@ pub fn apply(srv: &mut Server, fx: Vec<Fx>) {
                 o.i32(id).pos(x, y, z).i32(0).bool(false);
                 srv.broadcast(o);
             }
+            Fx::EffectData { id, x, y, z, data } => {
+                let mut o = Out::id(0x28);
+                o.i32(id).pos(x, y, z).i32(data).bool(false);
+                srv.broadcast(o);
+            }
             Fx::SetTarget { eid, target } => {
                 if let Some(m) = srv.mobs.list.iter_mut().find(|m| m.eid == eid) {
-                    if target == i32::MIN {
+                    if target == i32::MIN + 1 {
+                        // ---- raid1165 ---- bax.a 거북 교미: 짝은 resetLove 만 (나이 그대로)
+                        if let Extra::Animal(a) = &mut m.x {
+                            a.in_love = 0;
+                        }
+                    } else if target == i32::MIN {
                         // qv.g: 짝도 6000 틱 쉬고 사랑 끝
                         if let Extra::Animal(a) = &mut m.x {
                             a.age = 6000;
@@ -1983,6 +2132,10 @@ pub fn hurt_mob(srv: &mut Server, eid: i32, amount: f32, src: Source, from: Opti
 fn hurt_mob_inner(srv: &mut Server, eid: i32, amount: f32, src: Source, from: Option<DVec3>, push: Option<DVec3>) -> bool {
     let mob_loot = srv.level.rule_bool("doMobLoot");
     let Some(i) = srv.mobs.list.iter().position(|m| m.eid == eid) else { return false };
+    // ---- eng3 ---- 걸이 전용 모드 엔티티 (정의 "hanging") — 정품 un.a(ow, float)
+    if crate::v5::ent::is_hanging(&srv.mobs.list[i]) {
+        return hanging_hit(srv, i, src, amount);
+    }
     let mut fx = Vec::new();
     let from = match src {
         Source::Player { eid } => srv.players.iter().find(|p| p.eid == eid).map(|p| DVec3::new(p.x, p.y, p.z)),
@@ -2012,9 +2165,20 @@ fn hurt_mob_inner(srv: &mut Server, eid: i32, amount: f32, src: Source, from: Op
         Source::Player { eid } => srv.players.iter().any(|p| p.eid == eid && p.mode == 1),
         _ => false,
     };
+    let looting = match src {
+        Source::Player { eid } | Source::Arrow { shooter: Some(eid), player: true, .. } => srv
+            .players
+            .iter()
+            .find(|p| p.eid == eid)
+            .map(|p| crate::enchant::level(p.inv.held_item(), crate::enchant::LOOTING).max(0))
+            .unwrap_or(0),
+        _ => 0,
+    };
     let m = &mut srv.mobs.list[i];
     let bm_before = matches!(m.x, Extra::Enderman { bm: true, .. });
+    KILLER_LOOTING.with(|l| l.set(looting));
     let ok = attack_from(m, src, amount, from, mob_loot, &mut fx);
+    KILLER_LOOTING.with(|l| l.set(0));
     if creative {
         if let Extra::Enderman { screaming, bm, .. } = &mut m.x {
             *screaming = false;
@@ -2045,6 +2209,33 @@ fn hurt_mob_inner(srv: &mut Server, eid: i32, amount: f32, src: Source, from: Op
     ok
 }
 
+/// ---- eng3 ---- 정품 un.a(ow, float) EntityHanging.attackEntityFrom:
+/// `if (b(ow)) return false; if (!I && !o.D) { J(); ac(); b(ow.j()); } return true;` — 체력·무적 틱·넉백·소리 없이 부서진다.
+/// 모드 정의에 `hurt` 훅이 있으면 부수지 않고 HURT 사건(원인·때린 쪽·피해)만 쌓는다 — 모드가 훅에서 `se::remove` 로 부수거나 무시한다
+/// (원본 1.20 EDDEntity.hurt 처럼 어떤 피해는 무시하는 걸이). 받은 피해면 true (화살은 꽂히지 않고 사라진다 — 정품 wq 가 true 면 J()).
+/// 훅이 없으면 b(pk) onBroken: doEntityDrops 이고 부순 쪽이 크리에이티브 플레이어가 아니면 정의 drops (정품 uq.b·uo.a 그림·액자 떨굼 규칙)
+fn hanging_hit(srv: &mut Server, i: usize, src: Source, amount: f32) -> bool {
+    // b(ow) isEntityInvulnerable: 정품 un 은 무적 깃발을 안 쓴다 — 걸러 낼 것은 받는 원인뿐
+    if srv.mobs.list[i].removed || !crate::v5::ent::hanging_takes(&src) {
+        return false;
+    }
+    let m = &mut srv.mobs.list[i];
+    let hook = matches!(&m.x, Extra::V5(v) if v.def.wants(crate::v5::ent::hook::HURT));
+    if hook {
+        crate::v5::ent::queue(m, crate::v5::ent::hook::HURT, &src, amount);
+        return true;
+    }
+    // J() setDead — 몹 목록 정리가 S13 을 보낸다 (죽는 20 틱·소리·경험치 없음)
+    m.removed = true;
+    let creative = src.entity().is_some_and(|e| srv.players.iter().any(|p| p.eid == e && p.mode == 1)) && matches!(src, Source::Player { .. });
+    if srv.level.rule_bool("doEntityDrops") && !creative {
+        let mut fx = Vec::new();
+        v5_drops(&mut srv.mobs.list[i], &mut fx);
+        apply(srv, fx);
+    }
+    true
+}
+
 // ───────── 플레이어 손 ─────────
 
 /// C02 공격 (wn.f attackTargetEntityWithCurrentItem + lm.a(in) 거리 검사)
@@ -2072,6 +2263,13 @@ pub fn player_attack(srv: &mut Server, i: usize, target: i32) {
     };
     let limit = if seen { 36.0 } else { 9.0 };
     if dist_sq(ppos, mpos) >= limit {
+        return;
+    }
+    // ---- eng3 ---- wn.f(pk): `if (!☃.l(this))` — 걸이(un.l hitByEntity)는 un.a(ow.a(wn), 0.0F) 를 부르고 참을 돌려줘
+    // 손 피해·치명·밀치기·허기·도구 닳기·통계를 모두 건너뛴다 (1.12 aed.f 도 같은 자리에 vg.t(this))
+    if crate::v5::ent::is_hanging(&srv.mobs.list[mi]) {
+        let peid = srv.players[i].eid;
+        hurt_mob(srv, target, 0.0, Source::Player { eid: peid }, None, None);
         return;
     }
     // ---- s1122 ---- 1.12.2 aed.f (쿨다운·휩쓸기·넉백)
@@ -2112,7 +2310,7 @@ pub fn player_attack(srv: &mut Server, i: usize, target: i32) {
     let mut lit = false;
     {
         let m = &mut srv.mobs.list[mi];
-        let immune = super::nether::fire_immune(m) || super::wither::fire_immune(m.kind) || super::m12::fire_immune(m.kind) || matches!(&m.x, Extra::V5(v) if v.def.fire_immune);
+        let immune = super::nether::fire_immune(m) || super::wither::fire_immune(m.kind) || super::m12::fire_immune(m.kind) || super::m16::fire_immune(m.kind) || matches!(&m.x, Extra::V5(v) if v.def.fire_immune);
         let burning = !immune && m.fire > 0;
         if fire_aspect > 0 && !burning {
             lit = true;
@@ -2129,6 +2327,14 @@ pub fn player_attack(srv: &mut Server, i: usize, target: i32) {
             }
         }
         return;
+    }
+    // acf.a(pr, pk, int) EnchantmentDamage.onEntityDamaged: 살충(18) → 절지동물에게 구속 IV (20 + rand(10 * lvl) 틱)
+    let bane = crate::enchant::level(held.as_ref(), crate::enchant::BANE_OF_ARTHROPODS);
+    if bane > 0 {
+        if let Some(m) = srv.mobs.list.iter_mut().find(|m| m.eid == target && m.alive() && m.kind.arthropod()) {
+            let dur = 20 + m.rng.next_int_n(10 * bane);
+            super::effects::add(m, crate::potion::Effect { id: 2, amp: 3, dur, ambient: false, particles: true });
+        }
     }
     // wn.a(ow,float) 930: this.a(na.w, round(f × 10)) = damageDealt
     srv.add_stat(i, "stat.damageDealt", (f * 10.0).round() as i32);
@@ -2196,6 +2402,11 @@ pub fn damage_held_pub(srv: &mut Server, i: usize) {
     damage_held(srv, i, true);
 }
 
+/// ---- raid1165 ---- 쓰기로 1 닳음 (벌집 가위)
+pub fn damage_held_use(srv: &mut Server, i: usize) {
+    damage_held(srv, i, false);
+}
+
 /// 손에 든 것 닳기. hit = 엔티티 때림 (칼 1·도구 2) / 아니면 쓰기 1 (가위·부싯돌)
 pub(super) fn damage_held(srv: &mut Server, i: usize, hit: bool) {
     let p = &mut srv.players[i];
@@ -2256,6 +2467,9 @@ fn breeding_item(k: Kind, id: i16) -> bool {
         // ts.d: 생선 / tu.d: 당근·황금 당근·당근 블록
         Kind::Ocelot => id == 349,
         Kind::Rabbit => matches!(id, 391 | 396 | 141),
+        Kind::Llama => id == 170,
+        // ---- mob1165 ----
+        Kind::M16(n) => super::m16::breed_item(n, id),
         _ => false,
     }
 }
@@ -2272,6 +2486,10 @@ pub fn player_interact(srv: &mut Server, i: usize, target: i32) {
     }
     // we.a(wn): 좀비 주민에게 황금사과 (나약함일 때)
     if super::cure::interact(srv, i, target) {
+        return;
+    }
+    // ---- mob1165 ---- 물 양동이로 물고기 담기 (azw.b)
+    if super::m16::interact(srv, i, target) {
         return;
     }
     // ---- isrv12b ---- 앵무새 aac.a(aed,ub) · 라마 aas.b(aed,aip)

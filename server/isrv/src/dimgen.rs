@@ -34,6 +34,8 @@ impl Hooks {
 
 pub fn for_dim(dim: i32, seed: i64, map_features: bool) -> (Box<dyn ChunkGen>, Hooks) {
     match dim {
+        // ---- wg1165 ---- 1.16.5 서버의 네더는 1.16 생성기 (요새 손잡이는 아직 없음 — 미확인)
+        -1 if crate::ver::current() == crate::ver::SrvVer::V1_16_5 => (Box::new(crate::gen116::Gen116::nether(seed, map_features)), Hooks::default()),
         -1 => {
             let main = Generator::nether(seed, map_features);
             let mut terrain = Generator::nether(seed, map_features);
@@ -45,7 +47,19 @@ pub fn for_dim(dim: i32, seed: i64, map_features: bool) -> (Box<dyn ChunkGen>, H
         }
         _ => {
             let spawns = Arc::new(Mutex::new(Vec::new()));
-            let g = EndGen { seed, main: Mutex::new(Generator::end(seed)), terrain: Mutex::new(Generator::end(seed)), spawns: spawns.clone() };
+            // ---- fix12s-content ---- 1.12.2 이상 서버는 1.9 엔드 (azf — 바깥 섬·코러스·끝 관문·1.9 기둥)
+            let v112 = crate::ver::current().v19();
+            let mk = move || {
+                let mut g = if v112 { Generator::end_v112(seed) } else { Generator::end(seed) };
+                // ---- fix12s-struct ---- azf.m mapFeatures (엔드 도시)
+                g.map_features = map_features;
+                g
+            };
+            crate::v1122::structgen::init();
+            let main = mk();
+            let mut terrain = mk();
+            terrain.share_structures(&main);
+            let g = EndGen { seed, v112, main: Mutex::new(main), terrain: Mutex::new(terrain), spawns: spawns.clone() };
             (Box::new(g), Hooks { fortress: None, end_spawns: Some(spawns) })
         }
     }
@@ -60,6 +74,7 @@ struct NetherGen {
 
 struct EndGen {
     seed: i64,
+    v112: bool,
     main: Mutex<Generator>,
     terrain: Mutex<Generator>,
     spawns: Arc<Mutex<Vec<Spawn>>>,
@@ -115,7 +130,7 @@ impl WorldAccess for Adapter<'_> {
 }
 
 fn to_gen(c: isrv_worldgen::Chunk) -> GenChunk {
-    GenChunk { blocks: c.blocks.to_vec(), biomes: c.biomes }
+    GenChunk { blocks: c.blocks.to_vec(), biomes: c.biomes, keep: Vec::new(), tiles: Vec::new() }
 }
 
 impl ChunkGen for NetherGen {
@@ -172,10 +187,24 @@ impl ChunkGen for EndGen {
     fn name(&self) -> &'static str {
         "end"
     }
+    /// ---- fix12s-struct ---- 병렬 워커가 만든·디스크에서 읽은 청크의 엔드 도시 시작점 등록 (azf.a provideChunk 몫)
+    fn loaded(&self, cx: i32, cz: i32) {
+        self.terrain.lock().unwrap().recreate_structures(cx, cz);
+    }
+    fn locate116(&self, name: &str, x: i32, z: i32) -> Option<(i32, i32)> {
+        if name == "endcity" {
+            self.terrain.lock().ok()?.locate12_mut("EndCity", x, z).map(|(lx, _, lz)| (lx, lz))
+        } else {
+            None
+        }
+    }
+    fn locate12_mut(&self, name: &str, x: i32, z: i32) -> Option<(i32, i32, i32)> {
+        self.terrain.lock().unwrap().locate12_mut(name, x, z)
+    }
     /// 엔드 지형(aob.provide)은 시드·좌표만 쓰는 순수 계산이라 병렬로 만들 수 있다.
     /// 흑요석 기둥·엔더 수정 같은 장식은 `populate`(서버 스레드) 몫 그대로.
     fn terrain_worker(&self) -> Option<Box<dyn ChunkGen>> {
-        Some(Box::new(EndTerrain { g: Mutex::new(Generator::end(self.seed)) }))
+        Some(Box::new(EndTerrain { g: Mutex::new(if self.v112 { Generator::end_v112(self.seed) } else { Generator::end(self.seed) }) }))
     }
 }
 
@@ -215,5 +244,28 @@ mod tests {
             rack += c.blocks.iter().filter(|&&s| s >> 4 == 87).count();
         }
         assert!(lava > 0 && rack > 10000, "용암 {lava} 네더랙 {rack}");
+    }
+
+    #[test]
+    fn endcity_locate116_in_end() {
+        use super::*;
+        let mut main = Generator::end_v112(12345);
+        main.map_features = true;
+        let mut terrain = Generator::end_v112(12345);
+        terrain.map_features = true;
+        terrain.share_structures(&main);
+        let g = EndGen {
+            seed: 12345,
+            v112: true,
+            main: Mutex::new(main),
+            terrain: Mutex::new(terrain),
+            spawns: Arc::new(Mutex::new(Vec::new())),
+        };
+        let pos = g.locate116("endcity", 0, 0).expect("엔드 도시 찾기 성공");
+        let dist = ((pos.0 as f64).hypot(pos.1 as f64)) as i32;
+        assert!(dist > 1000, "엔드 도시는 바깥 섬(>1000)에 있어야 한다: {pos:?}");
+        assert_eq!(g.locate116("stronghold", 0, 0), None, "엔드에는 요새 없음");
+        assert_eq!(g.locate116("mansion", 0, 0), None, "엔드에는 대저택 없음");
+        assert_eq!(g.locate116("nether_fossil", 0, 0), None, "엔드에는 네더 화석 없음");
     }
 }

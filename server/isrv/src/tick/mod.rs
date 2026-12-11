@@ -60,6 +60,13 @@ pub fn world_tick(srv: &mut Server) {
             28 => crate::minecart::detector_scheduled(srv, x, y, z),
             137 | 210 | 211 => crate::commandblock::run(srv, x, y, z),
             51 => crate::fire::update_tick(srv, x, y, z),
+            // ---- fix12s-core ---- 1.12 서리 얼음 aqt.b
+            b12::FROSTED_ICE => crate::v1122::block_tick::frosted_tick(srv, x, y, z),
+            // ---- fix12s-content ---- 1.12 관찰자 asl.b
+            b12::OBSERVER if b12::on() => crate::v1122::block_tick::observer_tick(srv, x, y, z),
+            b12::CHORUS_FLOWER if b12::on() => crate::v1122::block_tick::chorus_flower_tick(srv, x, y, z),
+            // ---- bug1165 ---- 1.16.5 모드 확장 블록 (단추·압력판·과녁 — 예약은 블록의 첫 id)
+            n if n >= crate::flat::EXT_FIRST && crate::flat::on() => crate::flat::redstone::scheduled(srv, x, y, z),
             // ---- mods v5 3단계 ---- le.a(boolean): 그 칸 블록이 예약한 블록과 같을 때만 updateTick
             n if n >= crate::v5::block::BLOCK_FIRST => {
                 let s = srv.world.get(x, y, z);

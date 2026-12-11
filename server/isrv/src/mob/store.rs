@@ -50,6 +50,9 @@ pub fn read_into(m: &mut Mob, t: &Compound) {
     m.fire = t.int("Fire") as i32;
     if t.has("Air") {
         m.air = t.int("Air") as i32;
+    } else if crate::flat::on() {
+        // ---- sp1165b ---- 1.16 aqa.f(md) load: j(md.g("Air")) — 칸이 없으면 0 (/summon NBT)
+        m.air = 0;
     }
     m.b.on_ground = t.boolean("OnGround");
     if t.has("UUIDMost") {
@@ -77,6 +80,19 @@ pub fn read_into(m: &mut Mob, t: &Compound) {
     }
     for (k, e) in t.list("DropChances").iter().take(5).enumerate() {
         m.drop_chances[k] = e.float().unwrap_or(0.085) as f32;
+    }
+    // ---- fix12s-mob ---- 1.12 vq.a(fy): HandItems [주손, 보조손] · ArmorItems [발, 다리, 몸, 머리] (Equipment 가 없을 때 — /summon NBT)
+    if crate::ver::current().v19() {
+        let hands = t.list("HandItems");
+        if !t.has("Equipment") {
+            if let Some(e) = hands.first() {
+                m.equipment[0] = e.compound().and_then(Item::from_nbt);
+            }
+            for (k, e) in t.list("ArmorItems").iter().take(4).enumerate() {
+                m.equipment[1 + k] = e.compound().and_then(Item::from_nbt);
+            }
+        }
+        m.offhand = hands.get(1).and_then(|e| e.compound()).and_then(Item::from_nbt);
     }
     m.no_ai = t.boolean("NoAI");
     super::effects::load(m, t);
@@ -160,6 +176,7 @@ pub fn read_into(m: &mut Mob, t: &Compound) {
     super::guardian::read_nbt(t, m);
     super::wither::read_nbt(t, m);
     super::m12::read_nbt(t, m);
+    super::m16::read_nbt(t, m);
     if m.kind == Kind::Villager {
         // wi.a(dn) 끝: j(true) (줍기) + cv()
         super::villager::additional_tasks(m);
@@ -228,6 +245,11 @@ pub fn write(m: &Mob) -> Compound {
     t.set("PersistenceRequired", Tag::Byte(m.persistent as i8));
     t.set("Equipment", Tag::List(10, m.equipment.iter().map(|e| Tag::Compound(e.as_ref().map(|i| i.to_nbt(None)).unwrap_or_default())).collect()));
     t.set("DropChances", Tag::List(5, m.drop_chances.iter().map(|&f| Tag::Float(f)).collect()));
+    // ---- fix12s-mob ---- 1.12 보조손 (HandItems[1])
+    if crate::ver::current().v19() && m.offhand.is_some() {
+        let c = |e: &Option<Item>| Tag::Compound(e.as_ref().map(|i| i.to_nbt(None)).unwrap_or_default());
+        t.set("HandItems", Tag::List(10, vec![c(&m.equipment[0]), c(&m.offhand)]));
+    }
     crate::lead::write(m, &mut t);
     if m.no_ai {
         t.set("NoAI", Tag::Byte(1));
@@ -272,16 +294,20 @@ pub fn write(m: &Mob) -> Compound {
             write_animal(&mut t, m.kind, a);
             super::more2::write_nbt(m, &mut t);
             super::m12::write_nbt(m, &mut t);
+            super::m16::write_nbt(m, &mut t);
         }
         Extra::More(_) => super::more::write_nbt(m, &mut t),
         Extra::Nether(_) => super::nether::write_nbt(m, &mut t),
         Extra::Guardian(_) => super::guardian::write_nbt(m, &mut t),
         Extra::Wither(_) => super::wither::write_nbt(m, &mut t),
         Extra::M12(_) => super::m12::write_nbt(m, &mut t),
+        Extra::M16(_) => super::m16::write_nbt(m, &mut t),
         // ---- mods v5 5단계 ---- E 이름 · D 모드 바이트
         Extra::V5(_) => crate::v5::ent::write(m, &mut t),
         _ => {}
     }
+    // ---- raid1165 ---- bhc/bdr 습격자 칸
+    super::raid::write_nbt(m, &mut t);
     t
 }
 
@@ -365,7 +391,12 @@ fn load_one(srv: &mut Server, t: &Compound) -> Option<i32> {
         if srv.mobs.list.iter().any(|o| o.uuid == m.uuid) {
             return None;
         }
-        return Some(super::add_loaded(srv, m));
+        let rd = super::raid::read_nbt(t, &m);
+        let eid = super::add_loaded(srv, m);
+        if let Some((r, id)) = rd {
+            super::raid::attach_loaded(srv, eid, r, id);
+        }
+        return Some(eid);
     }
     if t.str("id") == "Arrow" {
         crate::bow::load_tag(srv, t);

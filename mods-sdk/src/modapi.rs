@@ -41,8 +41,17 @@ pub const E_DEPTH: u8 = 4;
 pub const E_BUDGET: u8 = 5;
 pub const E_TOO_BIG: u8 = 6;
 pub const E_FAILED: u8 = 7;
+/// 거부: 부르는 쪽 권한 밖 (호스트 `call::E_PERM`, `deps::call_allowed`). 의존으로 권한을 넘겨받지 못하게
+/// 「부르는 쪽 권한」 으로 판정한다 — 대상 모드가 쓰는 **사람 심사 그룹**(자동 승인 base·fx·render·ui·store 밖:
+/// caps·content·server·container·gameplay·net) 가운데 하나라도 **부르는 쪽이 실제로 쓰지 않으면**(그 그룹 모듈의 import 가 없으면),
+/// 또는 대상이 입력·송신 함수(`chat_send`·`channel_send`·`action`·`set_hold`·`freelook` …)를 쓰는데 부르는 쪽은 안 쓰면 이 코드다.
+/// 사슬로 부르면 사슬의 모든 모드가 통과해야 한다. 게임 로그에 모자란 그룹이 한 번 적힌다
+/// (`[mods] A → B 호출 거절: 부르는 쪽에 없는 권한 그룹 content, server`).
+/// 대상이 [`crate::mc189_public!`] 로 공개한 함수는 이 판정을 건너뛴다 (권한 없이 부를 수 있는 유일한 길).
+pub const E_PERM: u8 = 8;
 
 /// 이름 `name` 을 다른 모드가 부를 수 있게 내놓는다. 성공하면 `true`.
+/// 권한 그룹 없이 누구나 부르게 하려면 같은 이름을 [`crate::mc189_public!`] 에도 적는다 (공개 함수).
 pub fn export(name: &str) -> bool {
     let ok = unsafe { sys::export_fn(name.as_ptr() as u32, name.len() as u32) == 0 };
     if ok {
@@ -75,4 +84,28 @@ pub fn call(mod_id: &str, name: &str, data: &[u8]) -> Option<u32> {
         )
     };
     (t > 0).then_some(t as u32)
+}
+
+/// ---- bug22 ---- **공개·읽기 전용 함수** 표를 적는다 (커스텀 섹션 `mc189-public`). 예: `mc189_public!("info", "version");` — 모드에 한 번.
+///
+/// - 적은 이름을 [`modapi::export`](crate::modapi::export) 로도 내놓아야 불린다. 공개 함수는 **권한 그룹 없이** 누구나 부를 수 있다
+///   (부르는 쪽 권한 판정 [`E_PERM`](crate::modapi::E_PERM) 을 건너뜀).
+/// - 대신 그 함수가 도는 동안(이 모드의 `ModCall` 처리 / `mc_call`) 호스트가 **사람 심사 import** 를 막는다:
+///   자동 승인 그룹(base·fx·render·ui·store) 밖 모듈의 함수 전부(caps·content·server·container·gameplay·net —
+///   `mc_reg`·`mc_block`·`mc_item`·`mc_ent`·`mc_p4`·`mc_srv*`·`mc_net`·`mc_input`·`mc_caps` …)와 `mc` 의 입력·송신 함수
+///   (`chat_send`·`channel_send`·`action`·`set_hold`·`freelook`·`stop_sprint`·`pos_set`·`wheel_grab`).
+///   부르면 실행하지 않고 **트랩** → 이 모드는 꺼지고, 부른 쪽은 [`E_FAILED`](crate::modapi::E_FAILED) 를 받는다.
+/// - 그러니 공개 함수에서는 이미 들고 있는 데이터를 [`reply`](crate::modapi::reply) 로 돌려주는 것만 한다.
+///   공개 함수 안에서 다른 모드를 [`call`](crate::modapi::call) 하면, 그 호출은 처음 부른 모드 권한까지 사슬로 판정된다.
+/// - 섹션이라 이 표를 모르는 옛 게임 판(0.46.16 까지)에서도 모드는 그대로 켜진다 — 그때는 공개 함수도 예전처럼 권한 판정을 받는다.
+/// - 이름 규칙은 `export` 와 같다 (1~64바이트, 공백 없음, 32개까지). 깨진 표는 통째로 무시된다 (공개 없음).
+#[macro_export]
+macro_rules! mc189_public {
+    ($first:literal $(, $rest:literal)* $(,)?) => {
+        const _: () = {
+            const JSON: &str = concat!("{\"public\":[\"", $first, "\"" $(, ",\"", $rest, "\"")*, "]}");
+            #[link_section = "mc189-public"]
+            static PUBLIC: [u8; JSON.len()] = $crate::__private::json_bytes::<{ JSON.len() }>(JSON);
+        };
+    };
 }

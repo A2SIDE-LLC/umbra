@@ -49,6 +49,8 @@ pub enum Kind {
     Jungle { main: bool, hidden: bool, trap1: bool, trap2: bool },
     /// aqn.d — Witch
     Hut { witch: bool },
+    /// ---- fix12s-struct ---- 1.12 bbr.b 이글루 (틀 igloo/igloo_top·middle·bottom)
+    Igloo,
 }
 
 #[derive(Clone, Debug)]
@@ -62,6 +64,8 @@ pub struct P {
     pub k: Kind,
     /// 마녀 오두막이 세운 마녀(wd) 자리 — 서버 몹 레인이 가져가 세운다 (aqn.d: x + 0.5, y, z + 0.5, onInitialSpawn)
     pub spawns: Vec<(i32, i32, i32)>,
+    /// ---- fix12s-struct ---- 틀 엔티티 (이글루 지하실 주민·좀비 주민)
+    pub ents: Vec<super::endcity::EntSpawn>,
 }
 
 impl Piece for P {
@@ -90,6 +94,7 @@ impl P {
             hpos: -1,
             k,
             spawns: Vec::new(),
+            ents: Vec::new(),
         }
     }
 
@@ -118,6 +123,9 @@ impl P {
     }
 
     pub fn add_parts<W: WorldAccess>(&mut self, w: &mut W, r: &mut R, sbb: &BB) -> bool {
+        if matches!(self.k, Kind::Igloo) {
+            return self.igloo(w, r, sbb);
+        }
         if !matches!(self.k, Kind::Desert { .. }) && !self.avg_ground(w, sbb, 0) {
             return false;
         }
@@ -547,7 +555,56 @@ impl P {
 
                 return true;
             }
+            Kind::Igloo => true,
         }
+    }
+}
+
+impl P {
+    /// ---- fix12s-struct ---- bbr.b.a(amu, Random, bbg) 이글루. 정품은 틀마다 a(amu, et, bch) addBlocksToWorldChunk 를 불러
+    /// 설정의 상자를 chunk(null) 로 지운다 → 장식 상자 밖까지 통째로 놓는다 (그대로 옮김)
+    fn igloo<W: WorldAccess>(&mut self, w: &mut W, r: &mut R, sbb: &BB) -> bool {
+        use super::template::{self, Place, Rot, Template};
+        if !self.avg_ground(w, sbb, -1) {
+            return false;
+        }
+        let bb = self.b.bb;
+        let pos = (bb.x0, bb.y0, bb.z0);
+        let rot = Rot::random(r);
+        let place = Place { rot, replaced: Some(template::STRUCTURE_VOID), bb: None, ..Default::default() };
+        let (Some(top), Some(mid), Some(bot)) = (template::get("igloo/igloo_top"), template::get("igloo/igloo_middle"), template::get("igloo/igloo_bottom")) else {
+            return true;
+        };
+        let add = |a: (i32, i32, i32), b: (i32, i32, i32)| (a.0 + b.0, a.1 + b.1, a.2 + b.2);
+        top.place(w, pos, &place, None);
+        if r.next_double() < 0.5 {
+            let n = r.next_int_n(8) + 4;
+            for j in 0..n {
+                let off = Template::connected(&place, (3, -1 - j * 3, 5), &place, (1, 2, 1));
+                mid.place(w, add(pos, off), &place, None);
+            }
+            let p2 = add(pos, Template::connected(&place, (3, -1 - n * 3, 5), &place, (3, 5, 7)));
+            let ents = bot.place(w, p2, &place, None);
+            for (dp, name) in bot.data_blocks(p2, &place) {
+                if name == "chest" {
+                    w.set_block(dp.0, dp.1, dp.2, AIR);
+                    let c = (dp.0, dp.1 - 1, dp.2);
+                    if id_of(w.get_block(c.0, c.1, c.2)) == CHEST {
+                        // avl.a(bfn.n chests/igloo_chest, nextLong)
+                        w.set_tile(c.0, c.1, c.2, super::endcity::loot_chest(c, "minecraft:chests/igloo_chest", r.next_long()));
+                    }
+                }
+            }
+            for e in ents {
+                let id = e.nbt.get("id").and_then(template::Nbt::str).unwrap_or("").to_string();
+                self.ents.push(super::endcity::EntSpawn { id, x: e.x, y: e.y, z: e.z, yaw: e.yaw, pitch: e.pitch, nbt: e.nbt });
+            }
+        } else {
+            // bcj.a(bch, et) transformedBlockPos(3,0,5) 에 눈 블록 (aox.aJ)
+            let p = add(pos, template::transform_pos((3, 0, 5), place.mirror, place.rot));
+            w.set_block(p.0, p.1, p.2, st(80, 0));
+        }
+        true
     }
 }
 
@@ -558,6 +615,9 @@ pub struct MapGen {
     pub min_spacing: i32,
     /// 마녀 자리 (take_spawns 로 꺼낸다)
     pub spawns: Vec<(i32, i32, i32)>,
+    /// ---- fix12s-struct ---- 1.12 bbq: 목록에 얼음 평원(12)·차가운 타이가(30) → 이글루
+    pub v112: bool,
+    pub ents: Vec<super::endcity::EntSpawn>,
 }
 
 impl Default for MapGen {
@@ -567,6 +627,8 @@ impl Default for MapGen {
             distance: 32,
             min_spacing: 8,
             spawns: Vec::new(),
+            v112: false,
+            ents: Vec::new(),
         }
     }
 }
@@ -576,7 +638,7 @@ const BIOMES: [u8; 5] = [2, 17, 21, 22, 6];
 
 impl MapGen {
     /// aqm.a(int,int) canSpawnStructureAtCoords
-    fn can_spawn(&self, seed: i64, i: i32, j: i32, biome: &mut dyn FnMut(i32, i32) -> u8) -> bool {
+    pub(crate) fn can_spawn(&self, seed: i64, i: i32, j: i32, biome: &mut dyn FnMut(i32, i32) -> u8) -> bool {
         let (k, l) = (i, j);
         let (mut i, mut j) = (i, j);
         if i < 0 {
@@ -599,7 +661,10 @@ impl MapGen {
         j1 *= self.distance;
         i1 += r.next_int_n(self.distance - self.min_spacing);
         j1 += r.next_int_n(self.distance - self.min_spacing);
-        k == i1 && l == j1 && BIOMES.contains(&biome(k * 16 + 8, l * 16 + 8))
+        k == i1 && l == j1 && {
+            let b = biome(k * 16 + 8, l * 16 + 8);
+            BIOMES.contains(&b) || (self.v112 && (b == 12 || b == 30))
+        }
     }
 
     /// aqq.a recursiveGenerate
@@ -631,6 +696,8 @@ impl MapGen {
                 )),
                 6 => s.pieces.push(P::new(r, x, 64, z, 7, 7, 9, Kind::Hut { witch: false })),
                 2 | 17 => s.pieces.push(P::new(r, x, 64, z, 21, 15, 21, Kind::Desert { chests: [false; 4] })),
+                // ---- fix12s-struct ---- bbq.a.<init>: anm.n·anm.F → bbr.b(Random, x, z) = c(Random, x, 64, z, 7, 5, 8)
+                12 | 30 if self.v112 => s.pieces.push(P::new(r, x, 64, z, 7, 5, 8, Kind::Igloo)),
                 _ => {}
             }
             s.update_bb();
@@ -646,12 +713,15 @@ impl MapGen {
             let s = self.starts.get_mut_at(i);
             if s.valid && s.bb.intersects_xz(sbb.x0, sbb.z0, sbb.x1, sbb.z1) {
                 let mut got = Vec::new();
+                let mut ents = Vec::new();
                 s.pieces.retain_mut(|p| {
                     let keep = !p.b.bb.intersects(&sbb) || p.add_parts(w, r, &sbb);
                     got.append(&mut p.spawns);
+                    ents.append(&mut p.ents);
                     keep
                 });
                 self.spawns.append(&mut got);
+                self.ents.append(&mut ents);
                 any = true;
             }
         }

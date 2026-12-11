@@ -56,7 +56,8 @@ pub struct Stand {
     track: crate::track::Track,
     sent_meta: Vec<u8>,
     sent_equip: [Option<Item>; 5],
-    nbt_extra: Compound,
+    /// ---- iscmd ---- 태그(Tags) 도 여기 (tags.rs)
+    pub(crate) nbt_extra: Compound,
     /// ---- onecmd ---- pk.m ridingEntity (ride.rs) — 탄 동안 tick 은 건너뛰고 ride::tick 이 pk.ak 로 돌린다
     pub riding: Option<i32>,
 }

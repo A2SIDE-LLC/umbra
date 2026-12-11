@@ -35,11 +35,18 @@ extern "C" {
     pub fn entities(out_ptr: u32, out_len: u32) -> i32;
     /// (v3+) 내 엔티티 번호, 없으면 -1
     pub fn self_id() -> i32;
+    // ---- sbwengine 9차 ---- 엔티티 상자 · 레이 → 첫 엔티티 (ents::bbox · ents::pick)
+    pub fn entity_box(id: i32, flags: i32, out: u32) -> i32;
+    pub fn pick(ox: f64, oy: f64, oz: f64, dx: f64, dy: f64, dz: f64, range: f64, flags: i32, out: u32) -> i32;
     pub fn entity_name(id: i32, out_ptr: u32, out_len: u32) -> i32;
     pub fn entity_equip(id: i32, out_ptr: u32, out_len: u32) -> i32;
+    /// (sbwengine 11)
+    pub fn entity_team(id: i32, out_ptr: u32, out_len: u32) -> i32;
     // §3 그리기·자원
     pub fn hud_item(x: i32, y: i32, id: i32, damage: i32, count: i32, ench: i32);
     pub fn image_load(ptr: u32, len: u32) -> i32;
+    /// ---- kaiz-eng ---- R4: image_load 핸들 해제 및 슬롯 재사용 (성공 0, 없는 핸들 -1)
+    pub fn image_free(h: i32) -> i32;
     pub fn hud_image(h: i32, x: i32, y: i32, w: i32, hh: i32, u0: f32, v0: f32, u1: f32, v1: f32, argb: u32);
     pub fn world_line(x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, argb: u32, width: f32);
     pub fn world_box(x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, argb: u32);
@@ -77,6 +84,32 @@ extern "C" {
     pub fn skin_override(kind: i32, tex: i32) -> i32;
     pub fn entity_model(kind: i32, model: i32) -> i32;
     pub fn camera_set(mode: i32, ox: f32, oy: f32, oz: f32, shake: f32) -> i32;
+    // ---- eng4 ---- camera_set + 깃발 (cam::camera_set_flags) · 게임 안 휠 (cam::wheel_take · wheel_grab)
+    pub fn camera_set2(mode: i32, ox: f32, oy: f32, oz: f32, shake: f32, flags: i32) -> i32;
+    pub fn wheel_take() -> f32;
+    pub fn wheel_grab() -> i32;
+    // ---- sbwengine ---- 카메라 기울기 (cam::camera_roll)
+    pub fn camera_roll(rad: f32, flags: i32) -> i32;
+    // ---- sbwengine 8차 ---- 정품 십자 숨기기 (hud::hide_crosshair)
+    pub fn hide_crosshair() -> i32;
+    // ---- sbwengine ---- 걸음 흔들림 끄기 (cam::no_bob)
+    pub fn no_bob(flags: i32) -> i32;
+    // ---- sbwengine ---- 이번 프레임 보기 (cam::frame)
+    pub fn frame_view(out: u32, out_len: u32) -> u32;
+    // ---- engcli ---- 그리기 시선 각 더하기 (cam::view_add)
+    pub fn view_add(dyaw: f32, dpitch: f32, droll: f32) -> i32;
+    // ---- engcli ---- 내 달리기 끄기 (ctl::stop_sprint)
+    pub fn stop_sprint() -> i32;
+    // ---- eng3 ---- 내 몸 자리 (ctl::set_pos, 서버 허락 안)
+    pub fn pos_set(x: f64, y: f64, z: f64, flags: i32) -> i32;
+    // ---- sbwengine ---- 조준경 렌즈 확대 (cam::lens)
+    pub fn lens(cx: f32, cy: f32, r: f32, mag: f32, edge: f32, tint: i32, strength: f32, flags: i32) -> i32;
+    // ---- sbwengine 6 ---- 읽는 원 + 그리는 원 + 깃발(2 세계만 원천 · 4 실루엣 마스크)
+    pub fn lens2(cx: f32, cy: f32, r: f32, mag: f32, edge: f32, tint: i32, strength: f32, flags: i32, dcx: f32, dcy: f32, dr: f32) -> i32;
+    // ---- sbwengine ---- 절대 카메라·엔티티 숨김 (cam::camera_abs · hide_ent · ent_hidden)
+    pub fn camera_abs(x: f64, y: f64, z: f64, yaw: f32, pitch: f32, roll: f32, flags: i32) -> i32;
+    pub fn hide_ent(eid: i32) -> i32;
+    pub fn ent_hidden(eid: i32) -> i32;
     pub fn sound_loop(name_ptr: u32, name_len: u32, entity: i32, vol: f32, pitch: f32) -> i32;
     pub fn sound_loop_stop(h: i32);
     pub fn emote_play(id: i32) -> i32;

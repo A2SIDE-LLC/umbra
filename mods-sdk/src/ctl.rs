@@ -18,6 +18,31 @@ pub fn set_hold(kind: Hold, on: bool) {
     unsafe { sys::set_hold(kind as i32, on as i32) }
 }
 
+/// (engcli) 다음 몸 물리 틱에 내 달리기를 끈다 — 정품 `EntityPlayerSP.setSprinting(false)` 자리 (원본 SBW 근접 총 클릭·쏘기 키를 쥔 동안·조준 중).
+/// 그 틱은 달리기 키(사람이 누른 것·[`set_hold`])를 누르고 있어도 다시 켜지지 않고, 서버로는 정품처럼 STOP_SPRINTING 이 나간다.
+/// 한 번 = 한 틱: 계속 끄려면 [`crate::Mod::tick`] 에서 틱마다 부른다 (틱·키·그리기 어디서 불러도 다음 물리 틱에 먹는다).
+/// 입력에 닿는 기능이라 [`set_hold`] 처럼 공개 모드는 사람 심사. 옛 엔진(이 import 없음)에서는 모드가 안 올라간다
+pub fn stop_sprint() {
+    unsafe {
+        sys::stop_sprint();
+    }
+}
+
+/// (eng3) [`set_pos`] 깃발
+pub mod pos_flag {
+    /// 그 몸 물리 틱의 WASD·점프 입력을 0 으로 (원본 SBW 거치 중 움직임 0)
+    pub const NO_INPUT: i32 = 1;
+}
+
+/// (eng3) 다음 몸 물리 틱 끝에 내 플레이어를 (x, y, z) 에 둔다 (속도 0) — 원본 SBW `DeployedWeaponHandler.clientTick` 의 applyOrbit(setPos).
+/// **서버 모드가 연 허락 공 안에서만** 먹는다: 서버 쪽에서 [`crate::srvdata::allow_client_pos`] 로 연 가운데·반지름(4 까지) 안이 아니거나
+/// 허락이 없으면 false (안 둠). 서버가 매 틱 당기던 것과 달리 같은 틱 시선으로 자리를 정하니 떨리지 않는다. 그 자리는 정품처럼 C04/C06 로
+/// 서버에 가고, 서버의 이동 검사·되돌림(S08)이 이긴다. 한 번 = 한 틱: [`crate::Mod::tick`] 에서 틱마다 부른다.
+/// 입력에 닿아 [`set_hold`] 처럼 공개 모드는 사람 심사. 옛 엔진(이 import 없음)에서는 모드가 안 올라간다
+pub fn set_pos(x: f64, y: f64, z: f64, flags: i32) -> bool {
+    unsafe { sys::pos_set(x, y, z, flags) == 0 }
+}
+
 /// 카메라만 따로 돌리기 (서버로 가는 시선은 그대로).
 pub fn freelook(on: bool) {
     unsafe { sys::freelook(on as i32) }

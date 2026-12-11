@@ -119,6 +119,14 @@ pub(crate) fn vertical_offset<B: BlockAccess + ?Sized>(w: &B, e: &Walker, x: i32
         for j in y..y + s.1 {
             for k in z..z + s.2 {
                 let raw = if (0..256).contains(&j) { w.raw(i, j, k) } else { 0 };
+                // ---- engfix ---- v5 모드 블록: 표(t.id)는 번호 256 이상을 공기로 읽는다 → 길찾기가 모드 블록을 뚫고 지나갔다.
+                // 정품 갈래 그대로: 재질이 있고 !isPassable(충돌 상자가 있음) 이면 0 (막힘), 통과 블록이면 다음 칸
+                if raw >> 4 >= crate::v5::BLOCK_MIN {
+                    if crate::block::row(raw >> 4).blocks_move {
+                        return 0;
+                    }
+                    continue;
+                }
                 let id = t.id(raw);
                 let info = &t.blocks[id as usize];
                 if info.mat == MAT_AIR {
@@ -411,6 +419,8 @@ pub struct Navigator {
     total_ticks: i32,
     ticks_at_last: i32,
     last_pos: DVec3,
+    /// ---- ai165 ---- 물 길 따라가기 상태 (1.16.5 물 몹 — swimnav.rs)
+    pub wn: super::swimnav::WaterNav,
 }
 
 /// 길 따라가기 결과: 이동 도우미에게 넘길 목표

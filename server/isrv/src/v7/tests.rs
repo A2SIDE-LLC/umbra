@@ -73,6 +73,7 @@ const IMPORTS: &str = r#"(import "mc_reg" "entity_def" (func $ent_def (param i32
   (import "mc_srv_body" "mount" (func $mount (param i32 i32) (result i32)))
   (import "mc_srv_body" "dismount" (func $dismount (param i32) (result i32)))
   (import "mc_srv_body" "rider" (func $rider (param i32) (result i32)))
+  (import "mc_srv_body" "vehicle" (func $vehicle (param i32) (result i32)))
   (import "mc_srv_body" "seat" (func $seat (param i32 f32 f32 f32 i32) (result i32)))
   (import "mc_srv_body" "input" (func $input (param i32 i32) (result i32)))
   (import "mc_srv_body" "overlap" (func $overlap (param f64 f64 f64 f64 f64 f64 i32 i32 i32) (result i32)))
@@ -98,7 +99,7 @@ fn body_mod(id: &str, abi: u32, hook_body: &str) -> Vec<u8> {
 }
 
 /// 기본 시험 모드: tick 마다 물리 FREEZE|EVERY_TICK, 좌석 (0, 1.5, 1) YAW_FOLLOW, 자리 (0.5, 10, 0.5) yaw 90 으로 놓고
-/// [hr, dr, input 결과, input 16, overlap 수, 남은 µs, blocked, rider] 를 data 에. hurt: 플레이어가 때리면 mount(그 사람),
+/// [hr, dr, input 결과, input 16, overlap 수, 남은 µs, blocked, rider, vehicle(rider), vehicle(나)] 를 data 에. hurt: 플레이어가 때리면 mount(그 사람),
 /// 몹이 때리면 set_pos(그 몹) (남의 몹 → -1). 두 번째 플레이어 타격(hr 이 0 일 때)이면 dismount
 const HOOK: &str = r#"
   (if (i32.eq (local.get $ev) (i32.const 2)) (then
@@ -120,7 +121,9 @@ const HOOK: &str = r#"
     (i32.store (i32.const 3032) (call $left))
     (i32.store (i32.const 3036) (call $blocked (f64.const 0.1) (f64.const 3.5) (f64.const 0.1) (f64.const 0.9) (f64.const 4.5) (f64.const 0.9)))
     (i32.store (i32.const 3040) (call $rider (local.get $eid)))
-    (drop (call $data_set (local.get $eid) (i32.const 3000) (i32.const 44)))))
+    (i32.store (i32.const 3044) (call $vehicle (call $rider (local.get $eid))))
+    (i32.store (i32.const 3048) (call $vehicle (local.get $eid)))
+    (drop (call $data_set (local.get $eid) (i32.const 3000) (i32.const 52)))))
   (i32.const 0)"#;
 
 fn add_player(srv: &mut Server, eid: i32, x: f64, z: f64) -> (usize, std::sync::mpsc::Receiver<crate::conn::Msg>) {
@@ -223,6 +226,8 @@ fn 타기_좌석_입력_겹침_내리기_소리() {
     assert_eq!(i32at(&d, 0), 0, "mount 0");
     assert_eq!(srv.players[pi].vehicle, Some(eid));
     assert_eq!(i32at(&d, 40), 900, "rider");
+    assert_eq!(i32at(&d, 44), eid, "vehicle(탄 사람) = 이 차");
+    assert_eq!(i32at(&d, 48), -1, "vehicle(차 자신) — 안 탐");
     // 좌석 (0, 1.5, 1) 을 yaw 90 으로: 앞(+z) → −x. 발 = 탈것 + (−1, 1.5, 0) − 0.35
     let p = &srv.players[pi];
     assert!((p.x - -0.5).abs() < 1e-6 && (p.y - (10.0 + 1.5 - 0.35)).abs() < 1e-6 && (p.z - 0.5).abs() < 1e-6, "좌석 자리 {} {} {}", p.x, p.y, p.z);
@@ -247,6 +252,7 @@ fn 타기_좌석_입력_겹침_내리기_소리() {
     assert_eq!(srv.players[pi].vehicle, None, "웅크려 내림");
     step(&mut srv, 1);
     assert_eq!(i32at(&data(&srv, eid), 40), -1);
+    assert_eq!(i32at(&data(&srv, eid), 44), -1, "vehicle(-1) → -1");
     done(srv, base);
 }
 

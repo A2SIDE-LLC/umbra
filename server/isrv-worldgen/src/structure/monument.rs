@@ -486,10 +486,10 @@ fn isect(b: &Base, sbb: &BB, i: i32, j: i32, k: i32, l: i32) -> bool {
 }
 
 /// aqk — 바다·깊은 바다·강·언 바다·언 강
-const OCEANIC: [i32; 5] = [0, 24, 7, 10, 11];
+pub(crate) const OCEANIC: [i32; 5] = [0, 24, 7, 10, 11];
 
 /// WorldChunkManager.areBiomesViable (1/4 레이어)
-fn viable(biomes: &mut Biomes, x: i32, z: i32, radius: i32, list: &[i32]) -> bool {
+pub(crate) fn viable(biomes: &mut Biomes, x: i32, z: i32, radius: i32, list: &[i32]) -> bool {
     let (i, j, k, l) = ((x - radius) >> 2, (z - radius) >> 2, (x + radius) >> 2, (z + radius) >> 2);
     biomes.gen_layer.get_ints(i, j, k - i + 1, l - j + 1).iter().all(|b| list.contains(b))
 }
@@ -499,8 +499,8 @@ pub struct MapGen {
     pub starts: JavaMap<Start<Monument>>,
     /// aqk.a.c — 이미 그린 청크 (StructureStart.isValidForPostProcess)
     processed: HashMap<i64, HashSet<i64>>,
-    spacing: i32,
-    separation: i32,
+    pub(crate) spacing: i32,
+    pub(crate) separation: i32,
     /// 조각이 남긴 엘더 자리 (서버가 가져간다)
     pub spawns: Vec<(i32, i32, i32)>,
 }
@@ -519,7 +519,12 @@ impl Default for MapGen {
 
 impl MapGen {
     /// aqk.a(int,int) canSpawnStructureAtCoords
-    fn can_spawn(&self, seed: i64, biomes: &mut Biomes, i: i32, j: i32) -> bool {
+    pub(crate) fn can_spawn(&self, seed: i64, biomes: &mut Biomes, i: i32, j: i32) -> bool {
+        self.can_spawn_v(seed, biomes, i, j, false)
+    }
+
+    /// `v12` = 1.12.2 bbo.a(int,int): 가운데 한 칸 대신 areBiomesViable(16, [깊은 바다]) (1.8 aqk 는 한 점이 깊은 바다인지)
+    pub(crate) fn can_spawn_v(&self, seed: i64, biomes: &mut Biomes, i: i32, j: i32, v12: bool) -> bool {
         let (k, l) = (i, j);
         let (mut i, mut j) = (i, j);
         if i < 0 {
@@ -543,7 +548,11 @@ impl MapGen {
         i1 += (r.next_int_n(d) + r.next_int_n(d)) / 2;
         j1 += (r.next_int_n(d) + r.next_int_n(d)) / 2;
         if k == i1 && l == j1 {
-            if biomes.block(k * 16 + 8, l * 16 + 8, 1, 1)[0].id != 24 {
+            if v12 {
+                if !viable(biomes, k * 16 + 8, l * 16 + 8, 16, &[24]) {
+                    return false;
+                }
+            } else if biomes.block(k * 16 + 8, l * 16 + 8, 1, 1)[0].id != 24 {
                 return false;
             }
             return viable(biomes, k * 16 + 8, l * 16 + 8, 29, &OCEANIC);

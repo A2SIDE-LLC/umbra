@@ -43,9 +43,17 @@ impl Default for Dig {
 
 /// zw.a(zx, afh) getStrVsBlock 와 zw.b(afh) canHarvestBlock (정품 덤프 표)
 pub fn tool(held: Option<&Item>, block: u16) -> (f32, bool) {
+    // ---- isflat ---- 1.16.5 모드 확장 블록: 정품 1.16 bmb.a/b 덤프 (블록의 첫 상태 — 상태마다 다른 블록은 없음, 덤프로 확인)
+    if crate::flat::row(block).is_some() {
+        return crate::flat::tool(held, block << 4);
+    }
     // ---- mods v5 2단계 ---- v5 블록: 등록 데이터의 도구·등급 (클라 play.rs 와 같은 v5::block::strength)
     if let Some(d) = crate::v5::block::def(block) {
         return crate::v5::block::strength(&d, held.map(|h| h.id as i32));
+    }
+    // ---- blk1165 ---- 1.16.5 모드 옛 블록: 정품 1.16 도구 표 (v5 도구를 든 것은 아래 v5 갈래 — 1.16 이름이 없다)
+    if let Some(r) = crate::flat::dig16::row(block).filter(|_| held.map_or(true, |h| crate::v5::item::tool_vs_block(h.id as i32, block).is_none())) {
+        return crate::flat::dig16::tool(r, held);
     }
     // ---- mods v5 4단계 ---- v5 도구로 정품 블록: 같은 종류 정품 도구의 덤프 값 (v5::item::vanilla_block — za/aag/yl/aaq/aay)
     if let Some(r) = held.and_then(|h| crate::v5::item::tool_vs_block(h.id as i32, block)) {
@@ -57,7 +65,9 @@ pub fn tool(held: Option<&Item>, block: u16) -> (f32, bool) {
 
 /// wn.b(afh) canHarvestBlock: 재질이 도구 없이 되거나(arm.l()) 든 것이 캘 수 있으면
 pub fn can_harvest(held: Option<&Item>, block: u16) -> bool {
-    if block >= crate::v5::BLOCK_MIN {
+    // ---- blk1165 ---- 1.16.5 모드: tool() 둘째 값이 requiresCorrectToolForDrops 까지 (flat::dig16)
+    if block >= crate::v5::BLOCK_MIN || (crate::flat::dig16::row(block).is_some() && crate::v5::block::def(block).is_none()) {
+        // ---- isflat ---- 확장 블록도 tool() 이 정품 값 (requiresCorrectToolForDrops 포함)
         return tool(held, block).1;
     }
     !table::NEED_TOOL.contains(&block) || tool(held, block).1
@@ -100,7 +110,8 @@ pub fn dig_speed(srv: &Server, i: usize, block: u16) -> f32 {
 /// afh.a(wn, adm, cj) getPlayerRelativeBlockHardness
 pub fn relative_hardness(srv: &Server, i: usize, state: u16) -> f32 {
     let id = state >> 4;
-    let h = crate::block::row(id).hardness;
+    // ---- blk1165 ---- 1.16.5 모드: 정품 1.16 getDestroySpeed (옛 블록도)
+    let h = crate::flat::dig16::row(id).filter(|_| crate::v5::block::def(id).is_none()).map(|r| r.hardness).unwrap_or_else(|| crate::block::row(id).hardness);
     if h < 0.0 {
         return 0.0;
     }
@@ -280,6 +291,18 @@ pub fn harvest(srv: &mut Server, i: usize, pos: Pos) -> bool {
 /// zx.a(adm, afh, cj, wn) → zw.a(...) onBlockDestroyed: 도구가 닳는 양 (None = 안 닳음)
 /// yg(삽·곡괭이·도끼) 단단함 ≠ 0 이면 1, aay(칼) 단단함 ≠ 0 이면 2, aap(가위) 나뭇잎 재질·거미줄·풀·덩굴·철사·양털은 늘 1
 pub fn tool_wear(item: i16, block: u16) -> Option<i32> {
+    // ---- blk1165 ---- 1.16.5 모드: DiggerItem.mineBlock (bkx) — 곡괭이·도끼·삽·괭이(1.16 은 괭이도 DiggerItem) 1, SwordItem.mineBlock (bnh) 2,
+    // 조건 getDestroySpeed ≠ 0 (정품 1.16 단단함). 네더라이트 도구가 안 닳던 것
+    if let Some(n) = crate::flat::dig16::row(block).and_then(|r| crate::flat::held_name16(item, 0).map(|n| (r, n))).filter(|_| crate::v5::item::tool(item as i32).is_none()) {
+        let (r, name) = n;
+        let hard = r.hardness != 0.0;
+        if ["_pickaxe", "_axe", "_shovel", "_hoe"].iter().any(|x| name.ends_with(x)) {
+            return hard.then_some(1);
+        }
+        if name.ends_with("_sword") {
+            return hard.then_some(2);
+        }
+    }
     let hard = crate::block::row(block).hardness != 0.0;
     // ---- mods v5 4단계 ---- v5 도구: za.a(…) onBlockDestroyed 1 · aay 칼 2 (단단함 ≠ 0)
     if let Some(t) = crate::v5::item::tool(item as i32) {

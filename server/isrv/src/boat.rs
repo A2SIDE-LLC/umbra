@@ -38,6 +38,28 @@ pub struct Boat {
     pub airborne: bool,
     /// pk.G — 때리면 ac() (ux.java:76)
     pub vel_changed: bool,
+    /// ---- fix12s-content ---- afd.b 나무 종류 (데이터 감시 9 · NBT "Type"): 0 참나무 … 5 짙은 참나무. 1.8.9 는 늘 0
+    pub kind: i32,
+}
+
+/// afd.b 이름 (afd.b.a())
+pub const KIND_NAMES: [&str; 6] = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak"];
+
+/// afd.j(): 종류별 보트 아이템 (air.aH..aM = 333·444·445·446·447·448)
+pub fn kind_item(kind: i32) -> i16 {
+    match kind {
+        1..=5 => 443 + kind as i16,
+        _ => 333,
+    }
+}
+
+/// 손에 든 아이템이 보트면 그 종류 (444..448 은 1.12 에서만)
+pub fn item_kind(id: i16) -> Option<i32> {
+    match id {
+        333 => Some(0),
+        444..=448 if crate::v1122::item::on() => Some(id as i32 - 443),
+        _ => None,
+    }
 }
 
 impl Boat {
@@ -64,9 +86,13 @@ impl Boat {
             meta_sent: (0, 1, 0.0),
             airborne: false,
             vel_changed: false,
+            kind: 0,
         }
     }
 }
+
+/// isrv 안에서만 쓰는 보트 종류 메타 번호 (v1122::meta 가 afd 9 VarInt 로 바꿈)
+pub const META_KIND: u8 = 22;
 
 fn alloc_eid() -> i32 {
     crate::vehicle::with(|s| {
@@ -83,7 +109,13 @@ fn spawn_packets(b: &Boat) -> Vec<Out> {
     // S0E: 종류 1 (보트), 데이터 0 → 속도 칸 없음
     o.varint(b.eid).u8(1).i32((b.x * 32.0).floor() as i32).i32((b.y * 32.0).floor() as i32).i32((b.z * 32.0).floor() as i32);
     o.i8(0).i8(angle(b.yaw)).i32(0);
-    vec![o]
+    if b.kind == 0 {
+        return vec![o];
+    }
+    // afd 데이터 감시 9 (isrv 안 번호 22 → v1122::meta)
+    let mut m = Out::id(0x1C);
+    m.varint(b.eid).u8((2 << 5) | META_KIND).i32(b.kind).u8(0x7F);
+    vec![o, m]
 }
 
 pub fn add(srv: &mut Server, mut b: Boat) -> i32 {
@@ -245,7 +277,8 @@ fn tick_one(srv: &mut Server, b: &mut Boat) {
         }
         if srv.level.rule_bool("doEntityDrops") {
             for _ in 0..3 {
-                crate::entity::spawn_item(srv, b.x, b.y, b.z, Item::new(5, 1, 0), false);
+                // afd.a(double, boolean, …): 나무판 메타 = 종류 (asr.a)
+                crate::entity::spawn_item(srv, b.x, b.y, b.z, Item::new(5, 1, b.kind as i16), false);
             }
             for _ in 0..2 {
                 crate::entity::spawn_item(srv, b.x, b.y, b.z, Item::new(280, 1, 0), false);
@@ -453,7 +486,7 @@ pub fn destroy_boat(srv: &mut Server, eid: i32, no_drops: bool) {
         detach(srv, eid, r);
     }
     if !no_drops && srv.level.rule_bool("doEntityDrops") {
-        crate::entity::spawn_item(srv, b.x, b.y, b.z, Item::new(333, 1, 0), false);
+        crate::entity::spawn_item(srv, b.x, b.y, b.z, Item::new(kind_item(b.kind), 1, 0), false);
     }
     let mut d = Out::id(0x13);
     d.varint(1).varint(eid);
@@ -462,12 +495,29 @@ pub fn destroy_boat(srv: &mut Server, eid: i32, no_drops: bool) {
 
 /// ux(adm, double, double, double) 자리에 보트 하나 (발사기 kb zy.aE)
 pub fn spawn_at(srv: &mut Server, x: f64, y: f64, z: f64) -> i32 {
-    add(srv, Boat::new(0, x, y, z))
+    spawn_kind(srv, x, y, z, 0)
+}
+
+/// ---- fix12s-content ---- 종류 있는 보트 (ni 발사기 보트 6종 · ahd)
+pub fn spawn_kind(srv: &mut Server, x: f64, y: f64, z: f64, kind: i32) -> i32 {
+    spawn_kind_yaw(srv, x, y, z, kind, 0.0)
+}
+
+pub fn spawn_kind_yaw(srv: &mut Server, x: f64, y: f64, z: f64, kind: i32, yaw: f32) -> i32 {
+    let mut b = Boat::new(0, x, y, z);
+    b.kind = kind;
+    b.yaw = yaw;
+    b.prev_yaw = yaw;
+    add(srv, b)
 }
 
 /// yq ItemBoat.onItemRightClick: 물 블록을 누르면 그 위에 보트
 pub fn use_item_on_water(srv: &mut Server, i: usize, held: &Item, x: i32, y: i32, z: i32) -> bool {
-    if held.id != 333 {
+    let Some(kind) = item_kind(held.id) else {
+        return false;
+    };
+    // ---- fix12s-content ---- 1.12 ahd 는 onItemUse 가 없고 손 쓰기(UseItem)에서 놓는다 (v1122::boat::use_item)
+    if crate::v1122::item::on() {
         return false;
     }
     if !matches!(srv.world.get(x, y, z) >> 4, 8 | 9) {
@@ -477,6 +527,7 @@ pub fn use_item_on_water(srv: &mut Server, i: usize, held: &Item, x: i32, y: i32
     let yaw = (((srv.players[i].yaw * 4.0 / 360.0 + 0.5).floor() as i32) & 3) - 1;
     let mut b = Boat::new(0, x as f64 + 0.5, by as f64 + 1.0, z as f64 + 0.5);
     b.yaw = (yaw * 90) as f32;
+    b.kind = kind;
     add(srv, b);
     if !srv.players[i].creative() {
         let slot = srv.players[i].inv.held;
@@ -516,6 +567,11 @@ pub fn load_tag(srv: &mut Server, t: &Compound) -> Option<i32> {
     }
     b.on_ground = t.boolean("OnGround");
     b.damage = t.float("Damage") as f32;
+    // afd.a(fy): Type 문자열 (없거나 모르면 참나무)
+    if crate::v1122::item::on() && t.has("Type") {
+        let name = t.str("Type");
+        b.kind = KIND_NAMES.iter().position(|n| *n == name).unwrap_or(0) as i32;
+    }
     b.nbt_extra = t.clone();
     Some(add(srv, b))
 }
@@ -535,6 +591,9 @@ pub(crate) fn write_tag(b: &Boat) -> Compound {
         t.set("Dimension", Tag::Int(0));
     }
     t.set("Damage", Tag::Float(b.damage));
+    if crate::v1122::item::on() {
+        t.set("Type", Tag::Str(KIND_NAMES[b.kind.clamp(0, 5) as usize].into()));
+    }
     t
 }
 

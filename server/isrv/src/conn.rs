@@ -39,6 +39,52 @@ pub struct Conn {
     pending: std::sync::Mutex<Vec<Msg>>,
     /// **isrvsec** 쓰기 스레드가 아직 못 보낸 본문 바이트 (받는 쪽이 안 읽으면 늘어난다)
     queued: Arc<AtomicUsize>,
+    /// ---- lan16 ---- 끊긴 사유 (정품 lm.a(eu) 「이름 lost connection: 사유」 기록용 — 처음 정해진 것만)
+    reason: Arc<std::sync::Mutex<Option<String>>>,
+}
+
+/// ---- lan16 ---- 사유를 처음 한 번만 적는다 (킥 사유가 뒤따르는 읽기 오류에 덮이지 않게)
+fn set_reason(r: &std::sync::Mutex<Option<String>>, why: impl Into<String>) {
+    if let Ok(mut g) = r.lock() {
+        if g.is_none() {
+            *g = Some(why.into());
+        }
+    }
+}
+
+/// ---- lan16 ---- 닫을 때 FIN 뒤 상대가 닫기를 기다리는 최대 시간. 정품 ek 는 S40 쓰기가 끝난 뒤(operationComplete) 채널을 닫는다 —
+/// 그 전에 받기 쪽을 닫거나 안 읽은 바이트를 남긴 채 닫으면 (특히 Windows: 받을 것이 남은 소켓의 SD_RECEIVE·closesocket = RST)
+/// 상대는 S40 을 읽기 전에 「현재 연결은 원격 호스트에 의해 강제로 끊겼습니다 (os error 10054)」를 본다 (버그 #16)
+pub const LINGER: Duration = Duration::from_secs(5);
+
+/// ---- lan16 ---- RST 없이 닫기: 보낼 것은 다 보냈다는 FIN(shutdown Write) → 상대가 닫을 때까지(읽기 쪽이 끝날 때까지) 기다림 → 정리.
+/// `read_done` 은 이 소켓을 비우는 읽기 스레드가 끝나면 참. 기다려도 안 끝나면 `LINGER` 뒤 양쪽을 닫는다
+pub fn close_gently(ws: &TcpStream, read_done: &AtomicBool, wait: Duration) {
+    let _ = ws.shutdown(Shutdown::Write);
+    let t = Instant::now();
+    while !read_done.load(Ordering::Acquire) && t.elapsed() < wait {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = ws.shutdown(Shutdown::Both);
+}
+
+/// ---- lan16 ---- 읽기 스레드가 없는 소켓(핸드셰이크 단계 거절)을 RST 없이 닫기: FIN 뒤 상대가 닫거나 `wait` 가 지날 때까지 받은 것을 버린다
+fn drain_close(ws: &mut TcpStream, wait: Duration) {
+    let _ = ws.flush();
+    let _ = ws.shutdown(Shutdown::Write);
+    let end = Instant::now() + wait;
+    let mut buf = [0u8; 4096];
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() || ws.set_read_timeout(Some(left)).is_err() {
+            break;
+        }
+        match io::Read::read(ws, &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    let _ = ws.shutdown(Shutdown::Both);
 }
 
 /// **isrvsec** 연결 하나에 쌓아 둘 수 있는 보낼 본문 상한. 넘으면 소켓을 닫는다 (정품 Netty 는 상한이 없어 안 읽는 클라에게
@@ -59,6 +105,7 @@ impl Conn {
             self.queued.fetch_sub(len, Ordering::Relaxed);
             if !self.closed.swap(true, Ordering::Relaxed) {
                 eprintln!("[isrv] 보낼 큐가 {} MiB 를 넘어 연결을 끊음 (클라가 받지 않음)", OUT_QUEUE_MAX >> 20);
+                set_reason(&self.reason, format!("Send queue over {} MiB (client not reading)", OUT_QUEUE_MAX >> 20));
             }
             if let Some(s) = &self.stream {
                 let _ = s.shutdown(Shutdown::Both);
@@ -109,6 +156,7 @@ impl Conn {
     }
     /// S40 Disconnect (JSON 사유) 후 닫기
     pub fn kick(&self, reason: &str) {
+        set_reason(&self.reason, reason);
         let mut o = Out::id(0x40);
         o.string(&proto::chat_json(reason));
         self.push(Msg::Close(o.0), 0);
@@ -117,6 +165,7 @@ impl Conn {
     }
     /// S40 Disconnect (이미 JSON 인 사유 — 번역 키 등) 후 닫기
     pub fn kick_json(&self, json: &str) {
+        set_reason(&self.reason, json);
         let mut o = Out::id(0x40);
         o.string(json);
         // ---- isrvscale ---- 쌓인 것 뒤에 (순서 그대로)
@@ -128,6 +177,7 @@ impl Conn {
     pub fn login_refuse(&self, reason: &str) {
         let mut o = Out::id(0x00);
         o.string(&proto::chat_json(reason));
+        set_reason(&self.reason, reason);
         self.push(Msg::Framed(proto::frame(&o.0, -1), true), 0);
         self.flush();
         self.closed.store(true, Ordering::Relaxed);
@@ -143,6 +193,10 @@ impl Conn {
         o.string(&crate::level::uuid_string(uuid)).string(name);
         self.send(o);
     }
+    /// ---- lan16 ---- 끊긴 사유 (킥 사유·읽기/쓰기 오류). 정품 lm.a(eu) 의 「lost connection: 사유」 자리
+    pub fn close_reason(&self) -> Option<String> {
+        self.reason.lock().ok().and_then(|g| g.clone())
+    }
     pub fn is_closed(&self) -> bool {
         self.closed.load(Ordering::Relaxed)
     }
@@ -150,7 +204,7 @@ impl Conn {
     pub fn test() -> (Conn, Receiver<Msg>) {
         let (tx, rx) = mpsc::channel();
         let (_itx, irx) = mpsc::channel();
-        (Conn { out: tx, inbox: irx, closed: Arc::new(AtomicBool::new(false)), stream: None, threshold: proto::COMPRESSION, pending: Default::default(), queued: Arc::new(AtomicUsize::new(0)) }, rx)
+        (Conn { out: tx, inbox: irx, closed: Arc::new(AtomicBool::new(false)), stream: None, threshold: proto::COMPRESSION, pending: Default::default(), queued: Arc::new(AtomicUsize::new(0)), reason: Default::default() }, rx)
     }
 }
 
@@ -173,10 +227,10 @@ impl Drop for Conn {
     fn drop(&mut self) {
         // ---- isrvscale ---- 쌓인 것을 마저 넘긴다 (나가는 사람에게 마지막으로 보낸 것)
         self.flush();
-        if let Some(s) = &self.stream {
-            // 쓰기 스레드가 남은 것을 다 보내도록 잠깐 기다리지 않고, 읽기 쪽만 닫는다 (쓰기는 채널이 닫히면 끝남)
-            let _ = s.shutdown(Shutdown::Read);
-        }
+        // ---- lan16 ---- 예전엔 여기서 받기 쪽을 바로 닫았다(shutdown Read). 킥과 같은 틱에 불리면 쓰기 스레드가 S40 을 쓰기도 전이고,
+        // Windows 는 받을 바이트가 남은 소켓의 SD_RECEIVE 에 RST 를 보낸다 → 손님은 사유 없이 10054. 이제는 채널만 닫히고
+        // 쓰기 스레드가 남은 것(S40)을 다 쓴 뒤 `close_gently` 로 닫는다 (정품 lm.c(String): 쓰기 끝난 뒤 ek.a(eu) 로 닫음).
+        // 읽기 스레드는 inbox 가 닫혔음을 보고 받은 것을 버리며 상대가 닫기를 기다린다
     }
 }
 
@@ -421,8 +475,8 @@ fn refuse_json(ws: &mut TcpStream, enc: &mut Option<Cfb8>, json: &str) -> io::Re
     let mut o = Out::id(0x00);
     o.string(json);
     put(ws, enc, proto::frame(&o.0, -1))?;
-    let _ = ws.flush();
-    let _ = ws.shutdown(Shutdown::Both);
+    // ---- lan16 ---- 정품 lo.a(String): S00 쓰기가 끝난 뒤 닫음 — 받을 것이 남은 채 끊어 RST 로 사유가 사라지지 않게
+    drain_close(ws, Duration::from_secs(1));
     Ok(())
 }
 
@@ -576,89 +630,224 @@ fn handshake(s: TcpStream, info: &Info, tx: &Sender<NewConn>) -> io::Result<()> 
             s.set_read_timeout(None)?;
             // isrvsec: 쓰기 하나가 30초 넘게 막히면 (클라가 안 읽음) 끊는다 — 정품 ReadTimeoutHandler 와 같은 30초
             ws.set_write_timeout(Some(Duration::from_secs(30)))?;
-            let thr = info.compression;
+            let ip = s.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default();
             // ---- 버전 사슬 ---- 1.8.9 가 아니면 놀이 패킷을 연결마다 고쳐 쓴다 (1.7.10 v1710::Down/up · 1.12.2 v1122::wire::S2c/C2s)
             let (wire_down, wire_up) = info.ver.wire().unzip();
-            let closed = Arc::new(AtomicBool::new(false));
-            let (otx, orx) = mpsc::channel::<Msg>();
-            let (itx, irx) = mpsc::channel::<Vec<u8>>();
-            let queued = Arc::new(AtomicUsize::new(0));
-            {
-                let closed = closed.clone();
-                let queued = queued.clone();
-                let mut ws = ws;
-                let mut enc = enc;
-                // ---- 버전 사슬 ---- 연결마다 와이어 번역기 짝 (SrvVer::wire). 1.8.9 는 None — 번역 없이 그대로
-                let mut down = wire_down;
-                std::thread::Builder::new().name("isrv-write".into()).spawn(move || {
-                    while let Ok(m) = orx.recv() {
-                        let mut buf = Vec::new();
-                        let mut close = false;
-                        let mut next = Some(m);
-                        while let Some(m) = next.take() {
-                            let n = queued_len(&m);
-                            let _ = queued.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |q| Some(q.saturating_sub(n)));
-                            close |= emit(m, &mut down, &mut buf, thr);
-                            if !close {
-                                next = orx.try_recv().ok();
-                            }
-                        }
-                        // prepender 뒤 "encrypt" — 가장 바깥
-                        if let Some(e) = &mut enc {
-                            e.encrypt(&mut buf);
-                        }
-                        if ws.write_all(&buf).is_err() || close {
-                            let _ = ws.flush();
-                            let _ = ws.shutdown(Shutdown::Both);
-                            closed.store(true, Ordering::Relaxed);
-                            break;
-                        }
-                    }
-                })?;
-            }
-            {
-                let closed = closed.clone();
-                let mut up = wire_up;
-                let kick_tx = otx.clone();
-                let lim = info.limits.clone();
-                std::thread::Builder::new().name("isrv-read".into()).spawn(move || {
-                    // isrvsec: 받는 패킷 속도 (7초 창). 넘으면 S40 뒤 닫는다 — 서버 틱이 1000개씩만 꺼내므로 inbox 가 끝없이 쌓이지 않게
-                    let mut rate = Rate::new(lim.packet_window);
-                    loop {
-                        match proto::read_packet(&mut rd, thr) {
-                            Ok(p) => {
-                                if !rate.add(p.len(), lim.packets_per_window, lim.bytes_per_window) {
-                                    eprintln!("[isrv] 패킷 폭주로 끊음 ({} 개 / {} 바이트, {:?} 창)", rate.n, rate.bytes, lim.packet_window);
-                                    let mut o = Out::id(0x40);
-                                    o.string(&proto::chat_json("Too many packets"));
-                                    let _ = kick_tx.send(Msg::Close(o.0));
-                                    break;
-                                }
-                                // ---- 버전 사슬 ---- 받은 그 버전 패킷 → 1.8 본문. 버림(None)은 건너뛰고, 형식이 틀리면 정품처럼 끊는다
-                                let p = match up.as_mut() {
-                                    Some(t) => match t.up(&p) {
-                                        Ok(Some(p)) => p,
-                                        Ok(None) => continue,
-                                        Err(_) => break,
-                                    },
-                                    None => p,
-                                };
-                                if itx.send(p).is_err() {
-                                    break;
-                                }
-                            }
-                            Err(_) => break,
-                        }
-                    }
-                    closed.store(true, Ordering::Relaxed);
-                })?;
-            }
-            let ip = s.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default();
-            let _ = tx.send(NewConn { name, ip, uuid, properties, conn: Conn { out: otx, inbox: irx, closed, stream: Some(s), threshold: thr, pending: Default::default(), queued } });
+            let conn = start_play(s, rd, ws, enc, info.compression, wire_down, wire_up, info.limits.clone())?;
+            let _ = tx.send(NewConn { name, ip, uuid, properties, conn });
             Ok(())
         }
         _ => Ok(()),
     }
+}
+
+/// ---- lan16 ---- LAN 공개 중계: 손님 소켓 `a` ↔ 로컬 서버 `b` 를 잇는다 (single.rs 「LAN 에 공개」 화면 길과 isrv `/publish` 가 같이 씀).
+/// 정품 통합 서버는 LAN 포트를 서버 자신이 열어(bpo.a → aq().a(null, port)) 중계가 없다 — 그래서 중계는 「없는 것처럼」 굴어야 한다:
+/// - 한쪽이 다 보내고 닫으면(FIN) 그 방향만 반쯤 닫아 넘긴다 (예전엔 shutdown(Both) — 손님이 아직 보내는 C03 이 닫힌 받기 쪽에 닿아
+///   Windows 가 RST 를 보내고, 손님은 서버가 보낸 S40 사유 대신 10054 를 봤다. 버그 #16).
+/// - 읽기·쓰기 오류(끊김)면 양쪽 다 닫아 다른 방향도 끝낸다. 한 방향이 끝난 뒤 다른 방향이 `LINGER` 안에 안 끝나면 정리.
+/// - 받은 소켓은 막힘 모드로 (Windows 는 accept 한 소켓이 듣는 소켓의 비차단을 물려받는다 → 첫 read 가 WouldBlock 으로 끝나 바로 끊겼다)
+pub fn splice(a: TcpStream, b: TcpStream) {
+    let _ = a.set_nonblocking(false);
+    let _ = b.set_nonblocking(false);
+    // 정품 서버 채널은 TCP_NODELAY (nc: ChannelOption.TCP_NODELAY true) — 중계가 모아 보내 지연을 늘리지 않게
+    let _ = a.set_nodelay(true);
+    let _ = b.set_nodelay(true);
+    let (Ok(a2), Ok(b2)) = (a.try_clone(), b.try_clone()) else {
+        let _ = a.shutdown(Shutdown::Both);
+        let _ = b.shutdown(Shutdown::Both);
+        return;
+    };
+    let done = Arc::new([AtomicBool::new(false), AtomicBool::new(false)]);
+    // 손님 → 서버 (0), 서버 → 손님 (1)
+    for (k, mut from, mut to) in [(0usize, a2, b2), (1usize, b, a)] {
+        let done = done.clone();
+        let _ = std::thread::Builder::new().name(format!("lan-relay{k}")).spawn(move || {
+            let r = io::copy(&mut from, &mut to);
+            match r {
+                Ok(_) => {
+                    // 보낸 쪽이 FIN — 보낼 것은 다 넘겼으니 받는 쪽에도 FIN 만 (받기 쪽은 열어 두어 반대 방향을 마저 받는다)
+                    let _ = to.flush();
+                    let _ = to.shutdown(Shutdown::Write);
+                    done[k].store(true, Ordering::Release);
+                    let t = Instant::now();
+                    while !done[1 - k].load(Ordering::Acquire) && t.elapsed() < LINGER {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    if !done[1 - k].load(Ordering::Acquire) {
+                        // 반대쪽이 안 닫음 — 막힌 읽기를 깨워 끝낸다
+                        let _ = from.shutdown(Shutdown::Both);
+                        let _ = to.shutdown(Shutdown::Both);
+                    }
+                }
+                Err(_) => {
+                    let _ = from.shutdown(Shutdown::Both);
+                    let _ = to.shutdown(Shutdown::Both);
+                    done[k].store(true, Ordering::Release);
+                }
+            }
+        });
+    }
+}
+
+/// ---- lan16 ---- 놀이 단계 연결 하나의 읽기·쓰기 스레드 (예전 handshake 안 코드를 시험할 수 있게 뺐다).
+/// 닫는 순서는 정품 ek/lm.c(String) 처럼 「S40 을 다 쓴 뒤 닫기」: 쓰기 스레드가 Close(S40)를 쓰고 FIN → 읽기 스레드가 상대가 닫을 때까지 받은 것을 버림 → 정리.
+/// (예전: 서버 스레드가 Conn 을 버리며 받기 쪽을 먼저 닫음 → Windows 호스트에선 RST 가 S40 보다 먼저 가 손님이 10054 를 봄 — 버그 #16)
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn start_play<R: io::Read + Send + 'static>(
+    s: TcpStream,
+    mut rd: R,
+    ws: TcpStream,
+    enc: Option<Cfb8>,
+    thr: i32,
+    wire_down: Option<Box<dyn crate::ver::WireDown>>,
+    wire_up: Option<Box<dyn crate::ver::WireUp>>,
+    lim: Limits,
+) -> io::Result<Conn> {
+    let closed = Arc::new(AtomicBool::new(false));
+    let read_done = Arc::new(AtomicBool::new(false));
+    let reason: Arc<std::sync::Mutex<Option<String>>> = Default::default();
+    let (otx, orx) = mpsc::channel::<Msg>();
+    let (itx, irx) = mpsc::channel::<Vec<u8>>();
+    let queued = Arc::new(AtomicUsize::new(0));
+    {
+        let closed = closed.clone();
+        let queued = queued.clone();
+        let read_done = read_done.clone();
+        let reason = reason.clone();
+        let mut ws = ws;
+        let mut enc = enc;
+        // ---- 버전 사슬 ---- 연결마다 와이어 번역기 짝 (SrvVer::wire). 1.8.9 는 None — 번역 없이 그대로
+        let mut down = wire_down;
+        std::thread::Builder::new().name("isrv-write".into()).spawn(move || {
+            loop {
+                // 채널이 닫혔다 = 서버가 Conn 을 버렸다 (나간 사람) — 남은 것은 다 썼으니 조용히 닫는다
+                let Ok(m) = orx.recv() else {
+                    close_gently(&ws, &read_done, LINGER);
+                    break;
+                };
+                let mut buf = Vec::new();
+                let mut close = false;
+                let mut next = Some(m);
+                while let Some(m) = next.take() {
+                    let n = queued_len(&m);
+                    let _ = queued.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |q| Some(q.saturating_sub(n)));
+                    close |= emit(m, &mut down, &mut buf, thr);
+                    if !close {
+                        next = orx.try_recv().ok();
+                    }
+                }
+                // prepender 뒤 "encrypt" — 가장 바깥
+                if let Some(e) = &mut enc {
+                    e.encrypt(&mut buf);
+                }
+                if let Err(e) = ws.write_all(&buf) {
+                    // 상대가 30초 넘게 안 읽거나 이미 끊김 — 보낼 수 없으니 바로 닫는다
+                    set_reason(&reason, format!("Internal Exception: {e}"));
+                    let _ = ws.shutdown(Shutdown::Both);
+                    closed.store(true, Ordering::Relaxed);
+                    break;
+                }
+                if close {
+                    // S40/S00 을 다 쓴 뒤 (정품 GenericFutureListener → ek.a(eu))
+                    let _ = ws.flush();
+                    closed.store(true, Ordering::Relaxed);
+                    close_gently(&ws, &read_done, LINGER);
+                    break;
+                }
+            }
+        })?;
+    }
+    {
+        let closed = closed.clone();
+        let read_done = read_done.clone();
+        let reason = reason.clone();
+        let mut up = wire_up;
+        let mut kick_tx = Some(otx.clone());
+        std::thread::Builder::new().name("isrv-read".into()).spawn(move || {
+            // isrvsec: 받는 패킷 속도 (7초 창). 넘으면 S40 뒤 닫는다 — 서버 틱이 1000개씩만 꺼내므로 inbox 가 끝없이 쌓이지 않게
+            let mut rate = Rate::new(lim.packet_window);
+            // 사유를 적고 S40 을 맡긴 뒤 비우기 모드로 (정품 ek.k(): 자동 읽기 끔 — 여기선 소켓은 계속 비워 RST 를 막는다)
+            let kick = |kick_tx: &mut Option<Sender<Msg>>, why: String| {
+                set_reason(&reason, why.clone());
+                if let Some(tx) = kick_tx.take() {
+                    let mut o = Out::id(0x40);
+                    o.string(&proto::chat_json(&why));
+                    let _ = tx.send(Msg::Close(o.0));
+                }
+                closed.store(true, Ordering::Relaxed);
+            };
+            let mut drain = false;
+            let mut scratch = [0u8; 8192];
+            loop {
+                if drain {
+                    // 상대가 닫을 때까지 (쓰기 스레드가 LINGER 뒤 양쪽을 닫으면 여기서도 끝난다)
+                    match io::Read::read(&mut rd, &mut scratch) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => continue,
+                    }
+                }
+                match proto::read_packet(&mut rd, thr) {
+                    Ok(p) => {
+                        if closed.load(Ordering::Relaxed) {
+                            // 서버가 이미 내보냄 (킥) — 받은 것은 버린다
+                            drain = true;
+                            kick_tx = None;
+                            continue;
+                        }
+                        if !rate.add(p.len(), lim.packets_per_window, lim.bytes_per_window) {
+                            eprintln!("[isrv] 패킷 폭주로 끊음 ({} 개 / {} 바이트, {:?} 창)", rate.n, rate.bytes, lim.packet_window);
+                            kick(&mut kick_tx, "Too many packets".into());
+                            drain = true;
+                            continue;
+                        }
+                        // ---- 버전 사슬 ---- 받은 그 버전 패킷 → 1.8 본문. 버림(None)은 건너뛰고, 형식이 틀리면 정품처럼 끊는다
+                        let p = match up.as_mut() {
+                            Some(t) => match t.up(&p) {
+                                Ok(Some(p)) => p,
+                                Ok(None) => continue,
+                                Err(e) => {
+                                    // 정품 ek.exceptionCaught → disconnect.genericReason("Internal Exception: " + e). 정품은 사유를 로컬에만 —
+                                    // 월식은 손님 화면에도 보이게 S40 으로 먼저 보낸다 (버그 #16: 사유 없는 10054 대신)
+                                    kick(&mut kick_tx, format!("Internal Exception: {e}"));
+                                    drain = true;
+                                    continue;
+                                }
+                            },
+                            None => p,
+                        };
+                        if itx.send(p).is_err() {
+                            // 서버가 Conn 을 버렸다 — 쓰기 채널을 놓아 쓰기 스레드가 정리하게 하고, 상대가 닫을 때까지 비운다
+                            drain = true;
+                            kick_tx = None;
+                        }
+                    }
+                    Err(e) => {
+                        match e.kind() {
+                            // 상대가 닫음·끊음 (ek.channelInactive → disconnect.endOfStream)
+                            io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted | io::ErrorKind::BrokenPipe => {
+                                set_reason(&reason, if e.kind() == io::ErrorKind::UnexpectedEof { "End of stream".to_string() } else { format!("Internal Exception: {e}") });
+                            }
+                            // 이미 닫는 중 (쓰기 스레드가 LINGER 뒤 닫음)
+                            _ if closed.load(Ordering::Relaxed) => {}
+                            // 형식 오류 (길이·압축) — 사유를 보내고 비우기
+                            io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput => {
+                                kick(&mut kick_tx, format!("Internal Exception: {e}"));
+                                drain = true;
+                                continue;
+                            }
+                            _ => set_reason(&reason, format!("Internal Exception: {e}")),
+                        }
+                        break;
+                    }
+                }
+            }
+            drop(kick_tx);
+            closed.store(true, Ordering::Relaxed);
+            read_done.store(true, Ordering::Release);
+        })?;
+    }
+    Ok(Conn { out: otx, inbox: irx, closed, stream: Some(s), threshold: thr, pending: Default::default(), queued, reason })
 }
 
 /// 받은 패킷 세기 — 창 하나 (창이 끝나면 새로 센다. 창 경계에 걸친 폭주는 최대 두 배까지 통과 — 그래도 상한 있음)
@@ -684,5 +873,139 @@ impl Rate {
         self.n += 1;
         self.bytes += len;
         self.n <= max_n && self.bytes <= max_bytes
+    }
+}
+
+#[cfg(test)]
+mod close_tests {
+    //! ---- lan16 ---- 버그 #16: 서버가 닫을 때 손님이 사유(S40)를 읽고 RST 가 아닌 FIN(EOF)으로 끝나는지 — 실제 TCP 소켓으로
+    use super::*;
+    use std::io::Read;
+    use std::net::TcpListener;
+
+    /// 손님 흉내: 매 ms 마다 C03(바닥 위) 프레임을 보내며(서버 받기 버퍼에 늘 읽을 것이 있게), `wait` 뒤부터 받은 것을 모두 읽는다.
+    /// (받은 바이트, 끝난 방식: Ok = EOF, Err = 오류 종류)
+    fn guest(mut g: TcpStream, send_for: Duration, wait: Duration) -> (Vec<u8>, Result<(), io::ErrorKind>) {
+        let mut w = g.try_clone().unwrap();
+        let sender = std::thread::spawn(move || {
+            let t = Instant::now();
+            while t.elapsed() < send_for {
+                // 압축 없음(-1) 프레임: 길이 2, 0x03 C03, on_ground 1
+                if w.write_all(&[2, 0x03, 1]).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+        std::thread::sleep(wait);
+        g.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        let end = loop {
+            match g.read(&mut buf) {
+                Ok(0) => break Ok(()),
+                Ok(n) => got.extend_from_slice(&buf[..n]),
+                Err(e) => break Err(e.kind()),
+            }
+        };
+        let _ = sender.join();
+        (got, end)
+    }
+
+    fn s40(reason: &str) -> Vec<u8> {
+        let mut o = Out::id(0x40);
+        o.string(&proto::chat_json(reason));
+        proto::frame(&o.0, -1)
+    }
+
+    fn pair() -> (TcpStream, TcpStream) {
+        let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let g = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let (s, _) = l.accept().unwrap();
+        (s, g)
+    }
+
+    fn play(s: TcpStream) -> Conn {
+        let rd = BufReader::new(s.try_clone().unwrap());
+        let ws = s.try_clone().unwrap();
+        start_play(s, rd, ws, None, -1, None, None, Limits::default()).unwrap()
+    }
+
+    #[test]
+    fn 킥은_s40_다음_fin_으로_끝난다_rst_아님() {
+        let (s, g) = pair();
+        let conn = play(s);
+        let h = std::thread::spawn(move || guest(g, Duration::from_millis(1500), Duration::from_millis(400)));
+        // 손님 패킷이 서버에 쌓이게 잠깐
+        std::thread::sleep(Duration::from_millis(100));
+        // run.rs 와 같은 순서: 킥 → 같은 틱에 leave (Conn 버림)
+        conn.kick("Timed out");
+        assert_eq!(conn.close_reason().as_deref(), Some("Timed out"));
+        drop(conn);
+        let (got, end) = h.join().unwrap();
+        let want = s40("Timed out");
+        assert!(got.ends_with(&want), "마지막 받은 것이 S40 사유여야 한다 (받은 끝 {:?})", &got[got.len().saturating_sub(want.len() + 4)..]);
+        assert_eq!(end, Ok(()), "S40 뒤는 EOF(FIN) — RST(ConnectionReset)면 Windows 손님은 사유 대신 10054 를 본다");
+    }
+
+    #[test]
+    fn 형식_오류_패킷도_사유를_보내고_닫는다() {
+        let (s, mut g) = pair();
+        let conn = play(s);
+        // 길이 VarInt 가 상한(2 MiB)을 넘는 프레임
+        g.write_all(&[0xFF, 0xFF, 0xFF, 0x7F]).unwrap();
+        let (got, end) = guest(g, Duration::from_millis(200), Duration::from_millis(300));
+        let r = conn.close_reason().unwrap_or_default();
+        assert!(r.starts_with("Internal Exception:") && r.contains("패킷 길이"), "사유 {r:?}");
+        assert!(got.windows(9).any(|w| w == b"Internal "), "손님이 사유를 받는다");
+        assert_eq!(end, Ok(()));
+        assert!(conn.is_closed());
+    }
+
+    #[test]
+    fn 손님이_먼저_닫으면_사유는_end_of_stream() {
+        let (s, g) = pair();
+        let conn = play(s);
+        drop(g);
+        let t = Instant::now();
+        while !conn.is_closed() && t.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(conn.is_closed());
+        assert_eq!(conn.close_reason().as_deref(), Some("End of stream"));
+    }
+
+    #[test]
+    fn 중계는_반쯤_닫기로_s40_을_손님까지_넘긴다() {
+        // 로컬 서버 흉내 ← 중계 ← 손님
+        let srv = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let relay = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let srv_addr = srv.local_addr().unwrap();
+        // Windows 처럼 듣는 소켓을 비차단으로 (accept 한 소켓이 물려받는 경우를 splice 가 되돌리는지)
+        relay.set_nonblocking(true).unwrap();
+        let relay_addr = relay.local_addr().unwrap();
+        let rt = std::thread::spawn(move || loop {
+            match relay.accept() {
+                Ok((a, _)) => {
+                    a.set_nonblocking(true).unwrap();
+                    let b = TcpStream::connect(srv_addr).unwrap();
+                    splice(a, b);
+                    break;
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        });
+        let g = TcpStream::connect(relay_addr).unwrap();
+        let (s, _) = srv.accept().unwrap();
+        rt.join().unwrap();
+        let conn = play(s);
+        let h = std::thread::spawn(move || guest(g, Duration::from_millis(1500), Duration::from_millis(400)));
+        std::thread::sleep(Duration::from_millis(150));
+        conn.kick("Kicked by an operator.");
+        drop(conn);
+        let (got, end) = h.join().unwrap();
+        let want = s40("Kicked by an operator.");
+        assert!(got.ends_with(&want), "중계를 거쳐도 S40 이 온다");
+        assert_eq!(end, Ok(()), "중계도 FIN 으로 (RST 아님)");
     }
 }

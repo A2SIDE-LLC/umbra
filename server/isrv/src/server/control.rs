@@ -15,6 +15,15 @@ impl Handle {
         if let Ok(mut g) = self.shared.lan.lock() {
             *g = Some((mode, cheats));
         }
+        // 1.16.5 IntegratedServer.publishServer: setAllowCheatsForAllPlayers 뒤 주인 setPermissionLevel + 모두에게 Commands.sendCommands
+        self.shared.lan_perm_dirty.store(true, Ordering::SeqCst);
+    }
+    /// ---- lanmods ---- LAN 공개 중 들어오는 사람에게 보낼 모드 정책 (`None` = 안 보냄 → 클라는 승인 모드만).
+    /// 서버 설정 `v6.policy` 가 있으면 그쪽이 이긴다 ([`crate::v6::join_policy`]). [`Handle::set_lan`] 보다 먼저 부를 것
+    pub fn set_lan_policy(&self, p: Option<crate::v6::Policy>) {
+        if let Ok(mut g) = self.shared.lan_policy.lock() {
+            *g = p;
+        }
     }
     /// 서버 콘솔 명령 (앞의 / 없이)
     pub fn command(&self, c: &str) {

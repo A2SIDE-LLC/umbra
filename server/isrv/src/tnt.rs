@@ -7,7 +7,6 @@
 //! - 불·불화살 점화: 불이 옆에 있으면 점화. 불화살은 화살 쪽에 연결이 없어 미확인.
 
 use crate::mob::explode;
-use crate::mob::rand::JRand;
 use crate::proto::Out;
 use crate::server::{angle, Server};
 use std::cell::RefCell;
@@ -23,6 +22,9 @@ pub struct Tnt {
     pub fuse: i32,
     pub on_ground: bool,
     pub removed: bool,
+    /// ---- engfix ---- vj.b tntPlacedBy (pr, vj.j() getTntPlacedBy): 점화한 산 것의 eid. 부싯돌·화염구 = 그 플레이어,
+    /// 폭발 연쇄 = 그 폭발의 adi.c() getExplosivePlacedBy, 레드스톤·불·디스펜서 = None (정품 null)
+    pub placer: Option<i32>,
     sent: (i32, i32, i32),
     sent_vel: bool,
 }
@@ -57,7 +59,7 @@ fn spawn_packet(t: &Tnt) -> Out {
     o
 }
 
-pub fn spawn(srv: &mut Server, x: f64, y: f64, z: f64, fuse: i32) {
+pub fn spawn(srv: &mut Server, x: f64, y: f64, z: f64, fuse: i32, placer: Option<i32>) {
     let eid = next_eid(srv);
     let a = srv.randf() as f64 * std::f64::consts::TAU;
     let t = Tnt {
@@ -71,11 +73,23 @@ pub fn spawn(srv: &mut Server, x: f64, y: f64, z: f64, fuse: i32) {
         fuse,
         on_ground: false,
         removed: false,
+        placer,
         sent: (i32::MIN, 0, 0),
         sent_vel: false,
     };
     srv.broadcast(spawn_packet(&t));
     TNTS.with(|v| v.borrow_mut().push(t));
+}
+
+/// ---- bug1165 ---- /summon tnt (정품 1.16.5 bcw PrimedTnt: EntityType.create(level) → 무작위 밀기 없음 · readAdditionalSaveData
+/// Fuse = getShort("Fuse") — 칸이 없으면 0 → 다음 틱에 터진다 (정품도 /summon tnt 는 바로 터짐). Motion 은 NBT 그대로
+pub fn summon(srv: &mut Server, x: f64, y: f64, z: f64, fuse: i32, v: (f64, f64, f64)) {
+    spawn(srv, x, y, z, fuse, None);
+    TNTS.with(|t| {
+        if let Some(t) = t.borrow_mut().last_mut() {
+            (t.vx, t.vy, t.vz) = v;
+        }
+    });
 }
 
 pub fn send_all_to(srv: &Server, i: usize) {
@@ -95,7 +109,7 @@ pub fn ignite(srv: &mut Server, x: i32, y: i32, z: i32) -> bool {
         return false;
     }
     crate::tick::set_block(srv, x, y, z, 0);
-    spawn(srv, x as f64 + 0.5, y as f64, z as f64 + 0.5, 80);
+    spawn(srv, x as f64 + 0.5, y as f64, z as f64 + 0.5, 80, None);
     // game.tnt.primed (ake.a)
     let mut o = Out::id(0x29);
     o.string("game.tnt.primed").i32((x * 8) as i32).i32((y * 8) as i32).i32((z * 8) as i32).f32(1.0).u8(63);
@@ -105,10 +119,50 @@ pub fn ignite(srv: &mut Server, x: i32, y: i32, z: i32) -> bool {
 
 /// ake.a(adm, cj, alz(explode), pr) explode: 불붙은 TNT + game.tnt.primed (블록은 이미 바뀌어 있다 — 불이 태운 경우)
 pub fn prime_at(srv: &mut Server, x: i32, y: i32, z: i32) {
-    spawn(srv, x as f64 + 0.5, y as f64, z as f64 + 0.5, 80);
+    spawn(srv, x as f64 + 0.5, y as f64, z as f64 + 0.5, 80, None);
     let mut o = Out::id(0x29);
     o.string("game.tnt.primed").i32((x * 8) as i32).i32((y * 8) as i32).i32((z * 8) as i32).f32(1.0).u8(63);
     srv.broadcast(o);
+}
+
+/// ---- engfix ---- ake.a(adm,cj,alz,wn,cq,…) onBlockActivated: 부싯돌(zy.d 259)·화염구(zy.bL 385)를 든 플레이어가 누르면
+/// ake.a(adm,cj,alz(explode=true),pr) 로 그 플레이어를 점화자로 불붙이고 블록을 지운다 (adm.g setBlockToAir).
+/// 부싯돌은 zx.a(1, wn) 내구 1, 화염구는 크리에이티브(wn.bA.d)가 아니면 하나 줄인다. 처리했으면 true (놓기·아이템 쓰기로 안 이어짐)
+pub fn activate(srv: &mut Server, i: usize, x: i32, y: i32, z: i32) -> bool {
+    let Some(id) = srv.players[i].inv.held_item().map(|h| h.id) else { return false };
+    if id != 259 && id != 385 {
+        return false;
+    }
+    let eid = srv.players[i].eid;
+    let pos = (x as f64 + 0.5, y as f64, z as f64 + 0.5);
+    spawn(srv, pos.0, pos.1, pos.2, 80, Some(eid));
+    // ake.a(…, pr): adm.a(pk 그 TNT, "game.tnt.primed", 1, 1) — 엔티티 자리
+    crate::mob::sound(srv, "game.tnt.primed", pos.0, pos.1, pos.2, 1.0, 1.0);
+    crate::tick::set_block(srv, x, y, z, 0);
+    if id == 259 {
+        crate::items::wear(srv, i);
+    } else if !srv.players[i].creative() {
+        let h = srv.players[i].inv.held;
+        if let Some(it) = &mut srv.players[i].inv.main[h] {
+            it.count -= 1;
+            if it.count <= 0 {
+                srv.players[i].inv.main[h] = None;
+            }
+        }
+        srv.send_slot(i, 36 + h as i16);
+    }
+    true
+}
+
+/// ---- engfix ---- 이 eid 가 불붙은 TNT 면 그 점화자 (vj.j() getTntPlacedBy) — TNT 가 아니면 None, 점화자 없으면 Some(None)
+pub fn placer_of(eid: i32) -> Option<Option<i32>> {
+    TNTS.with(|v| v.borrow().iter().find(|t| t.eid == eid).map(|t| t.placer))
+}
+
+/// 시험용: 불붙은 TNT 들의 (eid, 점화자)
+#[cfg(test)]
+pub fn placers() -> Vec<(i32, Option<i32>)> {
+    TNTS.with(|v| v.borrow().iter().map(|t| (t.eid, t.placer)).collect())
 }
 
 fn solid(srv: &Server, x: i32, y: i32, z: i32) -> bool {
@@ -142,7 +196,7 @@ pub fn tick(srv: &mut Server) {
         t.fuse -= 1;
         if t.fuse <= 0 {
             t.removed = true;
-            booms.push((t.eid, t.x, t.y + 0.98 / 16.0, t.z));
+            booms.push((t.eid, t.placer, t.x, t.y + 0.98 / 16.0, t.z));
             continue;
         }
         // vj.t_
@@ -182,31 +236,12 @@ pub fn tick(srv: &mut Server) {
             t.removed = true;
         }
     }
-    // 폭발 + 연쇄 TNT
-    for (eid, x, y, z) in booms {
-        // 연쇄: 폭발에 휩쓸리는 TNT 블록은 10..30틱 뒤 (ake.a(adm,cj,alz,adi))
-        let mut rng = JRand::new(srv.mobs.rng().next_long());
-        let blocks = explode::affected(&srv.world, &mut rng, x, y, z, 4.0);
-        let mut chain = Vec::new();
-        for &p in &blocks {
-            if srv.world.get(p.0, p.1, p.2) >> 4 == 46 {
-                chain.push(p);
-            }
-        }
-        // ---- mods v6 서버 ---- EXPLOSION PRE 를 듣는 모드가 있으면 그 모드가 남긴 칸 목록에 든 TNT 만 잇는다 (막았으면 없음)
-        let v6 = crate::v5::event::wants(srv, crate::v5::event::kind::EXPLOSION, crate::v5::event::PRE);
+    // 폭발 (연쇄 TNT 는 explode 의 블록 부수기가 ake.a(adm,cj,adi) 로 잇는다 — 점화자 = 이 TNT 의 점화자)
+    for (eid, placer, x, y, z) in booms {
         crate::v5::event::set_boom("PrimedTnt"); // ---- mods v6 서버 ----
-        let kept = explode::explode(srv, Some(eid), x, y, z, 4.0, true);
-        if v6 {
-            chain.retain(|p| kept.contains(p));
-        }
-        for (bx, by, bz) in chain {
-            if srv.world.get(bx, by, bz) >> 4 == 46 {
-                crate::tick::set_block(srv, bx, by, bz, 0);
-            }
-            let fuse = (srv.rand() % 20) as i32 + 10;
-            spawn(srv, bx as f64 + 0.5, by as f64, bz as f64 + 0.5, fuse);
-        }
+        // ---- engfix ---- vj.l → adm.a(this, …) : exploder = 이 TNT, adi.c() = vj.j() 점화자. 점화자가 없거나 사라졌으면 None
+        let owner = placer.filter(|&p| srv.players.iter().any(|q| q.eid == p) || srv.mobs.list.iter().any(|m| m.eid == p && !m.removed));
+        explode::explode_owned(srv, Some(eid), owner, x, y, z, 4.0, true);
     }
     // 보내기
     for t in list.iter_mut() {

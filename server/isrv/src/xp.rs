@@ -25,6 +25,8 @@ pub struct Orb {
     target: Option<i32>,
     on_ground: bool,
     sent: (i32, i32, i32),
+    /// ---- eng4 ---- pp.d xpOrbHealth (새 구슬 5, NBT `Health` & 255). pp.a(ow, float) 가 깎고 0 이하면 setDead
+    pub health: i32,
 }
 
 #[derive(Default)]
@@ -42,6 +44,88 @@ thread_local! {
 /// reach.rs (lm.a(in) 의 pp 거르기): 그 eid 의 구슬 자리
 pub fn orb_pos(eid: i32) -> Option<(f64, f64, f64)> {
     ST.with(|st| st.borrow().orbs.iter().find(|o| o.eid == eid).map(|o| (o.x, o.y, o.z)))
+}
+
+/// ---- eng4 ---- 구슬 체력 (시험·모드용). 없는 구슬 None
+pub fn health_of(eid: i32) -> Option<i32> {
+    ST.with(|st| st.borrow().orbs.iter().find(|o| o.eid == eid).map(|o| o.health))
+}
+
+/// ---- eng4 ---- pp.a(ow, float) attackEntityFrom: (pk.b(ow) 무적 — 구슬은 Invulnerable 칸을 안 들고 있어 늘 아님) pk.ac() 뒤
+/// d = (int)(d − 피해), 0 이하면 pk.J() setDead (+ S13). 정품은 늘 false 를 돌려준다. 없는 구슬 false
+pub fn hurt(srv: &Server, eid: i32, amount: f32) -> bool {
+    let dead = ST.with(|st| {
+        let mut st = st.borrow_mut();
+        let i = st.orbs.iter().position(|o| o.eid == eid)?;
+        let o = &mut st.orbs[i];
+        o.health = (o.health as f32 - amount) as i32;
+        if o.health <= 0 {
+            st.orbs.remove(i);
+            return Some(true);
+        }
+        Some(false)
+    });
+    if dead == Some(true) {
+        let mut d = Out::id(0x13);
+        d.varint(1).varint(eid);
+        srv.broadcast(d);
+    }
+    dead.is_some()
+}
+
+/// ---- eng4 ---- 구슬 지우기 (pk.J setDead + S13, 모드 `mc_srv_data.remove`). 없는 구슬 false
+pub fn remove(srv: &Server, eid: i32) -> bool {
+    let had = ST.with(|st| {
+        let mut st = st.borrow_mut();
+        let n = st.orbs.len();
+        st.orbs.retain(|o| o.eid != eid);
+        st.orbs.len() != n
+    });
+    if had {
+        let mut d = Out::id(0x13);
+        d.varint(1).varint(eid);
+        srv.broadcast(d);
+    }
+    had
+}
+
+/// ---- eng4 ---- 폭발이 보는 구슬 (eid, 자리) — adi.a doExplosionA 의 엔티티 목록 몫 (몸 0.5×0.5, 눈 0.425)
+pub fn orbs_for_explosion() -> Vec<(i32, (f64, f64, f64))> {
+    ST.with(|st| st.borrow().orbs.iter().map(|o| (o.eid, (o.x, o.y, o.z))).collect())
+}
+
+/// ---- eng4 ---- 폭발 밀기 (adi.a 의 motion += d5·d11 — 구슬은 pr 이 아니라 acr.a 가 d10 그대로)
+pub fn push(eid: i32, d: (f64, f64, f64)) {
+    ST.with(|st| {
+        if let Some(o) = st.borrow_mut().orbs.iter_mut().find(|o| o.eid == eid) {
+            o.vx += d.0;
+            o.vy += d.1;
+            o.vz += d.2;
+        }
+    });
+}
+
+/// ---- engfix ---- 모드 srvdata 용: 구슬 (eid, 자리, 속도, 땅) 목록
+pub fn orbs_brief() -> Vec<(i32, (f64, f64, f64), (f64, f64, f64), bool)> {
+    ST.with(|st| st.borrow().orbs.iter().map(|o| (o.eid, (o.x, o.y, o.z), (o.vx, o.vy, o.vz), o.on_ground)).collect())
+}
+
+/// ---- engfix ---- pp 의 motion 을 바꾼다 (모드 set_motion) + S12 (정품 velocityChanged → 트래커 S12). 없는 구슬 false
+pub fn set_motion(srv: &Server, eid: i32, v: (f64, f64, f64)) -> bool {
+    let ok = ST.with(|st| match st.borrow_mut().orbs.iter_mut().find(|o| o.eid == eid) {
+        Some(o) => {
+            (o.vx, o.vy, o.vz) = v;
+            true
+        }
+        None => false,
+    });
+    if ok {
+        let c = |x: f64| (x.clamp(-3.9, 3.9) * 8000.0) as i16;
+        let mut o = Out::id(0x12);
+        o.varint(eid).i16(c(v.0)).i16(c(v.1)).i16(c(v.2));
+        srv.broadcast(o);
+    }
+    ok
 }
 
 pub fn orb_count() -> usize {
@@ -75,10 +159,36 @@ pub fn spawn_orb(srv: &mut Server, x: f64, y: f64, z: f64, value: i32) {
     let o = ST.with(|s| {
         let mut s = s.borrow_mut();
         s.next += 1;
-        Orb { eid: s.next, x, y, z, vx, vy, vz, value, color: 0, age: 0, delay: 0, last_target: 0, target: None, on_ground: false, sent: (0, 0, 0) }
+        Orb { eid: s.next, x, y, z, vx, vy, vz, value, color: 0, age: 0, delay: 0, last_target: 0, target: None, on_ground: false, sent: (0, 0, 0), health: 5 }
     });
     srv.broadcast(spawn_packet(&o));
     ST.with(|s| s.borrow_mut().orbs.push(o));
+}
+
+/// ---- eng3 ---- NBT 로 구슬 하나 (/summon XPOrb — 정품 bm → pm.a(dn) = pp(adm) + pk.f(dn)): Pos·Motion(|v|>10 → 0, 없으면 0),
+/// pp.a(dn) 의 Age·Value·Health (---- eng4 ---- Health & 255). 그 eid
+pub fn load_tag(srv: &mut Server, t: &crate::nbt::Compound) -> Option<i32> {
+    let f = |k: &str| t.list(k).iter().map(|v| v.float().unwrap_or(0.0)).collect::<Vec<f64>>();
+    let pos = f("Pos");
+    if pos.len() != 3 {
+        return None;
+    }
+    let mot = f("Motion");
+    let c = |i: usize| mot.get(i).copied().filter(|v| v.abs() <= 10.0).unwrap_or(0.0);
+    let (vx, vy, vz) = (c(0), c(1), c(2));
+    let value = t.int("Value") as i16 as i32;
+    let age = t.int("Age") as i16 as i32;
+    // ---- eng4 ---- pp.a(dn): this.d = dn.e("Health") & 255 (짧은 정수, 없으면 0 — 정품 그대로 0 이 된다)
+    let health = (t.int("Health") as i16 as i32) & 255;
+    let o = ST.with(|s| {
+        let mut s = s.borrow_mut();
+        s.next += 1;
+        Orb { eid: s.next, x: pos[0], y: pos[1], z: pos[2], vx, vy, vz, value, color: 0, age, delay: 0, last_target: 0, target: None, on_ground: false, sent: (0, 0, 0), health }
+    });
+    let eid = o.eid;
+    srv.broadcast(spawn_packet(&o));
+    ST.with(|s| s.borrow_mut().orbs.push(o));
+    Some(eid)
 }
 
 /// 경험치를 구슬로 나눠 뿌림 (afh.b dropXpOnBlockBreak / 몹 죽음 / 화로 결과 꺼내기). 몹 레인이 부르는 함수
@@ -94,8 +204,59 @@ pub fn spawn_xp_at(srv: &mut Server, x: f64, y: f64, z: f64, mut amount: i32) {
     }
 }
 
+/// ---- fix12s-core ---- 1.12 vm.d(aed) 의 수선: alm.b(alo.C 수선, 플레이어) = 주손·보조손·발·다리·가슴·머리(vl.values() 순) 중
+/// 수선 레벨 > 0 인 것들에서 무작위 하나(엔티티 Random — 여기는 서버 난수, 미확인). 손상됐으면 min(값×2, 손상) 고치고 값 −= 고친 양/2.
+/// 남은 구슬 값을 돌려준다
+pub fn mending(srv: &mut Server, i: usize, value: i32) -> i32 {
+    use crate::enchant::{level, MENDING};
+    let p = &srv.players[i];
+    let held = p.inv.held;
+    // (어느 칸: 0 = 주손 칸, 1 = 보조손, 2.. = 갑옷 0..3)
+    let mut cands: Vec<usize> = Vec::new();
+    if level(p.inv.main.get(held).and_then(|x| x.as_ref()), MENDING) > 0 {
+        cands.push(0);
+    }
+    if level(p.inv.offhand.as_ref(), MENDING) > 0 {
+        cands.push(1);
+    }
+    for k in 0..4 {
+        if level(p.inv.armor[k].as_ref(), MENDING) > 0 {
+            cands.push(2 + k);
+        }
+    }
+    if cands.is_empty() {
+        return value;
+    }
+    let pick = cands[(srv.rand() % cands.len() as u64) as usize];
+    let p = &mut srv.players[i];
+    let slot = match pick {
+        0 => p.inv.main.get_mut(held).and_then(|x| x.as_mut()),
+        1 => p.inv.offhand.as_mut(),
+        k => p.inv.armor[k - 2].as_mut(),
+    };
+    let Some(it) = slot else { return value };
+    // aip.h() isItemDamaged: 내구도 있는 아이템이고 손상 > 0
+    if it.damage <= 0 || crate::block::item(it.id as i32).is_none_or(|r| r.max_damage <= 0) {
+        return value;
+    }
+    let fix = (value * 2).min(it.damage as i32);
+    it.damage -= fix as i16;
+    srv.send_inventory(i);
+    value - fix / 2
+}
+
 /// wn.ck() xpBarCap
 pub fn bar_cap(level: i32) -> i32 {
+    // ---- fix12s-core ---- 1.7.10 yz.bZ() (audit712 #9): 15 레벨 아래는 늘 17, 15~29 는 17 + 3(L−15), 30 부터 62 + 7(L−30)
+    if crate::ver::current() == crate::ver::SrvVer::V1_7_10 {
+        return if level >= 30 {
+            62 + (level - 30) * 7
+        } else if level >= 15 {
+            17 + (level - 15) * 3
+        } else {
+            17
+        };
+    }
     if level >= 30 {
         112 + (level - 30) * 9
     } else if level >= 15 {
@@ -308,11 +469,18 @@ pub fn tick(srv: &mut Server) {
                     let mut c = Out::id(0x0D);
                     c.varint(o.eid).varint(eid);
                     pkts.push(c);
-                    let pitch = 0.5 * ((srv.randf() - srv.randf()) * 0.7 + 1.8);
-                    let mut s = Out::id(0x29);
-                    s.string("random.orb").i32((o.x * 8.0) as i32).i32((o.y * 8.0) as i32).i32((o.z * 8.0) as i32).f32(0.1).u8((pitch * 63.0).clamp(0.0, 255.0) as u8);
-                    pkts.push(s);
-                    add_xp(srv, i, o.value);
+                    // ---- blk1165 ---- 1.16.5 aqg ExperienceOrb.playerTouch 는 소리를 안 보낸다 (클라 dwu.a(rr) 가 줍기 패킷으로 냄 — 정품 서버 기록 대조)
+                    if !crate::flat::on() {
+                        let pitch = 0.5 * ((srv.randf() - srv.randf()) * 0.7 + 1.8);
+                        let mut s = Out::id(0x29);
+                        s.string("random.orb").i32((o.x * 8.0) as i32).i32((o.y * 8.0) as i32).i32((o.z * 8.0) as i32).f32(0.1).u8((pitch * 63.0).clamp(0.0, 255.0) as u8);
+                        pkts.push(s);
+                    }
+                    // ---- fix12s-core ---- 1.12 vm.d(aed): 수선(70) 붙은 손상된 장비 하나(alm.b — 무작위)를 구슬 값 × 2 만큼 고치고 남은 값만 경험치로
+                    let left = if crate::ver::current().v19() { mending(srv, i, o.value) } else { o.value };
+                    if left > 0 {
+                        add_xp(srv, i, left);
+                    }
                     gone.push(o.eid);
                     continue;
                 }
@@ -359,6 +527,16 @@ mod tests {
         assert_eq!(split(2), 1);
         assert_eq!(split(3000), 2477);
         assert_eq!((bar_cap(0), bar_cap(15), bar_cap(30)), (7, 37, 112));
+    }
+
+    #[test]
+    fn bar_cap_1710_curve() {
+        // 1.7.10 yz.bZ(): 17 / 17+3(L−15) / 62+7(L−30) — 1.12 는 1.8 과 같음
+        crate::ver::set_current(crate::ver::SrvVer::V1_7_10);
+        assert_eq!((bar_cap(0), bar_cap(14), bar_cap(15), bar_cap(29), bar_cap(30), bar_cap(31)), (17, 17, 17, 59, 62, 69));
+        crate::ver::set_current(crate::ver::SrvVer::V1_12_2);
+        assert_eq!((bar_cap(0), bar_cap(15), bar_cap(30)), (7, 37, 112));
+        crate::ver::set_current(crate::ver::SrvVer::V1_8_9);
     }
 }
 

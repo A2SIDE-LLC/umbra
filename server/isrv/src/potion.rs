@@ -38,7 +38,7 @@ pub struct Tables {
 pub fn tables() -> &'static Tables {
     static T: OnceLock<Tables> = OnceLock::new();
     T.get_or_init(|| {
-        let v: &Value = &crate::enchant::tables().json;
+        let v: &Value = &crate::enchant::tables189().json;
         let order: Vec<String> = v["ingredient_order"].as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_string()).collect();
         let ingredients = v["ingredients"]
             .as_array()
@@ -94,16 +94,18 @@ pub fn is_splash(meta: i32) -> bool {
     meta & 16384 != 0
 }
 
-fn from_nbt(c: &Compound) -> Option<Effect> {
+pub(crate) fn from_nbt(c: &Compound) -> Option<Effect> {
     let id = c.int("Id") as i32 & 255;
-    if !(1..=23).contains(&id) {
+    // ---- s1122 ---- 1.9 이후 서버는 uz 24..=27 (발광·공중부양·행운·불운), 1.16.5 는 apw 28..=32 (느린 낙하·전달체·돌고래·나쁜 징조·마을의 영웅) 도 — 1.8.9 서버는 그대로 1..=23
+    let max = if crate::flat::on() { 32 } else if crate::ver::current().v19() { 27 } else { 23 };
+    if !(1..=max).contains(&id) {
         return None;
     }
     let particles = !c.has("ShowParticles") || c.int("ShowParticles") != 0;
     Some(Effect { id, amp: c.int("Amplifier") as i8 as i32, dur: c.int("Duration") as i32, ambient: c.int("Ambient") != 0, particles })
 }
 
-fn to_nbt(e: &Effect) -> Tag {
+pub(crate) fn to_nbt(e: &Effect) -> Tag {
     Tag::Compound(Compound(vec![
         ("Id".into(), Tag::Byte(e.id as i8)),
         ("Amplifier".into(), Tag::Byte(e.amp as i8)),
@@ -143,6 +145,12 @@ fn store(srv: &mut Server, i: usize) {
     } else {
         p.extra.set("ActiveEffects", Tag::List(10, list));
     }
+}
+
+/// ---- isrv12c ---- 시험용: eid 에 효과를 바로 넣는다
+#[cfg(test)]
+pub fn test_set(eid: i32, id: i32, amp: i32) {
+    FX.with(|m| m.borrow_mut().entry(eid).or_default().insert(id, Effect { id, amp, dur: 100, ambient: false, particles: true }));
 }
 
 /// 몹 레인·명령이 쓰는 조회: 그 효과 세기 (없으면 None)
@@ -211,12 +219,14 @@ pub fn add(srv: &mut Server, i: usize, e: Effect) {
     store(srv, i);
 }
 
-/// pe.b(pr, qf, int) applyAttributesModifiersToEntity 중 속성 말고 몸에 닿는 것: pa(흡수 22) 는 bN() + 4×(L+1).
-/// 미확인: pc 체력 신장(21)의 최대 체력 수정자는 서버 최대 체력이 20 고정이라 아직 없음
+/// pe.b(pr, qf, int) applyAttributesModifiersToEntity: 신속·구속(1·2), 체력 신장(21), 흡수(22)
 fn attr_apply(srv: &mut Server, i: usize, id: i32, amp: i32) {
     // pe.b: 신속(1)·구속(2) movementSpeed 수정자 빼고 넣기 → qh.f dirty (값은 attr_sync 가 물약 표에서 만든다)
     if id == 1 || id == 2 {
         crate::attr_sync::mark(srv, i, crate::attr_sync::MOVE_SPEED);
+    }
+    if id == 21 {
+        crate::attr_sync::mark(srv, i, crate::attr_sync::MAX_HEALTH);
     }
     if id == 22 {
         let p = &mut srv.players[i];
@@ -225,11 +235,19 @@ fn attr_apply(srv: &mut Server, i: usize, id: i32, amp: i32) {
     }
 }
 
-/// pe.a(pr, qf, int) removeAttributesModifiersFromEntity: pa(흡수 22) 는 bN() − 4×(L+1) (0 아래면 0)
+/// pe.a(pr, qf, int) removeAttributesModifiersFromEntity: 신속·구속(1·2), 체력 신장(21), 흡수(22)
 fn attr_remove(srv: &mut Server, i: usize, id: i32, amp: i32) {
     // pe.a: movementSpeed 수정자 빼기 → qh.c → f() dirty
     if id == 1 || id == 2 {
         crate::attr_sync::mark(srv, i, crate::attr_sync::MOVE_SPEED);
+    }
+    if id == 21 {
+        crate::attr_sync::mark(srv, i, crate::attr_sync::MAX_HEALTH);
+        let max_hp = srv.players[i].max_health();
+        if srv.players[i].health > max_hp {
+            srv.players[i].health = max_hp;
+            srv.send_health(i);
+        }
     }
     if id == 22 {
         let p = &mut srv.players[i];
@@ -277,6 +295,7 @@ fn ready(id: i32, dur: i32, amp: i32) -> bool {
         19 => every(25),
         20 => every(40),
         17 => true,
+        31 => crate::flat::on(),
         6 | 7 | 23 => dur >= 1,
         _ => false,
     }
@@ -285,7 +304,7 @@ fn ready(id: i32, dur: i32, amp: i32) -> bool {
 fn heal(srv: &mut Server, i: usize, n: f32) {
     let p = &mut srv.players[i];
     if p.health > 0.0 {
-        p.health = (p.health + n).min(20.0);
+        p.health = (p.health + n).min(p.max_health());
         srv.send_health(i);
     }
 }
@@ -295,6 +314,8 @@ fn perform(srv: &mut Server, i: usize, id: i32, amp: i32) {
     let name = srv.players[i].name.clone();
     let magic = format!("{{\"translate\":\"death.attack.magic\",\"with\":[\"{name}\"]}}");
     match id {
+        // ---- raid1165 ---- apw.E 나쁜 징조 (1.16.5 서버만)
+        31 => crate::mob::raid::bad_omen_tick(srv, i),
         10 => {
             if srv.players[i].health < 20.0 {
                 heal(srv, i, 1.0);

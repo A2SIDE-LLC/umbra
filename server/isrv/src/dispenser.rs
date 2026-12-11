@@ -166,7 +166,7 @@ fn dispense_pos(x: i32, y: i32, z: i32, f: u8) -> (f64, f64, f64) {
 
 /// vj(adm, x + 0.5, y, z + 0.5, null) + "game.tnt.primed" 1.0 1.0 (엔티티 자리) — 블록 확인 없이 그 칸에
 fn spawn_tnt(srv: &mut Server, x: i32, y: i32, z: i32) {
-    crate::tnt::spawn(srv, x as f64 + 0.5, y as f64, z as f64 + 0.5, 80);
+    crate::tnt::spawn(srv, x as f64 + 0.5, y as f64, z as f64 + 0.5, 80, None);
     crate::mob::sound(srv, "game.tnt.primed", x as f64 + 0.5, y as f64, z as f64 + 0.5, 1.0, 1.0);
 }
 
@@ -183,9 +183,10 @@ fn dispense_behavior(srv: &mut Server, x: i32, y: i32, z: i32, f: u8, slot: usiz
     let shot = (dx as f64, (dy as f32 + 0.1f32) as f64, dz as f64);
     match item.id {
         // zy.g 화살 (wq, pickup 1)
-        262 => {
+        // ---- fix12s-mob ---- 1.12 분광(439)·묻은 화살(440)도 (ok 등록 air.i·air.j)
+        262 | 439 | 440 if item.id == 262 || crate::ver::current().v19() => {
             let (sx, sy, sz) = dispense_pos(x, y, z, f);
-            crate::bow::dispense_arrow(srv, sx, sy, sz, shot.0, shot.1, shot.2);
+            crate::bow::dispense_arrow_item(srv, sx, sy, sz, shot.0, shot.1, shot.2, item);
             (one_less(item), 1002)
         }
         // zy.aP 달걀 (wz) · zy.aD 눈덩이 (wx)
@@ -226,6 +227,14 @@ fn dispense_behavior(srv: &mut Server, x: i32, y: i32, z: i32, f: u8, slot: usiz
             }
             (one_less(item), 1000)
         }
+        // ---- bug1165 ---- 1.16.5 새 몹 알 (bou 의 DispenseItemBehavior — EntityType.spawn(…, 앞 칸, DISPENSER)): 같은 자리에 소환
+        id if crate::spawn_egg::ext_egg(id).is_some() => {
+            let (px, py, pz) = (x as f64 + 0.5 + dx as f64, y as f64 + 0.2f32 as f64, z as f64 + 0.5 + dz as f64);
+            let k = crate::spawn_egg::ext_egg(id).unwrap();
+            let eid = crate::mob::summon(srv, k, px, py, pz);
+            crate::spawn_egg::name_mob(srv, eid, item);
+            (one_less(item), 1000)
+        }
         // zy.cb 폭죽 (wt): (가운데 x + 앞 x, 블록 y + 0.2, 가운데 z + 앞 z), 사건 1002
         401 => {
             let at = (x as f64 + 0.5 + dx as f64, y as f64 + 0.2f32 as f64, z as f64 + 0.5 + dz as f64);
@@ -245,7 +254,8 @@ fn dispense_behavior(srv: &mut Server, x: i32, y: i32, z: i32, f: u8, slot: usiz
             (one_less(item), 1009)
         }
         // zy.aE 보트 (ux): 가운데 + 앞면 × 1.125. 앞 칸이 물이면 +1, 공기이고 그 아래가 물이면 +0, 아니면 떨굼
-        333 => {
+        333 | 444..=448 if crate::boat::item_kind(item.id).is_some() => {
+            let kind = crate::boat::item_kind(item.id).unwrap_or(0);
             let k = 1.125f32 as f64;
             let (bx, by, bz) = (x as f64 + 0.5 + dx as f64 * k, y as f64 + 0.5 + dy as f64 * k, z as f64 + 0.5 + dz as f64 * k);
             let here = srv.world.get(tx, ty, tz);
@@ -256,7 +266,7 @@ fn dispense_behavior(srv: &mut Server, x: i32, y: i32, z: i32, f: u8, slot: usiz
             } else {
                 return default(srv);
             };
-            crate::boat::spawn_at(srv, bx, by + off, bz);
+            crate::boat::spawn_kind(srv, bx, by + off, bz, kind);
             (one_less(item), 1000)
         }
         // zy.ax/ay 물·용암 양동이: yv.a(adm, cj) tryPlaceContainedLiquid 되면 빈 양동이(수량 1), 아니면 떨굼

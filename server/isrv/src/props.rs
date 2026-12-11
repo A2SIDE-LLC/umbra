@@ -152,6 +152,11 @@ impl Props {
         }
     }
 
+    /// ---- isdpack ---- 1.13+ function-permission-level (DedicatedServerProperties functionPermissionLevel, 기본 2) — 함수 줄을 읽을 권한 (vw.g)
+    pub fn function_permission_level(&self) -> i32 {
+        self.raw.get("function-permission-level").and_then(|v| v.trim().parse::<i32>().ok()).unwrap_or(2)
+    }
+
     /// 파일 읽기 (kl 생성자: 없으면 kl.a() generateNewProperties). 정품처럼 빠진 키는 기본값으로 채워 다시 쓴다
     pub fn load(path: impl Into<PathBuf>) -> std::io::Result<Props> {
         let path = path.into();
@@ -309,6 +314,9 @@ fn defaults() -> Vec<(&'static str, String)> {
         ("max-world-size", "29999984".into()),
         ("network-compression-threshold", "256".into()),
         ("max-tick-time", "60000".into()),
+        // ---- lanmods ---- 月蝕 키: 접속자 모드 정책 (v6::Policy::from_props). `none` = 안 보냄 = 클라는 승인 모드만 (예전 그대로).
+        // 기본으로 적어 두는 까닭: 서버 주인이 이 설정이 있다는 걸 파일에서 보게 (`allow-all` 로 바꾸면 모든 모드 허용, gameplay 는 뺌)
+        ("v6.policy", "none".into()),
     ]
 }
 
@@ -401,6 +409,8 @@ mod tests {
         let t = std::fs::read_to_string(&f).unwrap();
         assert!(t.starts_with("# mine\npvp=false\n"), "{t}");
         assert!(t.contains("spawn-protection=16\n") && t.contains("max-tick-time=60000\n"));
+        assert!(t.contains("v6.policy=none\n"), "lanmods: 모드 정책 자리가 파일에 보여야 한다 {t}");
+        assert_eq!(crate::v6::Policy::from_props(&p).unwrap(), None, "기본 none = 정책 안 보냄 (예전 그대로)");
         p.set("white-list", "true");
         let back = Props::load(&f).unwrap();
         assert_eq!(back.white_list, Some(true));

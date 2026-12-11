@@ -28,6 +28,8 @@ pub mod settings;
 pub mod structure;
 pub mod surface;
 pub mod vanilla;
+/// 1.16.5 세계 생성 (레인 wg1165 — isrv 1.16.5 모드 전용)
+pub mod v116;
 
 pub use memworld::MemWorld;
 pub use settings::Settings;
@@ -151,6 +153,11 @@ impl Generator {
     /// 1.8 BiomeDecorator(ady 장식기)의 화강암·섬록암·안산암 광맥 단계(1.7.10 aez.a 에는 그 호출이 없다 → 개수 0 이면 난수도 안 씀)와
     /// 바다 유적(1.8 StructureOceanMonument — 1.7 에 없음). 나머지 지형 설정 기본값은 1.7 상수와 같다.
     pub fn new_ver(seed: i64, kind: WorldType, legacy17: bool) -> Self {
+        Self::new_ver2(seed, kind, legacy17, false)
+    }
+
+    /// ---- fix12s-struct ---- `v112` = 1.12.2 세계: 사원 목록에 이글루(얼음 평원·차가운 타이가), 삼림 대저택, 사막·늪 화석
+    pub fn new_ver2(seed: i64, kind: WorldType, legacy17: bool, v112: bool) -> Self {
         let mut settings = match &kind {
             WorldType::Customized(s) => Settings::from_json(s),
             _ => Settings::default(),
@@ -176,6 +183,7 @@ impl Generator {
                 settings.lapis.size = 6;
             }
         }
+        settings.v112 = v112;
         let inner = match &kind {
             WorldType::Flat(s) => Inner::Flat(Box::new(flat::Flat::new(seed, s))),
             _ => {
@@ -204,7 +212,17 @@ impl Generator {
                 Some(overworld::Biomes { gen_layer: g, index: i })
             }
         };
-        let structures = std::sync::Arc::new(SharedStructures { s: std::sync::Mutex::new(structure::Structures::new(seed, &settings, sbiomes)), pending: Default::default() });
+        let mut st = structure::Structures::new(seed, &settings, sbiomes);
+        // ---- fix12s-struct ---- 1.12 삼림 대저택: 시작점이 그 청크 지형(setBlocksInChunk)을 따로 만든다 — 같은 시드로 지형 생성기 하나 더
+        if st.use_mansions && !matches!(kind, WorldType::Flat(_)) {
+            let (bs, rs, fixed) = match &kind {
+                WorldType::Customized(_) => (settings.biome_size, settings.river_size, settings.fixed_biome),
+                _ => (4, 4, -1),
+            };
+            let (g, i) = layer::build(seed, &kind, bs, rs, fixed);
+            st.set_terrain(overworld::Overworld::new(seed, settings.clone(), kind == WorldType::Amplified, overworld::Biomes { gen_layer: g, index: i }));
+        }
+        let structures = std::sync::Arc::new(SharedStructures { s: std::sync::Mutex::new(st), pending: Default::default() });
         Generator { seed, kind, inner, map_features: true, structures, legacy17 }
     }
 
@@ -219,6 +237,12 @@ impl Generator {
     pub fn end(seed: i64) -> Self {
         let mut g = Generator::new_flatless(seed);
         g.inner = Inner::End(Box::new(end::End::new(seed)));
+        g
+    }
+    /// ---- fix12s-content ---- 1.12.2 엔드 (azf ChunkGeneratorEnd — 바깥 섬·코러스·끝 관문·1.9 기둥)
+    pub fn end_v112(seed: i64) -> Self {
+        let mut g = Generator::new_flatless(seed);
+        g.inner = Inner::End(Box::new(end::End::new_v112(seed)));
         g
     }
     fn new_flatless(seed: i64) -> Self {
@@ -242,6 +266,12 @@ impl Generator {
     /// 다른 Generator 와 구조물 시작점 맵을 나눠 쓴다 (정품은 생성기 하나 — 지형용/장식용으로 나눈 쪽이 부른다)
     pub fn share_structures(&mut self, other: &Generator) {
         self.structures = other.structures.clone();
+        // ---- fix12s-struct ---- 엔드 도시 시작점 맵
+        if let (Inner::End(a), Inner::End(b)) = (&mut self.inner, &other.inner) {
+            if b.cities.is_some() {
+                a.cities = b.cities.clone();
+            }
+        }
         if let (Inner::Nether(a), Inner::Nether(b)) = (&mut self.inner, &other.inner) {
             if let (Some(fa), Some(fb)) = (&mut a.fortress, &b.fortress) {
                 fa.share(fb);
@@ -268,6 +298,12 @@ impl Generator {
 
     /// aoa.a(amy,int,int) recreateStructures — 저장된 청크를 읽었을 때 둘레 시작점 등록 (지형은 안 만듦)
     pub fn recreate_structures(&mut self, cx: i32, cz: i32) {
+        if let Inner::End(e) = &mut self.inner {
+            if self.map_features {
+                e.register_cities(cx, cz);
+            }
+            return;
+        }
         if let Inner::Nether(n) = &mut self.inner {
             if let Some(f) = &mut n.fortress {
                 f.provide(cx, cz);
@@ -288,6 +324,7 @@ impl Generator {
         for (x, z) in pend {
             g.provide(x, z);
         }
+        g.mansions.last_new = None;
         Some(g)
     }
 
@@ -301,10 +338,27 @@ impl Generator {
         };
         let mut c = Chunk { blocks: p.data, biomes, heightmap: [0; 256] };
         c.recompute_heightmap();
+        let mut mansion_new = None;
+        // ---- fix12s-struct ---- azf.a provideChunk: 지형 뒤 엔드 도시 generate (시작점 등록)
+        if self.map_features {
+            if let Inner::End(e) = &mut self.inner {
+                e.register_cities(cx, cz);
+            }
+        }
         if self.map_features && matches!(self.inner, Inner::Overworld(_)) {
             match self.lock_structures() {
-                Some(mut g) => g.provide(cx, cz),
+                Some(mut g) => {
+                    g.provide(cx, cz);
+                    mansion_new = g.mansions.last_new.take();
+                }
                 None => self.structures.pending.lock().unwrap().push((cx, cz)),
+            }
+        }
+        // ---- fix12s-struct ---- 정품 1.12 aze.a(int,int): 청크 바이옴 바이트는 마지막에 this.D 에서 — 그 사이 대저택 시작점이
+        // setBlocksInChunk 로 this.D 를 그 청크의 생성 레이어 10×10 으로 덮어쓰므로 앞 100 칸이 바뀐다 (정품 그대로 옮김)
+        if let (Some((mx, mz)), Inner::Overworld(o)) = (mansion_new, &mut self.inner) {
+            for (k, b) in o.biomes.for_generation(mx * 4 - 2, mz * 4 - 2, 10, 10).iter().enumerate() {
+                c.biomes[k] = b.id as u8;
             }
         }
         c
@@ -329,6 +383,34 @@ impl Generator {
             g.provide(px, pz);
         }
         g.closest_stronghold(x, y, z)
+    }
+
+    /// ---- iscmd ---- 1.12.2 /locate: 겉세계 aym.a(amu,String,et,boolean) — Village·Temple·Monument·Mineshaft (Stronghold 는 closest_stronghold),
+    /// 네더 ayt.a — Fortress. 구조물 꺼짐·다른 차원·모르는 이름이면 None (정품 commands.locate.failure)
+    pub fn locate12(&self, name: &str, x: i32, z: i32) -> Option<(i32, i32, i32)> {
+        if !self.map_features {
+            return None;
+        }
+        match (&self.inner, name) {
+            // ---- fix12s-struct ---- 엔드 azf.a(…"EndCity"…) — &mut 가 필요해 locate12_mut 로
+            (Inner::End(_), "EndCity") => None,
+            (Inner::Nether(_), "Fortress") => structure::spiral1000(x, z, |i, j| structure::fortress_at12(self.seed, i, j)),
+            (Inner::Overworld(_), "Mineshaft") => self.structures.s.lock().ok()?.locate_mineshaft12(x, z),
+            (Inner::Overworld(_), "Village" | "Temple" | "Monument") => self.structures.s.lock().ok()?.locate12(name, x, z),
+            _ => None,
+        }
+    }
+
+    /// ---- fix12s-struct ---- /locate 중 생성기 상태를 쓰는 것 (EndCity: 지형 계산 버퍼)
+    pub fn locate12_mut(&mut self, name: &str, x: i32, z: i32) -> Option<(i32, i32, i32)> {
+        if !self.map_features {
+            return None;
+        }
+        match (&mut self.inner, name) {
+            (Inner::End(e), "EndCity") => e.locate_city(x, z),
+            (Inner::Overworld(_), "Mansion") => self.structures.s.lock().ok()?.locate_mansion(x, z),
+            _ => self.locate12(name, x, z),
+        }
     }
 
     /// 1:1 바이옴 (정품 getBiomeGenAt / voronoi 레이어)
@@ -386,6 +468,14 @@ impl Generator {
     pub fn take_structure_spawns(&mut self) -> Vec<(i32, i32, i32)> {
         match self.structures.s.lock() {
             Ok(mut s) => s.take_monument_spawns(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// ---- fix12s-struct ---- 1.12 구조물 틀이 세울 엔티티 (이글루·대저택)
+    pub fn take_entity_spawns(&mut self) -> Vec<structure::endcity::EntSpawn> {
+        match self.structures.s.lock() {
+            Ok(mut s) => std::mem::take(&mut s.entity_spawns),
             Err(_) => Vec::new(),
         }
     }

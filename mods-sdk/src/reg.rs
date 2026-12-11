@@ -84,3 +84,24 @@ pub fn creative_tab(json: &str) -> Option<u32> {
     let r = unsafe { reg_creative_tab(json.as_ptr() as u32, json.len() as u32) };
     (r >= 0).then_some(r as u32)
 }
+
+// ---- itemalias ---- 옛 아이템 이름 별칭 (SDK 0.5.2 에 더한 import — docs/sdk/abi.md)
+#[cfg_attr(target_arch = "wasm32", link(wasm_import_module = "mc_reg"))]
+extern "C" {
+    #[link_name = "item_alias"]
+    fn reg_item_alias(json_ptr: u32, json_len: u32) -> i32;
+}
+
+/// 옛 아이템 이름 별칭 하나 (`mc_common_init` 안). 서버(isrv)가 세계·플레이어 데이터를 읽을 때 저장된 옛 이름을 새 이름으로 바꾸고
+/// damage 를 덮는다 (상자·화로·호퍼·모드 컨테이너·떨어진 아이템·액자·갑옷 거치대·플레이어 인벤토리·엔더상자). NBT 는 그대로.
+///
+/// `{"from":"insulator","to":"installed_object","damage":3}`
+/// - `from` 은 이 모드 이름공간만 (`이름` 또는 `모드id:이름`). 아직 등록돼 있어도 별칭이 이긴다.
+/// - `to` 는 `이름`(이 모드)·`모드id:이름`·`minecraft:이름`. `damage` 를 빼면 저장된 damage 그대로.
+/// - 자기 자신·사슬(to 가 다른 별칭의 from)은 거절. 등록 해시에 안 들어간다(클라는 검사만).
+///
+/// 이 함수를 부르는 모드는 이 import 가 없는 옛 게임·옛 서버에서 로드되지 않는다. 성공하면 이 모드 안 별칭 순번.
+pub fn item_alias(json: &str) -> Option<u32> {
+    let r = unsafe { reg_item_alias(json.as_ptr() as u32, json.len() as u32) };
+    (r >= 0).then_some(r as u32)
+}

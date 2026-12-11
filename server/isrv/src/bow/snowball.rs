@@ -195,6 +195,20 @@ pub fn dispense(srv: &mut Server, kind: Throw, pos: (f64, f64, f64), dir: (f64, 
     BALLS.with(|v| v.borrow_mut().push(b));
 }
 
+/// ---- bug1165 ---- /summon 눈덩이·달걀·엔더 진주·경험치 병 (정품 1.16.5 EntityType.create + load: 던진 쪽 없음, Motion 은 NBT 그대로 — 없으면 0)
+pub fn summon(srv: &mut Server, kind: Throw, pos: (f64, f64, f64), v: (f64, f64, f64)) {
+    let mut a = super::blank(pos.0, pos.1, pos.2, 0.0, 0.0);
+    a.w = 0.25;
+    a.h = 0.25;
+    a.damage = 0.0;
+    (a.vx, a.vy, a.vz) = v;
+    let b = Ball { a, kind, player: None };
+    for o in spawn_packets(&b) {
+        srv.broadcast(o);
+    }
+    BALLS.with(|v| v.borrow_mut().push(b));
+}
+
 /// S0E (자료 0 → 속도 칸 없음) + S12 속도 (EntityTrackerEntry: 던지는 것은 속도를 보낸다)
 fn spawn_packets(b: &Ball) -> Vec<Out> {
     let a = &b.a;
@@ -262,6 +276,12 @@ fn step(srv: &mut Server, b: &mut Ball) {
         // 차원문(90) 이면 정품은 setPortal — 차원 이동이 없어 그냥 맞음 처리 (다른 점)
         // 정품 a(auh) 는 엔티티를 맞히면 블록보다 그 엔티티 (wy.t_)
         let target = ent;
+        // ---- bug1165 ---- cay TargetBlock.onProjectileHit (눈덩이·알·진주 등 → 8틱)
+        if target.is_none() {
+            if let Some((p, q)) = block {
+                crate::flat::redstone::target_hit(srv, p, q, false);
+            }
+        }
         if impact(srv, a, kind, player, target) {
             a.removed = true;
         }
@@ -363,10 +383,10 @@ fn impact(srv: &mut Server, a: &Arrow, kind: Throw, player: Option<i32>, t: Opti
             }
         }
         Throw::XpBottle => {
-            // xb.a: S28 2002 (물약 깨짐, 자료 0), 경험치 3 + r(5) + r(5) (세계 난수) 를 구슬 크기(pp.a) 로 나눠
+            // xb.a: S28 2002 (물약 깨짐), 경험치 3 + r(5) + r(5) (세계 난수) 를 구슬 크기(pp.a) 로 나눠
             let (bx, by, bz) = (a.x.floor() as i32, a.y.floor() as i32, a.z.floor() as i32);
             let mut o = Out::id(0x28);
-            o.i32(2002).pos(bx, by, bz).i32(0).bool(false);
+            o.i32(2002).pos(bx, by, bz).i32(xp_bottle_data(crate::ver::current())).bool(false);
             srv.broadcast(o);
             let mut n = 3 + srv.mobs.rng().next_int_n(5) + srv.mobs.rng().next_int_n(5);
             while n > 0 {
@@ -377,6 +397,13 @@ fn impact(srv: &mut Server, a: &Arrow, kind: Throw, player: Option<i32>, t: Opti
         }
     }
     true
+}
+
+/// 경험치 병 깨짐 S28 2002 의 data. 1.8.9 xb 는 물약 데미지 0 (클라 bfr 가 zx 물 색 0x385DC6 으로 바꿈),
+/// 1.9+ (1.12.2 · 1.16.5 ThrownExperienceBottle) 은 data 가 RGB 색 그대로 — PotionUtils.getColor(WATER) = 0x385DC6.
+/// 0 을 보내면 1.12·1.16 클라는 검은 소용돌이를 그린다
+fn xp_bottle_data(v: crate::ver::SrvVer) -> i32 {
+    if v.v19() { 0x385DC6 } else { 0 }
 }
 
 /// 맞은 엔티티에 ow.a(던진 것, 던진 쪽) "thrown" (간접 → 엔더맨은 순간이동). 눈덩이만 블레이즈 3
@@ -449,5 +476,36 @@ mod throw_tests {
         run(&mut s, 40);
         let got = crate::xp::orb_total() - before;
         assert!((3..=11).contains(&got), "경험치 3..11 — {got}");
+    }
+
+    /// 경험치 병 깨짐 2002 data: 1.8.9 = 데미지 0, 1.12.2·1.16.5 = 물 색 0x385DC6 (0 이면 검정 소용돌이)
+    #[test]
+    fn xp_bottle_break_effect_is_water_color() {
+        use crate::ver::SrvVer;
+        assert_eq!(xp_bottle_data(SrvVer::V1_7_10), 0);
+        assert_eq!(xp_bottle_data(SrvVer::V1_8_9), 0);
+        assert_eq!(xp_bottle_data(SrvVer::V1_12_2), 0x385DC6);
+        assert_eq!(xp_bottle_data(SrvVer::V1_16_5), 0x385DC6);
+        assert_eq!(0x385DC6, crate::v1122::cloud::potion_color(&[]), "aki 물 색과 같음");
+        // 실제 패킷: 1.12.2 서버 스레드에서 던져 깨지면 2002 data = 0x385DC6
+        for (v, want) in [(SrvVer::V1_8_9, 0), (SrvVer::V1_12_2, 0x385DC6)] {
+            crate::ver::set_current(v);
+            let mut s = crate::randtick::tests::overworld("throw-xp-color");
+            let rx = crate::randtick::tests::add_player(&mut s, 0.5, 4.0, 0.5);
+            s.players[0].mode = 1;
+            s.players[0].pitch = 80.0;
+            player_throw(&mut s, 0, Throw::XpBottle);
+            run(&mut s, 40);
+            crate::ver::set_current(SrvVer::V1_8_9);
+            let mut datas = Vec::new();
+            while let Ok(m) = rx.try_recv() {
+                if let crate::conn::Msg::Packet(b) = m {
+                    if b[0] == 0x28 && i32::from_be_bytes([b[1], b[2], b[3], b[4]]) == 2002 {
+                        datas.push(i32::from_be_bytes([b[13], b[14], b[15], b[16]]));
+                    }
+                }
+            }
+            assert_eq!(datas, vec![want], "{v:?}");
+        }
     }
 }

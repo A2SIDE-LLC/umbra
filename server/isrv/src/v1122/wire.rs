@@ -10,6 +10,19 @@ use std::collections::HashMap;
 use std::io;
 
 /// 본문 형식이 같은 S2C: 1.8.9 번호 → 1.12 번호 (그대로 옮김)
+/// 1.12.2 서버 채팅 위치 (위 out_inner 주석). 행동 막대(2)는 그대로
+pub(crate) fn chat_pos112(j: &str, pos: i8) -> i8 {
+    if pos == 2 {
+        return 2;
+    }
+    let key = serde_json::from_str::<serde_json::Value>(j).ok().and_then(|v| v.get("translate").and_then(|k| k.as_str()).map(str::to_string));
+    if key.as_deref() == Some("chat.type.text") {
+        0
+    } else {
+        1
+    }
+}
+
 fn same_s2c(id: i32) -> Option<i32> {
     Some(match id {
         0x02 => 0x0F,
@@ -59,10 +72,39 @@ fn same_s2c(id: i32) -> Option<i32> {
     })
 }
 
+/// Internal S28 effect IDs for 1.12.2 door/trapdoor/fence-gate separation (mapped by `effect_id`).
+pub const FX_IRON_DOOR_OPEN: i32 = 1050;
+pub const FX_IRON_DOOR_CLOSE: i32 = 1051;
+pub const FX_WOOD_TRAPDOOR_OPEN: i32 = 1052;
+pub const FX_WOOD_TRAPDOOR_CLOSE: i32 = 1053;
+pub const FX_FENCE_GATE_OPEN: i32 = 1054;
+pub const FX_FENCE_GATE_CLOSE: i32 = 1055;
+pub const FX_IRON_TRAPDOOR_OPEN: i32 = 1056;
+pub const FX_IRON_TRAPDOOR_CLOSE: i32 = 1057;
+
+/// Choose the S28 effect ID for opening/closing a door, trapdoor, or fence gate.
+pub fn door_fx_id(block_id: u16, open: bool, v12: bool) -> i32 {
+    if !v12 {
+        return if open { 1003 } else { 1006 };
+    }
+    match (block_id, open) {
+        (71, true) => FX_IRON_DOOR_OPEN,
+        (71, false) => FX_IRON_DOOR_CLOSE,
+        (96, true) => FX_WOOD_TRAPDOOR_OPEN,
+        (96, false) => FX_WOOD_TRAPDOOR_CLOSE,
+        (107 | 183..=187, true) => FX_FENCE_GATE_OPEN,
+        (107 | 183..=187, false) => FX_FENCE_GATE_CLOSE,
+        (167, true) => FX_IRON_TRAPDOOR_OPEN,
+        (167, false) => FX_IRON_TRAPDOOR_CLOSE,
+        (_, true) => 1003,
+        (_, false) => 1006,
+    }
+}
+
 /// S28 Effect 번호: 1.8.9 bfr.a(wn,int,cj,int) ↔ 1.12.2 buy.a(aed,int,et,int) 의 같은 소리 자리
 pub fn effect_id(id: i32) -> i32 {
     match id {
-        1003 => 1006, // random.door_open → block.wooden_door.open (1.12 은 철문 1005·다락문 1007·울타리문 1008 따로 — isrv 는 구분 안 함, 미확인)
+        1003 => 1006, // random.door_open → block.wooden_door.open
         1004 => 1009, // random.fizz → block.fire.extinguish
         1005 => 1010, // 음반
         1006 => 1012, // random.door_close → block.wooden_door.close
@@ -81,6 +123,14 @@ pub fn effect_id(id: i32) -> i32 {
         1020 => 1029,
         1021 => 1030,
         1022 => 1031,
+        FX_IRON_DOOR_OPEN => 1005,
+        FX_IRON_DOOR_CLOSE => 1011,
+        FX_WOOD_TRAPDOOR_OPEN => 1007,
+        FX_WOOD_TRAPDOOR_CLOSE => 1013,
+        FX_FENCE_GATE_OPEN => 1008,
+        FX_FENCE_GATE_CLOSE => 1014,
+        FX_IRON_TRAPDOOR_OPEN => 1036,
+        FX_IRON_TRAPDOOR_CLOSE => 1037,
         x => x,
     }
 }
@@ -154,6 +204,15 @@ impl S2c {
     fn out_inner(&mut self, body: &[u8]) -> io::Result<Vec<Vec<u8>>> {
         let mut b = Buf::new(body);
         let id = b.varint()?;
+        // ---- iscmd2 ---- 채팅 위치: 1.12.2 서버(PlayerList — 1.12 난독 이름은 미확인)는 플레이어 말(sendChatMsgImpl(c, false), chat.type.text)만 CHAT(0),
+        // 나머지 sendMessage(c) — 명령 피드백·/say·/me·들어옴·죽음 — 는 SYSTEM(1). 정품 1.12.2 서버 봇 대조로 확인 (isrv 는 1.8 본문이라 늘 0)
+        if id == 0x02 && crate::ver::current() == crate::ver::SrvVer::V1_12_2 {
+            let j = b.string(262144)?;
+            let pos = b.i8()?;
+            let mut o = Out::id(0x0F);
+            o.string(&j).i8(chat_pos112(&j, pos));
+            return Ok(vec![o.0]);
+        }
         if let Some(n) = same_s2c(id) {
             if id == 0x13 {
                 // 사라진 엔티티는 표에서도 지움
@@ -502,7 +561,22 @@ impl S2c {
                     let ff = b.i8()?;
                     let vis = b.string(32)?;
                     let color = b.i8()?;
-                    o.string(&d).string(&pre).string(&suf).i8(ff).string(&vis).string("always").i8(color);
+                    // ---- isrv12c ---- 1.12 서버의 scoreboard::team_packet 은 끝에 충돌 규칙(bhm.a)을 덧붙인다 — 없으면 always
+                    let mut players = Vec::new();
+                    if mode == 0 {
+                        let n = b.varint()?;
+                        for _ in 0..n {
+                            players.push(b.string(40)?);
+                        }
+                    }
+                    let coll = if b.rest_peek().is_empty() { "always".to_string() } else { b.string(32)? };
+                    o.string(&d).string(&pre).string(&suf).i8(ff).string(&vis).string(&coll).i8(color);
+                    if mode == 0 {
+                        o.varint(players.len() as i32);
+                        for p in &players {
+                            o.string(p);
+                        }
+                    }
                 }
                 o.bytes(b.rest());
                 one(o)
@@ -543,6 +617,16 @@ pub mod ext {
     pub const STEER_BOAT: i32 = 0x89;
     /// ---- isrv12 ---- 발전 과제 화면 (0x19: 동작 varint, 0 이면 탭 키 — 본문 그대로)
     pub const ADV_TAB: i32 = 0x8A;
+    /// ---- isrv12c ---- ln CPacketPlaceRecipe 0x12 (창 byte · 조합법 varint · 모두 bool)
+    pub const PLACE_RECIPE: i32 = 0x8B;
+    /// ---- isrv12c ---- ls CPacketRecipeInfo 0x17 (그대로)
+    pub const RECIPE_INFO: i32 = 0x8C;
+    /// 1.12.2 보조손 엔티티 상호작용 (0x0A UseEntity hand == 1)
+    pub const USE_OFFHAND_ENTITY: i32 = 0x8D;
+    /// 1.12.2 0x00 ConfirmTeleport (tp_id varint)
+    pub const CONFIRM_TELEPORT: i32 = 0x8E;
+    /// 1.12.2 0x15 EntityAction 6 (STOP_JUMP_WITH_HORSE)
+    pub const STOP_HORSE_JUMP: i32 = 0x8F;
 }
 
 /// 클라 → 서버 고쳐 쓰기 (연결마다 하나)
@@ -574,8 +658,13 @@ impl C2s {
             Ok(Some(o.0))
         };
         match id {
-            // ky ConfirmTeleport: isrv 는 1.8.9 방식(텔레포트 자리와 같은 C06 이 올 때까지 무시)으로 확인한다 → 버림
-            0x00 => Ok(None),
+            // ky ConfirmTeleport: 텔레포트 번호를 ext 로 넘겨 teleport_pending 을 확인/해제
+            0x00 => {
+                let tp_id = b.varint()?;
+                let mut o = Out::id(ext::CONFIRM_TELEPORT);
+                o.varint(tp_id);
+                Ok(Some(o.0))
+            }
             // kz TabComplete: text, assumeCommand, hasPos, [pos] → C14 text, hasPos, [pos]
             0x01 => {
                 let t = b.string(32767)?;
@@ -619,20 +708,24 @@ impl C2s {
             }
             0x08 => to(0x0D, b.rest()),
             0x09 => to(0x17, b.rest()),
-            // li UseEntity: 손 enum 빼기 (보조손 상호작용은 버림 — 1.8.9 서버는 손 하나)
+            // li UseEntity: 주손은 0x02, 보조손(hand == 1)은 ext::USE_OFFHAND_ENTITY
             0x0A => {
                 let target = b.varint()?;
                 let t = b.varint()?;
-                let mut o = Out::id(0x02);
+                let hit = if t == 2 {
+                    Some((b.f32()?, b.f32()?, b.f32()?))
+                } else {
+                    None
+                };
+                let offhand = if t == 0 || t == 2 {
+                    b.varint()? == 1
+                } else {
+                    false
+                };
+                let mut o = Out::id(if offhand { ext::USE_OFFHAND_ENTITY } else { 0x02 });
                 o.varint(target).varint(t);
-                if t == 2 {
-                    let (x, y, z) = (b.f32()?, b.f32()?, b.f32()?);
+                if let Some((x, y, z)) = hit {
                     o.f32(x).f32(y).f32(z);
-                }
-                if t == 0 || t == 2 {
-                    if b.varint()? == 1 {
-                        return Ok(None);
-                    }
                 }
                 Ok(Some(o.0))
             }
@@ -647,10 +740,10 @@ impl C2s {
             0x0D => to(0x04, b.rest()),
             0x0E => to(0x06, b.rest()),
             0x0F => to(0x05, b.rest()),
-            // ll VehicleMove · lm SteerBoat → ext (v1122::boat) · ln PlaceRecipe: 미구현 → 버림
+            // ll VehicleMove · lm SteerBoat → ext (v1122::boat) · ---- isrv12c ---- ln PlaceRecipe → ext (container::recipe12)
             0x10 => to(ext::VEHICLE_MOVE, b.rest()),
             0x11 => to(ext::STEER_BOAT, b.rest()),
-            0x12 => Ok(None),
+            0x12 => to(ext::PLACE_RECIPE, b.rest()),
             0x13 => to(0x13, b.rest()),
             // lp Digging: 상태 varint → byte, 6 = 손 바꾸기
             0x14 => {
@@ -664,14 +757,14 @@ impl C2s {
                 o.u8(st as u8).pos(x, y, z).u8(face);
                 Ok(Some(o.0))
             }
-            // lq EntityAction: 5 말점프 시작 6 끝 7 인벤토리 8 겉날개 → 1.8.9 5 · 버림 · 6 · ext
+            // lq EntityAction: 5 말점프 시작 6 끝(ext) 7 인벤토리 8 겉날개 → 1.8.9 5 · ext · 6 · ext
             0x15 => {
                 let e = b.varint()?;
                 let a = b.varint()?;
                 let arg = b.varint()?;
                 let a8 = match a {
                     0..=5 => a,
-                    6 => return Ok(None),
+                    6 => return Ok(Some(Out::id(ext::STOP_HORSE_JUMP).0)),
                     7 => 6,
                     8 => return Ok(Some(Out::id(ext::ELYTRA).0)),
                     _ => return Ok(None),
@@ -681,7 +774,8 @@ impl C2s {
                 Ok(Some(o.0))
             }
             0x16 => to(0x0C, b.rest()),
-            0x17 => Ok(None),
+            // ---- isrv12c ---- ls RecipeInfo → ext (v1122::recipe::info)
+            0x17 => to(ext::RECIPE_INFO, b.rest()),
             // lt ResourcePackStatus: 해시 "" + 상태
             0x18 => {
                 let r = b.varint()?;
@@ -793,6 +887,15 @@ mod tests {
     }
 
     #[test]
+    fn chat_pos_112() {
+        assert_eq!(chat_pos112(r#"{"translate":"chat.type.text","with":["bot","hi"]}"#, 0), 0);
+        assert_eq!(chat_pos112(r#"{"translate":"commands.time.query","with":["1"]}"#, 0), 1);
+        assert_eq!(chat_pos112(r#"{"translate":"chat.type.announcement","with":["bot","hi"]}"#, 0), 1);
+        assert_eq!(chat_pos112(r#""bot""#, 0), 1);
+        assert_eq!(chat_pos112(r#"{"text":"x"}"#, 2), 2);
+    }
+
+    #[test]
     fn spawn_mob_split() {
         let mut t = S2c::playing();
         let mut o = Out::id(0x0F);
@@ -873,7 +976,56 @@ mod tests {
         let mut w = Out::id(ext::STEER_BOAT);
         w.bool(true).bool(false);
         assert_eq!(c.inbound(&o.0).unwrap(), w.0);
-        // ln PlaceRecipe 는 버림
-        assert_eq!(c.inbound(&Out::id(0x12).0), None);
+        // ---- isrv12c ---- ln PlaceRecipe · ls RecipeInfo → ext
+        let mut o = Out::id(0x12);
+        o.i8(0).varint(360).bool(true);
+        let mut w = Out::id(ext::PLACE_RECIPE);
+        w.i8(0).varint(360).bool(true);
+        assert_eq!(c.inbound(&o.0).unwrap(), w.0);
+        let mut o = Out::id(0x17);
+        o.varint(1).bool(true).bool(false);
+        let mut w = Out::id(ext::RECIPE_INFO);
+        w.varint(1).bool(true).bool(false);
+        assert_eq!(c.inbound(&o.0).unwrap(), w.0);
+    }
+
+    #[test]
+    fn door_effect_ids() {
+        assert_eq!(effect_id(door_fx_id(71, true, true)), 1005);
+        assert_eq!(effect_id(door_fx_id(71, false, true)), 1011);
+        assert_eq!(effect_id(door_fx_id(64, true, true)), 1006);
+        assert_eq!(effect_id(door_fx_id(64, false, true)), 1012);
+        assert_eq!(effect_id(door_fx_id(96, true, true)), 1007);
+        assert_eq!(effect_id(door_fx_id(96, false, true)), 1013);
+        assert_eq!(effect_id(door_fx_id(107, true, true)), 1008);
+        assert_eq!(effect_id(door_fx_id(107, false, true)), 1014);
+        assert_eq!(effect_id(door_fx_id(167, true, true)), 1036);
+        assert_eq!(effect_id(door_fx_id(167, false, true)), 1037);
+        // 1.8.9 mode keeps legacy 1003/1006
+        assert_eq!(door_fx_id(71, true, false), 1003);
+        assert_eq!(door_fx_id(167, false, false), 1006);
+    }
+
+    #[test]
+    fn inbound_confirm_teleport_offhand_entity_and_horse_stop_jump() {
+        let mut c = C2s::new();
+        // 0x00 ConfirmTeleport
+        let mut o = Out::id(0x00);
+        o.varint(42);
+        let mut w = Out::id(ext::CONFIRM_TELEPORT);
+        w.varint(42);
+        assert_eq!(c.inbound(&o.0).unwrap(), w.0);
+
+        // 0x0A UseEntity hand == 1 (offhand)
+        let mut o = Out::id(0x0A);
+        o.varint(99).varint(0).varint(1);
+        let mut w = Out::id(ext::USE_OFFHAND_ENTITY);
+        w.varint(99).varint(0);
+        assert_eq!(c.inbound(&o.0).unwrap(), w.0);
+
+        // 0x15 EntityAction 6 (STOP_JUMP_WITH_HORSE)
+        let mut o = Out::id(0x15);
+        o.varint(1).varint(6).varint(0);
+        assert_eq!(c.inbound(&o.0).unwrap(), Out::id(ext::STOP_HORSE_JUMP).0);
     }
 }

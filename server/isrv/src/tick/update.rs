@@ -20,6 +20,18 @@ pub fn set_block(srv: &mut Server, x: i32, y: i32, z: i32, state: u16) {
             crate::randtick::mark_leaves(srv, x, y, z, old >> 4);
         }
         notify_around(srv, x, y, z);
+        // ---- fix12s-content ---- 1.12 amu.c(et, aow) updateObservingBlocksAt · asl.b breakBlock (켜진 관찰자가 없어지면 뒤 칸 알림)
+        if b12::on() {
+            crate::v1122::block_tick::observers_around(srv, x, y, z);
+            if old >> 4 == b12::OBSERVER && state >> 4 != b12::OBSERVER {
+                crate::v1122::block_tick::observer_removed(srv, x, y, z, old);
+            }
+        }
+        // ---- fix12s-core ---- 1.12 aqt.a(…, aow, et): 바뀐 칸의 옛 블록이 서리 얼음이면(1.12 markAndNotifyBlock 은 옛 블록을 넘긴다)
+        // 둘레 서리 얼음 중 이웃 서리 얼음이 2 개 못 되는 것은 물로
+        if old >> 4 == b12::FROSTED_ICE && state >> 4 != b12::FROSTED_ICE && b12::on() {
+            crate::v1122::block_tick::frosted_neighbor_gone(srv, x, y, z);
+        }
         on_added(srv, x, y, z, state);
         if matches!(state >> 4, 25 | 52 | 63 | 68 | 84 | 137 | 138 | 140 | 149 | 150) || (matches!(state >> 4, 210 | 211) && crate::v1122::blocks::on()) {
             crate::tile::ensure_block_tile(srv, x, y, z, state >> 4);
@@ -33,6 +45,10 @@ pub fn set_block(srv: &mut Server, x: i32, y: i32, z: i32, state: u16) {
         if rs(old) || rs(state) {
             crate::redstone::update_around(srv, x, y, z);
         }
+        // ---- bug1165 ---- 1.16.5 확장 블록 비교기 값(퇴비통·벌집·정박기…)이 바뀌면 updateNeighbourForOutputSignal
+        if crate::flat::on() && (crate::flat::redstone::has_analog(old >> 4) || crate::flat::redstone::has_analog(state >> 4)) {
+            crate::redstone_diode::notify_comparators(srv, (x, y, z));
+        }
     }
 }
 
@@ -41,6 +57,10 @@ pub fn set_block_quiet(srv: &mut Server, x: i32, y: i32, z: i32, state: u16) {
     let old = srv.world.set(x, y, z, state);
     if old != state && old >> 4 == 36 && state >> 4 != 36 {
         crate::piston::moving_removed(srv, x, y, z);
+    }
+    // ---- fix12s-content ---- 1.12: flag 16 이 아니면 관찰자는 늘 본다 (markAndNotifyBlock)
+    if old != state && b12::on() {
+        crate::v1122::block_tick::observers_around(srv, x, y, z);
     }
     // Chunk.setBlockState 는 flag 와 상관없이 breakBlock 을 부른다 (통나무·잎 → 둘레 잎 check_decay)
     if old >> 4 != state >> 4 {
@@ -53,6 +73,11 @@ pub fn set_block_quiet(srv: &mut Server, x: i32, y: i32, z: i32, state: u16) {
 /// 이 블록 둘레에 이웃 바뀜만 알린다 (정품 notifyNeighborsOfStateChange)
 pub fn notify_block(srv: &mut Server, x: i32, y: i32, z: i32) {
     notify_around(srv, x, y, z);
+}
+
+/// ---- fix12s-core ---- 그 칸 블록 자신의 onNeighborBlockChange (정품 amu.a(et, aow, et) neighborChanged — aro.b 가 물을 놓고 스스로 부른다)
+pub fn neighbor_changed_at(srv: &mut Server, x: i32, y: i32, z: i32) {
+    neighbor_changed(srv, x, y, z);
 }
 
 /// adm.c(cj, afh) notifyNeighborsOfStateChange: 서·동·아래·위·북·남 여섯 칸 (자기 칸은 안 부른다 —
@@ -81,6 +106,8 @@ pub(super) fn on_added(srv: &mut Server, x: i32, y: i32, z: i32, state: u16) {
         12 | 13 | 145 => schedule(srv, x, y, z, id, 2),
         // 1.12 콘크리트 가루 apq.c (v1122::block_tick)
         b12::CONCRETE_POWDER => crate::v1122::block_tick::powder_update(srv, x, y, z, state),
+        // ---- fix12s-content ---- asl.c 관찰자
+        b12::OBSERVER if b12::on() => crate::v1122::block_tick::observer_added(srv, x, y, z, state),
         // agj.c / agj.a: 드래곤 알 — tickRate 는 afh 기본 10
         122 => schedule(srv, x, y, z, id, 10),
         86 | 91 => crate::mob::more::on_block_added(srv, x, y, z, state),
@@ -121,6 +148,13 @@ pub(super) fn neighbor_changed(srv: &mut Server, x: i32, y: i32, z: i32) {
     }
     let state = srv.world.get(x, y, z);
     let id = state >> 4;
+    // ---- bug1165 ---- 1.16.5 모드 확장 블록 neighborChanged (다락문·문·울타리 문·종). 받침 검사는 아래 `_` 갈래가 그대로
+    if id >= crate::flat::EXT_FIRST && crate::flat::on() {
+        crate::flat::redstone::neighbor(srv, x, y, z);
+        crate::flat::survive16::neighbor(srv, x, y, z); // ---- blk1165 ---- 새 식물 받침
+    }
+    let state = srv.world.get(x, y, z);
+    let id = state >> 4;
     // ---- mods v5 3단계 ---- v5 블록 onNeighborBlockChange (정품 받침 검사 갈래로 안 감)
     if id >= crate::v5::block::BLOCK_FIRST {
         crate::v5::logic::fire(srv, crate::v5::block::hook::NEIGHBOR, x, y, z, state, 0, 0);
@@ -145,6 +179,8 @@ pub(super) fn neighbor_changed(srv: &mut Server, x: i32, y: i32, z: i32) {
         // 1.12 콘크리트 가루 apq.a · 흙길 arc.a (v1122::block_tick)
         b12::CONCRETE_POWDER => crate::v1122::block_tick::powder_update(srv, x, y, z, state),
         b12::GRASS_PATH => crate::v1122::block_tick::grass_path_neighbor(srv, x, y, z),
+        // ---- fix12s-content ---- apj 코러스 꽃
+        b12::CHORUS_FLOWER if b12::on() => crate::v1122::block_tick::chorus_flower_neighbor(srv, x, y, z),
         // agj.c / agj.a: 드래곤 알 — tickRate 는 afh 기본 10
         122 => schedule(srv, x, y, z, id, 10),
         90 => crate::portal::neighbor_changed(srv, x, y, z, state),
@@ -181,7 +217,10 @@ pub(super) fn neighbor_changed(srv: &mut Server, x: i32, y: i32, z: i32) {
             if let Some((dx, dy, dz)) = place::support(state) {
                 let below = srv.world.get(x + dx, y + dy, z + dz);
                 if !supports(state, below) {
-                    break_block(srv, x, y, z, None, true);
+                    // ---- fin1165 ---- 문 위칸은 받침(아래칸)을 잃어도 떨굼 없음: 1.8 BlockDoor.onNeighborBlockChange 위칸 = setBlockToAir,
+                    // 1.16 노획표 blocks/*_door = half=lower 조건 (전수 대조 — 문이 두 개 떨어졌다)
+                    let door_top = matches!(state >> 4, 64 | 71 | 193..=197) && state & 8 != 0;
+                    break_block(srv, x, y, z, None, !door_top);
                 }
             }
         }

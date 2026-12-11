@@ -125,6 +125,8 @@ pub fn base_tick(srv: &mut Server, i: usize, b: &mut Body) {
         b.fall_distance *= 0.5;
         srv.players[i].fall *= 0.5;
     }
+    // pk.K 끝 (서버): this.b(0, this.i > 0) — 불 깃발은 여기서만 정해진다
+    srv.players[i].fire_flag = srv.players[i].fire > 0;
     // ── pr.K ──
     if alive(srv, i) && inside_opaque(srv, i) {
         let j = death(srv, i, "inWall");
@@ -153,6 +155,15 @@ pub fn base_tick(srv: &mut Server, i: usize, b: &mut Body) {
     }
     if alive(srv, i) && is_wet(srv, i, b.in_water) {
         srv.players[i].fire = 0;
+    }
+}
+
+/// ---- sp18 ---- wn.t_ (EntityPlayer.onUpdate) 164: super.t_() 뒤 `if (this.at() && this.bA.a) this.N()` — 크리에이티브·관전
+/// (disableDamage) 면 불을 끈다. 서버 at() = !ab && i > 0. lm.a(ip) 에서는 l() 안이라 moveEntity(불·용암 닿음 i++) 보다 먼저
+pub fn extinguish_if_god(srv: &mut Server, i: usize) {
+    let p = &mut srv.players[i];
+    if p.fire > 0 && (p.creative() || p.spectator()) {
+        p.fire = 0;
     }
 }
 
@@ -274,7 +285,8 @@ pub fn after_move(srv: &mut Server, i: usize, b: &Body, was_ground: bool) {
 /// DataWatcher 0 플래그 바이트 (pk.b(int, boolean))
 pub fn flags(p: &crate::player::Player) -> i8 {
     let mut f = 0u8;
-    if p.fire > 0 {
+    // ---- sp18 ---- 깃발은 K 때 값(fire_flag). fire > 0 은 K 밖에서 붙은 불(화염 인챈트 등)을 바로 알리던 옛 동작 그대로
+    if p.fire > 0 || p.fire_flag {
         f |= 1;
     }
     if p.sneaking {
@@ -293,6 +305,10 @@ pub fn flags(p: &crate::player::Player) -> i8 {
     }
     if crate::potion::amplifier(p.eid, 14).is_some() {
         f |= 32;
+    }
+    // ---- s1122 ---- 발광(1.12 vb.x, 정품 vg.bv glowing 비트 6): 빌린 0x04 → v1122::meta 가 0x40 으로. 1.8.9 서버엔 24 번 효과가 없다
+    if crate::potion::amplifier(p.eid, 24).is_some() {
+        f |= 4;
     }
     // ---- s1122 ---- vp 깃발 7 겉날개 (1.8.9 에서 안 쓰는 비트, 1.8.9 서버에서는 늘 false)
     if p.v12.fall_flying {

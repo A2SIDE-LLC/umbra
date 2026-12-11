@@ -10,7 +10,8 @@ impl Server {
     /// 만들기 때문 — 미리 시켜 두면 장식(ensure)이 서버 스레드에서 지형을 만들지 않는다.
     pub(super) fn rebuild_requests(&mut self, i: usize) {
         let (pcx, pcz) = self.players[i].chunk();
-        let v = self.players[i].view;
+        // ---- s1165b ---- 1.16.5 는 시야 + 1 (ver::chunk_send_extra)
+        let v = self.players[i].view + self.props.ver.chunk_send_extra();
         let populates = self.world.gen.populates();
         let mut view = Vec::with_capacity(((2 * v + 1) * (2 * v + 1)) as usize);
         for x in pcx - v..=pcx + v {
@@ -46,12 +47,26 @@ impl Server {
         self.world.retain_jobs(&keep);
     }
 
+    /// ---- fix12s-content ---- 1.12 ou.b 술어: 이 청크를 보는 플레이어 중 관전이 아니거나 spectatorsGenerateChunks 가 참인
+    /// 사람이 있으면 새로 만든다 (ot.a(boolean) → 거짓이면 ld.b 불러오기만). 1.8.9 는 늘 참
+    pub(super) fn may_generate(&self, i: usize, x: i32, z: i32) -> bool {
+        if !crate::v1122::item::on() || !self.players[i].spectator() || self.level.rule_bool("spectatorsGenerateChunks") {
+            return true;
+        }
+        self.players.iter().enumerate().any(|(j, p)| {
+            j != i && p.joined && !p.spectator() && p.req_dim == self.world.dim && {
+                let (cx, cz) = p.chunk();
+                (x - cx).abs() <= p.view && (z - cz).abs() <= p.view
+            }
+        })
+    }
+
     pub(super) fn stream_chunks(&mut self, i: usize) {
         if !self.players[i].joined || self.players[i].v5.holds_chunks() {
             return;
         }
         let (pcx, pcz) = self.players[i].chunk();
-        let v = self.players[i].view;
+        let v = self.players[i].view + self.props.ver.chunk_send_extra();
         let parallel = self.world.workers() > 0;
         // 0) 요청 목록 (자리가 바뀌었거나 아직 안 만들었으면)
         let tq = crate::prof::Mark::new();
@@ -66,7 +81,7 @@ impl Server {
                 let (x, z) = self.players[i].req_list[self.players[i].req_at];
                 self.players[i].req_at += 1;
                 n += 1;
-                if !self.world.is_loaded(x, z) {
+                if !self.world.is_loaded(x, z) && (self.world.stored(x, z) || self.may_generate(i, x, z)) {
                     self.world.request_chunk(x, z);
                 }
             }
@@ -112,13 +127,16 @@ impl Server {
         if !parallel {
             // 병렬 생성기 없음: 정품 EntityPlayerMP.onUpdate 처럼 이 자리에서 world.a(x,z)
             for &(x, z) in &want {
+                let gen = self.may_generate(i, x, z);
                 if populates {
                     for dx in -1..=1 {
                         for dz in -1..=1 {
-                            self.world.load_chunk(x + dx, z + dz);
+                            if gen || self.world.is_loaded(x + dx, z + dz) || self.world.stored(x + dx, z + dz) {
+                                self.world.load_chunk(x + dx, z + dz);
+                            }
                         }
                     }
-                } else {
+                } else if gen || self.world.is_loaded(x, z) || self.world.stored(x, z) {
                     self.world.load_chunk(x, z);
                 }
             }
@@ -156,6 +174,8 @@ impl Server {
         self.players[i].conn.send_parts(o.0, bodies);
         for &k in &send {
             self.players[i].sent.insert(k);
+            // ---- isflat ---- 1.16.5 모드: 1.8 번호로 못 담은 칸(보존 칸)을 청크 바로 뒤 S22 로 (v1165 와이어가 0x3B 로)
+            crate::flat::send_keeps(self, i, k.0, k.1);
             // 표지판 등 블록 엔티티 내용
             crate::tile::send_chunk_tiles(self, i, k.0, k.1);
         }
@@ -175,6 +195,12 @@ impl Server {
         for p in &self.players {
             if p.sent.contains(&(cx, cz)) {
                 p.conn.send_parts(o.0.clone(), vec![d.clone()]);
+            }
+        }
+        // ---- isflat ----
+        for i in 0..self.players.len() {
+            if self.players[i].sent.contains(&(cx, cz)) {
+                crate::flat::send_keeps(self, i, cx, cz);
             }
         }
     }
@@ -197,7 +223,7 @@ impl Server {
             .iter()
             .filter_map(|t| t.compound())
             // y_() 가 null 이 아닌 타일만 (aln 표지판·aky 스포너·akz 명령 블록·akv 신호기·alo 해골·alg 화분·aku 깃발)
-            .filter(|t| matches!(t.str("id"), "Sign" | "MobSpawner" | "Control" | "Beacon" | "Skull" | "FlowerPot" | "Banner"))
+            .filter(|t| matches!(t.str("id"), "Sign" | "MobSpawner" | "Control" | "Beacon" | "Skull" | "FlowerPot" | "Banner" | "Structure"))
             .map(|t| (t.int("x") as i32, t.int("y") as i32, t.int("z") as i32))
             .filter(|&(_, y, _)| (0..256).contains(&y) && mask & (1 << (y >> 4)) != 0)
             .collect();
@@ -238,13 +264,13 @@ impl Server {
             } else if v.len() == 1 {
                 let (x, y, z) = v[0];
                 let mut o = Out::id(0x23);
-                o.pos(x, y, z).varint(self.world.get(x, y, z) as i32);
+                o.pos(x, y, z).varint(self.world.wire_state(x, y, z));
                 o
             } else {
                 let mut o = Out::id(0x22);
                 o.i32(cx).i32(cz).varint(v.len() as i32);
                 for &(x, y, z) in &v {
-                    o.u8((((x & 15) << 4) | (z & 15)) as u8).u8(y as u8).varint(self.world.get(x, y, z) as i32);
+                    o.u8((((x & 15) << 4) | (z & 15)) as u8).u8(y as u8).varint(self.world.wire_state(x, y, z));
                 }
                 o
             };
@@ -284,5 +310,84 @@ mod cmp1030_spawn_chunks {
         assert!(!super::is_spawn_chunk(-9, 0, 0, 0)); // -136
         assert!(super::is_spawn_chunk(7, 0, -8, 0)); // 128
         assert!(!super::is_spawn_chunk(7, 0, -9, 0)); // 129
+    }
+}
+
+/// ---- fix12s-content ---- 1.12 spectatorsGenerateChunks (ou.b 술어)
+#[cfg(test)]
+mod spectator_gen {
+    #[test]
+    fn spectator_does_not_generate_when_rule_false() {
+        crate::ver::set_current(crate::ver::SrvVer::V1_12_2);
+        let mut srv = crate::server::test_server("specgen", 1);
+        let (conn, _rx) = crate::conn::Conn::test();
+        let mut p = crate::player::Player::new(100, "s".into(), 100, conn);
+        p.joined = true;
+        p.mode = 3;
+        p.view = 2;
+        p.x = 4000.5;
+        p.z = 4000.5;
+        srv.players.push(p);
+        let (cx, cz) = srv.players[0].chunk();
+        srv.level.set_rule("spectatorsGenerateChunks", "false");
+        srv.stream_chunks(0);
+        assert!(!srv.world.is_loaded(cx, cz), "관전 + 규칙 거짓 → 새로 안 만듦");
+        assert!(srv.players[0].sent.is_empty());
+        assert!(!srv.may_generate(0, cx, cz));
+        srv.level.set_rule("spectatorsGenerateChunks", "true");
+        assert!(srv.may_generate(0, cx, cz));
+        srv.stream_chunks(0);
+        assert!(srv.world.is_loaded(cx, cz), "규칙 참 → 만듦");
+        // 1.8.9 는 규칙과 상관없이 만든다
+        crate::ver::set_current(crate::ver::SrvVer::V1_8_9);
+        srv.level.set_rule("spectatorsGenerateChunks", "false");
+        assert!(srv.may_generate(0, cx + 50, cz));
+        let _ = std::fs::remove_dir_all(crate::scratch().join(format!("srv-specgen-{}", std::process::id())));
+    }
+}
+
+/// ---- gui1165 ---- 1.16.5 모드 비트 씨앗(1.12 아이템 435): 농지에 놓으면 비트(207)가 남고, 블록 바꿈이 1.16 와이어로 beetroots 상태가 된다
+#[cfg(test)]
+mod beet1165 {
+    use crate::ver::{set_current, SrvVer};
+
+    #[test]
+    fn 비트_씨앗_놓기_와이어_1165() {
+        set_current(SrvVer::V1_16_5);
+        let mut srv = crate::server::test_server("beet1165", 1);
+        let (conn, rx) = crate::conn::Conn::test();
+        let mut p = crate::player::Player::new(9, "t".into(), 9, conn);
+        p.joined = true;
+        p.mode = 1;
+        p.on_ground = true;
+        p.x = 0.5;
+        p.y = 100.0;
+        p.z = 0.5;
+        p.sent.insert((0, 0));
+        srv.players.push(p);
+        crate::tick::set_block(&mut srv, 0, 99, 2, 60 << 4);
+        srv.flush_block_changes();
+        let _ = rx.try_iter().count();
+        let h = srv.players[0].inv.held;
+        srv.players[0].inv.main[h] = Some(crate::proto::Item::new(435, 1, 0));
+        crate::tick::place(&mut srv, 0, 0, 99, 2, 1, (0.5, 1.0, 0.5));
+        assert_eq!(srv.world.get(0, 100, 2) >> 4, crate::v1122::blocks::BEETROOTS);
+        srv.flush_block_changes();
+        let mut w = crate::v1165::wire::S2c::playing();
+        let mut seen = Vec::new();
+        for m in rx.try_iter() {
+            if let crate::conn::Msg::Packet(b) = m {
+                for o in w.out(&b) {
+                    let mut r = crate::proto::Buf::new(&o);
+                    let id = r.varint().unwrap();
+                    if id == 0x0B {
+                        let v = r.i64().unwrap();
+                        seen.push(((v >> 38) as i32, (v << 52 >> 52) as i32, (v << 26 >> 38) as i32, r.varint().unwrap()));
+                    }
+                }
+            }
+        }
+        set_current(SrvVer::V1_8_9);
+        assert!(seen.contains(&(0, 100, 2, 9223)), "1.16 블록 바꿈 {seen:?}");
     }
 }

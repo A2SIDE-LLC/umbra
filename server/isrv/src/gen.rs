@@ -5,11 +5,15 @@
 pub struct GenChunk {
     pub blocks: Vec<u16>,
     pub biomes: [u8; 256],
+    /// ---- wg1165 ---- 보존 칸 (색인 y<<8|z<<4|x, 1.16 상태) — 1.16 생성기만 채운다
+    pub keep: Vec<(u32, u32)>,
+    /// ---- wg1165 ---- 블록 엔티티 NBT (x/y/z 포함) — 1.16 생성기만 채운다
+    pub tiles: Vec<crate::nbt::Compound>,
 }
 
 impl GenChunk {
     pub fn new() -> GenChunk {
-        GenChunk { blocks: vec![0; 65536], biomes: [1; 256] }
+        GenChunk { blocks: vec![0; 65536], biomes: [1; 256], keep: Vec::new(), tiles: Vec::new() }
     }
     #[inline]
     pub fn set(&mut self, x: usize, y: usize, z: usize, state: u16) {
@@ -74,6 +78,14 @@ pub trait ChunkGen: Send {
     fn stronghold(&self, _x: i32, _y: i32, _z: i32) -> Option<(i32, i32, i32)> {
         None
     }
+    /// ---- iscmd ---- 1.12.2 /locate 의 요새 밖 구조물 (Village·Temple·Monument·Mineshaft·Fortress)
+    fn locate12(&self, _name: &str, _x: i32, _z: i32) -> Option<(i32, i32, i32)> {
+        None
+    }
+    /// ---- wg1165 ---- 1.16.5 /locate (xk: 등록 이름 소문자 "village" …) → 블록 (x, z)
+    fn locate116(&self, _name: &str, _x: i32, _z: i32) -> Option<(i32, i32)> {
+        None
+    }
     /// ---- isrv12b ---- 요새 조각 안인가 (1.12 발전 과제 location feature "Stronghold")
     fn inside_stronghold(&self, _x: i32, _y: i32, _z: i32) -> bool {
         false
@@ -87,6 +99,14 @@ pub trait ChunkGen: Send {
     fn take_structure_spawns(&self) -> Vec<(i32, i32, i32)> {
         Vec::new()
     }
+    /// ---- fix12s-struct ---- 1.12 구조물 틀·표시가 세울 엔티티 (이글루 주민·대저택 변명자·소환사 …) — v1122/structgen.rs 가 세운다
+    fn take_entity_spawns(&self) -> Vec<isrv_worldgen::structure::endcity::EntSpawn> {
+        Vec::new()
+    }
+    /// ---- fix12s-struct ---- 생성기 상태가 필요한 /locate (EndCity — 엔드 지형 계산, Mansion)
+    fn locate12_mut(&self, name: &str, x: i32, z: i32) -> Option<(i32, i32, i32)> {
+        self.locate12(name, x, z)
+    }
     /// aqq.a(adm, cj) — 해저 신전 조각 상자 안인가 (aoa.a(pt, cj) 신전 분기)
     fn inside_monument(&self, _x: i32, _y: i32, _z: i32) -> bool {
         false
@@ -97,6 +117,10 @@ pub trait ChunkGen: Send {
     }
     /// aqm.a(cj) — 마녀 오두막 안인가 (ChunkProviderGenerate.a(pt, cj): 괴물이면 aqm.b() 마녀 표)
     fn inside_hut(&self, _x: i32, _y: i32, _z: i32) -> bool {
+        false
+    }
+    /// ckj PillagerOutpostFeature — 약탈자 전초기지 안인가 (약탈자 특수 스폰)
+    fn inside_outpost(&self, _x: i32, _y: i32, _z: i32) -> bool {
         false
     }
     /// 병렬 생성용 독립 지형 생성기 (docs/lanes/rs-mt.md). 시드·설정이 같고 구조물 시작점 맵은
@@ -217,6 +241,10 @@ impl ChunkGen for PlaceholderGen {
 pub fn for_level(seed: i64, generator: &str, options: &str, map_features: bool) -> Box<dyn ChunkGen> {
     match generator.to_ascii_lowercase().as_str() {
         "flat" => Box::new(FlatGen::parse(options)),
+        // ---- wg1165 ---- 1.16.5 서버는 1.16 생성기 (기본·largeBiomes·amplified). 나머지 종류는 1.8 생성기 그대로 (미확인)
+        g @ ("default" | "largebiomes" | "amplified") if crate::ver::current() == crate::ver::SrvVer::V1_16_5 => {
+            Box::new(crate::gen116::Gen116::overworld(seed, g == "largebiomes", g == "amplified", map_features))
+        }
         _ => Box::new(crate::gen_vanilla::VanillaGen::new(seed, generator, options, map_features)),
     }
 }

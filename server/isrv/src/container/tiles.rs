@@ -25,6 +25,10 @@ pub enum TKind {
     Shulker,
     // ---- mods v6 컨테이너 ---- v5 블록 인벤토리 (블록 번호). 저장은 그 칸의 `gesshoku:te` 줄 Items
     V5(u16),
+    /// ---- blk1165 ---- 1.16.5 모드 확장 블록: 통 ccc (27칸) · 독서대 cdb (책 1칸 + 쪽) · 모닥불 ccm (4칸 + 굽는 시간)
+    Barrel,
+    Lectern,
+    Campfire,
 }
 
 impl TKind {
@@ -39,6 +43,9 @@ impl TKind {
             TKind::Beacon => "Beacon",
             TKind::Shulker => crate::v1122::blocks::SHULKER_TE,
             TKind::V5(_) => crate::v5::logic::TE_ID,
+            TKind::Barrel => "Barrel",
+            TKind::Lectern => "Lectern",
+            TKind::Campfire => "Campfire",
         }
     }
     /// ---- mods v6 컨테이너 ---- v5 인벤토리 정의
@@ -50,10 +57,14 @@ impl TKind {
     }
     pub fn size(self) -> usize {
         match self {
-            TKind::Chest | TKind::Shulker => 27,
+            TKind::Chest | TKind::Shulker | TKind::Barrel => 27,
+            TKind::Lectern => 1,
+            TKind::Campfire => 4,
             TKind::Furnace => 3,
             TKind::Dispenser | TKind::Dropper => 9,
             TKind::Hopper => 5,
+            // ---- fix12s-core ---- 1.12 avk: 5칸 (4 = 블레이즈 가루 연료)
+            TKind::Brewing if crate::ver::current().v19() => 5,
             TKind::Brewing => 4,
             TKind::Beacon => 1,
             TKind::V5(_) => self.v5_inv().and_then(|d| d.inventory.as_ref().map(|i| i.slots as usize)).unwrap_or(0),
@@ -69,6 +80,10 @@ impl TKind {
             154 => TKind::Hopper,
             117 => TKind::Brewing,
             138 => TKind::Beacon,
+            // ---- isflat ---- 1.16.5 모드 용광로·훈연기 (AbstractFurnaceBlockEntity — 화로 틱·칸 3개 그대로, 조합법·시간만 다름: furnace.rs)
+            n if crate::flat::cook_kind(n << 4).is_some() => TKind::Furnace,
+            // ---- blk1165 ----
+            n if crate::flat::use16::tile_kind(n).is_some() => crate::flat::use16::tile_kind(n)?,
             // ---- isrv12 ---- 219..=234 (1.12.2 서버 세계에만 있다)
             b12::SHULKER_FIRST..=b12::SHULKER_LAST => TKind::Shulker,
             // ---- mods v6 컨테이너 ----
@@ -90,13 +105,16 @@ impl TKind {
             "Cauldron" => TKind::Brewing,
             "Beacon" => TKind::Beacon,
             crate::v1122::blocks::SHULKER_TE => TKind::Shulker,
+            "Barrel" => TKind::Barrel,
+            "Lectern" => TKind::Lectern,
+            "Campfire" => TKind::Campfire,
             _ => return None,
         })
     }
     /// 틱마다 도는 것 (km ITickable 중 우리가 다루는 것)
     pub fn ticks(self) -> bool {
         // ---- mods v6 컨테이너 ---- v5 는 정의 hooks 에 tick 이 있을 때
-        matches!(self, TKind::Furnace | TKind::Hopper | TKind::Brewing | TKind::Beacon) || self.v5_inv().is_some_and(|d| d.inventory.as_ref().is_some_and(|i| i.hooks & crate::v5::inv::ev::bit(crate::v5::inv::ev::TICK) != 0))
+        matches!(self, TKind::Furnace | TKind::Hopper | TKind::Brewing | TKind::Beacon | TKind::Campfire) || self.v5_inv().is_some_and(|d| d.inventory.as_ref().is_some_and(|i| i.hooks & crate::v5::inv::ev::bit(crate::v5::inv::ev::TICK) != 0))
     }
 }
 
@@ -116,6 +134,8 @@ pub struct Tile {
     /// 양조대 h brewTime, j 넣은 재료
     pub brew: i32,
     pub brew_item: i16,
+    /// ---- fix12s-core ---- 1.12 avk.m 연료 (블레이즈 가루 하나 = 20번)
+    pub fuel: i32,
     /// 상자 l numPlayersUsing
     pub viewers: i32,
     /// 비컨 akv: j Levels, k Primary, l Secondary
@@ -125,11 +145,15 @@ pub struct Tile {
     pub dirty: bool,
     /// ---- mods v6 컨테이너 ---- 창 진행값 (모드가 `mc_container.prop` 으로 적음, S31 로 보냄 — 저장 안 함, 정품 화로도 진행값은 따로 저장)
     pub props: Vec<i32>,
+    /// ---- blk1165 ---- 독서대 cdb.g 쪽 · 모닥불 ccm.b CookingTimes · ccm.c CookingTotalTimes
+    pub page: i32,
+    pub cf_time: [i32; 4],
+    pub cf_total: [i32; 4],
 }
 
 impl Tile {
     pub fn new(kind: TKind) -> Tile {
-        Tile { kind, items: vec![None; kind.size()], name: None, nbt: Compound::new(), burn: 0, burn_total: 0, cook: 0, cook_total: 0, cooldown: -1, brew: 0, brew_item: 0, viewers: 0, levels: 0, primary: 0, secondary: 0, dirty: true, props: Vec::new() }
+        Tile { kind, items: vec![None; kind.size()], name: None, nbt: Compound::new(), burn: 0, burn_total: 0, cook: 0, cook_total: 0, cooldown: -1, brew: 0, brew_item: 0, fuel: 0, viewers: 0, levels: 0, primary: 0, secondary: 0, dirty: true, props: Vec::new(), page: 0, cf_time: [0; 4], cf_total: [0; 4] }
     }
 
     /// aky/alh/alc/alj/akx.a(dn) readFromNBT
@@ -157,11 +181,31 @@ impl Tile {
                 t.burn_total = crate::craft::burn_time(t.items[1].as_ref());
             }
             TKind::Hopper => t.cooldown = c.int("TransferCooldown") as i32,
-            TKind::Brewing => t.brew = c.int("BrewTime") as i32,
+            TKind::Brewing => {
+                t.brew = c.int("BrewTime") as i32;
+                // ---- fix12s-core ---- 1.12 avk.a(fy): Fuel byte
+                t.fuel = c.int("Fuel") as i32;
+            }
             TKind::Beacon => {
                 t.levels = c.int("Levels") as i32;
                 t.primary = c.int("Primary") as i32;
                 t.secondary = c.int("Secondary") as i32;
+            }
+            // cdb.a(ceh, md): Book 이 있으면 그것, 쪽 = clamp(Page, 0, 쪽 수 − 1)
+            TKind::Lectern => {
+                t.items[0] = c.compound("Book").and_then(Item::from_nbt);
+                let n = t.items[0].as_ref().map(crate::flat::use16::page_count).unwrap_or(0);
+                t.page = (c.int("Page") as i32).clamp(0, (n - 1).max(0));
+            }
+            // ccm.a(ceh, md): CookingTimes · CookingTotalTimes (int 배열, 4 까지)
+            TKind::Campfire => {
+                for (key, dst) in [("CookingTimes", &mut t.cf_time), ("CookingTotalTimes", &mut t.cf_total)] {
+                    if let Some(Tag::Ints(v)) = c.get(key) {
+                        for (k, x) in v.iter().take(4).enumerate() {
+                            dst[k] = *x;
+                        }
+                    }
+                }
             }
             _ => {}
         }
@@ -181,7 +225,13 @@ impl Tile {
                 c.set("CookTime", Tag::Short(self.cook as i16));
                 c.set("CookTimeTotal", Tag::Short(self.cook_total as i16));
             }
-            TKind::Brewing => c.set("BrewTime", Tag::Short(self.brew as i16)),
+            TKind::Brewing => {
+                c.set("BrewTime", Tag::Short(self.brew as i16));
+                // ---- fix12s-core ---- 1.12 avk.b(fy): Fuel byte (1.8.9 세계엔 안 씀 — 읽은 값은 self.nbt 에 남음)
+                if crate::ver::current().v19() {
+                    c.set("Fuel", Tag::Byte(self.fuel as i8));
+                }
+            }
             TKind::Beacon => {
                 c.set("Levels", Tag::Int(self.levels));
                 c.set("Primary", Tag::Int(self.primary));
@@ -196,6 +246,23 @@ impl Tile {
             }
         }
         c.set("Items", Tag::List(10, list));
+        match self.kind {
+            // cdb.a(md): 책이 있을 때만 Book·Page (Items 는 안 씀)
+            TKind::Lectern => {
+                c.remove("Items");
+                c.remove("Book");
+                c.remove("Page");
+                if let Some(b) = &self.items[0] {
+                    c.set("Book", Tag::Compound(b.to_nbt(None)));
+                    c.set("Page", Tag::Int(self.page));
+                }
+            }
+            TKind::Campfire => {
+                c.set("CookingTimes", Tag::Ints(self.cf_time.to_vec()));
+                c.set("CookingTotalTimes", Tag::Ints(self.cf_total.to_vec()));
+            }
+            _ => {}
+        }
         if self.kind == TKind::Hopper {
             c.set("TransferCooldown", Tag::Int(self.cooldown));
         }
@@ -220,6 +287,9 @@ impl Tile {
             TKind::Beacon => "container.beacon",
             TKind::Shulker => "container.shulkerBox",
             TKind::V5(_) => "container.chest",
+            TKind::Barrel => "container.barrel",
+            TKind::Lectern => "container.lectern",
+            TKind::Campfire => "container.campfire",
         }
     }
 }
@@ -429,13 +499,23 @@ pub fn on_break(srv: &mut Server, p: Pos) {
     }
     ensure(srv, p);
     let Some(t) = with(|t| t.map.remove(&p)) else { return };
+    let lectern = matches!(t.kind, TKind::Lectern);
     for it in t.items.into_iter().flatten() {
+        // ---- blk1165 ---- bxy.d popBook: 책은 Containers 가 아니라 독서대 앞 위에서 떨굼
+        if lectern {
+            crate::flat::use16::lectern_pop(srv, p, it);
+            continue;
+        }
         drop_stack(srv, p, it);
     }
 }
 
 /// oi.a(adm, double, double, double, zx): 칸 안 0.1..0.9 자리에 10..30 개씩 나눠 던짐
 pub fn drop_stack(srv: &mut Server, p: Pos, mut it: Item) {
+    // ---- blk1165 ---- 1.16.5 은 aoq Containers.dropItemStack (상자·통·모닥불 부술 때·모닥불 다 구움)
+    if crate::flat::on() {
+        return crate::flat::use16::drop16(srv, p, it);
+    }
     let fx = srv.randf() as f64 * 0.8 + 0.1;
     let fy = srv.randf() as f64 * 0.8 + 0.1;
     let fz = srv.randf() as f64 * 0.8 + 0.1;

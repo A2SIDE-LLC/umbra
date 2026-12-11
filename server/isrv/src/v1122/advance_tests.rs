@@ -17,10 +17,13 @@ fn date_round_trip() {
 /// 표: 55개 · 탭 뿌리 5 · story 좌표는 정품 서버 0x4D 를 받은 값 (예전 표) 과 같다
 #[test]
 fn table_matches_vanilla_story() {
-    assert_eq!(ADV.len(), 55);
-    assert_eq!(ADV.iter().filter(|a| a.parent.is_none()).count(), 5);
+    // ---- isrv12c ---- 표시 있는 55 + 조합법 발전 과제 433 (recipes/root 와 그 아래)
+    assert_eq!(ADV.len(), 488);
+    assert_eq!(ADV.iter().filter(|a| a.disp.is_some()).count(), 55);
+    assert_eq!(ADV.iter().filter(|a| a.parent.is_none() && a.disp.is_some()).count(), 5);
+    assert!(ADV[ix("recipes/root")].disp.is_none() && ADV[ix("recipes/root")].parent.is_none());
     assert_eq!(ROOT, ix("story/root"));
-    let at = |k: &str| (ADV[ix(k)].disp.x, ADV[ix(k)].disp.y);
+    let at = |k: &str| { let d = ADV[ix(k)].disp.as_ref().unwrap(); (d.x, d.y) };
     for (k, x, y) in [
         ("story/root", 0.0, 1.25), ("story/mine_stone", 1.0, 1.25), ("story/upgrade_tools", 2.0, 1.25), ("story/smelt_iron", 3.0, 1.25),
         ("story/obtain_armor", 4.0, 0.0), ("story/lava_bucket", 4.0, 1.0), ("story/iron_tools", 4.0, 2.5), ("story/form_obsidian", 5.0, 1.0),
@@ -30,12 +33,12 @@ fn table_matches_vanilla_story() {
     }
     // 숨김·도전 틀·경험치 보상
     let at_ = &ADV[ix("adventure/adventuring_time")];
-    assert_eq!((at_.disp.frame, at_.xp, at_.criteria.len()), (1, 500, 36));
-    assert!(ADV[ix("nether/all_effects")].disp.hidden);
+    assert_eq!((at_.disp.as_ref().unwrap().frame, at_.xp, at_.criteria.len()), (1, 500, 36));
+    assert!(ADV[ix("nether/all_effects")].disp.as_ref().unwrap().hidden);
     // 모든 아이콘 이름을 1.12 서버 아이템 표에서 찾는다
     crate::ver::set_current(crate::ver::SrvVer::V1_12_2);
-    for a in ADV.iter() {
-        assert!(crate::block::item_by_name(a.disp.icon).is_some(), "아이콘 {}", a.disp.icon);
+    for d in ADV.iter().filter_map(|a| a.disp.as_ref()) {
+        assert!(crate::block::item_by_name(d.icon).is_some(), "아이콘 {}", d.icon);
     }
     crate::ver::set_current(crate::ver::SrvVer::V1_8_9);
 }
@@ -103,5 +106,40 @@ fn predicates() {
     assert_eq!(super::super::names::name_of_saved(&t), Some("wither_skeleton"));
     t.set("SkeletonType", crate::nbt::Tag::Byte(0));
     assert_eq!(super::super::names::name_of_saved(&t), Some("skeleton"));
+    crate::ver::set_current(crate::ver::SrvVer::V1_8_9);
+}
+
+#[test]
+fn triggers_totem_summon_gateway_and_durability() {
+    crate::ver::set_current(crate::ver::SrvVer::V1_12_2);
+    let mut srv = crate::server::test_server("v12adv_trig", 2);
+    srv.props.ver = crate::ver::SrvVer::V1_12_2;
+    let (conn, rx) = crate::conn::Conn::test();
+    std::mem::forget(rx);
+    let mut p = crate::player::Player::new(1, "adv".into(), 1, conn);
+    p.joined = true;
+    p.adv12 = Progress::new(None);
+    p.inv.offhand = Some(crate::proto::Item::new(super::super::shield::TOTEM, 1, 0));
+    srv.players.push(p);
+
+    // 1) used_totem via shield::totem
+    assert!(super::super::shield::totem(&mut srv, 0, false));
+    assert!(srv.players[0].adv12.done(ix("adventure/totem_of_undying")));
+
+    // 2) summoned_entity: iron golem & ender dragon
+    summoned(&mut srv, 0, Ent { name: Some("villager_golem"), pos: (0.0, 64.0, 0.0) });
+    assert!(srv.players[0].adv12.done(ix("adventure/summon_iron_golem")));
+    summoned(&mut srv, 0, Ent { name: Some("ender_dragon"), pos: (0.0, 128.0, 0.0) });
+    assert!(srv.players[0].adv12.done(ix("end/respawn_dragon")));
+
+    // 3) enter_block: end_gateway (209)
+    entered_block(&mut srv, 0, isrv_worldgen::end::END_GATEWAY);
+    assert!(srv.players[0].adv12.done(ix("end/enter_end_gateway")));
+
+    // 4) item_durability_changed: breaking diamond hoe (293, max_damage 1561)
+    let hoe = crate::proto::Item::new(293, 1, 1561);
+    on_item_damaged(&mut srv, 0, &hoe, 1562);
+    assert!(srv.players[0].adv12.done(ix("husbandry/break_diamond_hoe")));
+
     crate::ver::set_current(crate::ver::SrvVer::V1_8_9);
 }

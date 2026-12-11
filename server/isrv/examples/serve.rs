@@ -1,6 +1,6 @@
 //! 러스트 서버를 게임 없이 혼자 띄운다. 표준입력 한 줄 = 서버 명령, `stop` 이면 저장 후 끈다.
 //! 사용: serve <폴더> [포트=25700] [seed=무작위] [주인 이름] [--bind 주소] [--online] [--compression N] [--properties 파일]
-//!      [--threads N] [--gen-budget MS] [--mods 폴더] — 청크 생성 작업 스레드 수(기본 코어-1)와 틱마다 장식 설치 예산(기본 45ms)
+//!      [--threads N] [--gen-budget MS] [--mods 폴더] [--plugins 폴더] — 청크 생성 작업 스레드 수(기본 코어-1)와 틱마다 장식 설치 예산(기본 45ms)
 //!
 //! - 바인드 주소는 기본 127.0.0.1 (이 컴퓨터만). 다른 사람이 붙게 하려면 `--bind 0.0.0.0` 처럼 직접 줘야 한다 —
 //!   server.properties 의 server-ip 는 읽지 않는다 (실수로 바깥에 열리지 않게).
@@ -21,6 +21,8 @@ fn main() {
     let (mut threads, mut budget): (Option<usize>, Option<f64>) = (None, None);
     // ---- mods v5 ---- v5 모드 폴더 (docs/lanes/mods-v5.md). 안 주면 v5 모드를 안 올린다 (예전 그대로)
     let mut mods: Option<String> = None;
+    // ---- isplug ---- 서버 플러그인 폴더 (docs/lanes/isplug.md). 안 주면 플러그인 없음
+    let mut plugins: Option<String> = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -32,6 +34,7 @@ fn main() {
             "--threads" => threads = it.next().map(|s| s.parse().expect("--threads 정수")),
             "--gen-budget" => budget = it.next().map(|s| s.parse().expect("--gen-budget 실수(ms)")),
             "--mods" => mods = it.next(),
+            "--plugins" => plugins = it.next(),
             _ => pos.push(a),
         }
     }
@@ -65,6 +68,7 @@ fn main() {
         o.gen_budget_ms = ms;
     }
     o.mods_dir = mods.map(std::path::PathBuf::from);
+    o.plugins_dir = plugins.map(std::path::PathBuf::from);
     o.create = Some(match &pr {
         Some(p) => mc189_isrv::NewWorld {
             name: file.get("level-name").cloned().unwrap_or_else(|| "world".into()),
@@ -91,6 +95,12 @@ fn main() {
     }
     if public && !o.online_mode {
         eprintln!("[serve] 경고: 바깥 공개 + online-mode 꺼짐 — 누구나 아무 이름(op 이름 포함)으로 들어올 수 있다");
+    }
+    // ---- lanmods ---- 접속자 모드 정책 (server.properties `v6.policy`) — 月蝕 클라가 이 서버에서 어떤 모드를 켤지는 서버 주인이 정한다
+    match mc189_isrv::v6::Policy::from_props(&o.props) {
+        Ok(Some(p)) => eprintln!("[serve] 접속자 모드 정책: {}", p.label()),
+        Ok(None) => eprintln!("[serve] 접속자 모드 정책 없음 — 月蝕 클라는 승인 모드만 켠다 (server.properties 에 v6.policy=allow-all 이면 모든 모드 허용, gameplay 는 v6.policy.allow=+gameplay)"),
+        Err(e) => eprintln!("[serve] 접속자 모드 정책 설정 오류: {e} — 정책을 보내지 않는다"),
     }
     let (wt, gb) = (o.work_threads, o.gen_budget_ms);
     let bind_s = o.bind.clone();

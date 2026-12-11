@@ -4,7 +4,7 @@
 //! 정품 그대로 옮긴 버릇: (1) canPlaceBlockAt 이 거짓이라 공기로 바꾼 뒤에도 같은 틱 안에서 나이를 올리며 flag 4 로
 //! 다시 불을 놓는다(agv.b 첫 줄 뒤 return 이 없다). (2) 나이·확률은 그 틱 처음 읽은 나이(☃xx)로 계산한다.
 
-use crate::randtick::{can_rain_at, mat, solid_top};
+use crate::randtick::{can_rain_at, solid_top};
 use crate::server::Server;
 use crate::tick;
 
@@ -18,14 +18,25 @@ const TABLE: &[(u16, i32, i32)] = &[
     (188, 5, 20), (189, 5, 20), (190, 5, 20), (191, 5, 20), (192, 5, 20),
 ];
 
-/// agv.d(afh) encouragement
+/// agv.d(afh) encouragement (---- engfix ---- v5 모드 블록 = 정의 `fire_spread`)
 pub fn encouragement(id: u16) -> i32 {
+    if id >= crate::v5::BLOCK_MIN {
+        return crate::v5::block::def(id).filter(|d| !d.missing).map(|d| d.fire_spread).unwrap_or(0);
+    }
     TABLE.iter().find(|r| r.0 == id).map(|r| r.1).unwrap_or(0)
 }
 
-/// agv.c(afh) flammability
+/// agv.c(afh) flammability (---- engfix ---- v5 모드 블록 = 정의 `flammability`)
 pub fn flammability(id: u16) -> i32 {
+    if id >= crate::v5::BLOCK_MIN {
+        return crate::v5::block::def(id).filter(|d| !d.missing).map(|d| d.flammability).unwrap_or(0);
+    }
     TABLE.iter().find(|r| r.0 == id).map(|r| r.2).unwrap_or(0)
+}
+
+/// ---- engfix ---- getMaterial() == air: mob/blocks 표는 v5 번호를 공기(0)로 읽어 불이 모드 블록 칸에 번져 덮었다
+fn is_air_cell(state: u16) -> bool {
+    crate::randtick::mat_cell(state) == b'a'
 }
 
 fn id_at(srv: &Server, x: i32, y: i32, z: i32) -> u16 {
@@ -47,7 +58,7 @@ fn neighbor_catches(srv: &Server, x: i32, y: i32, z: i32) -> bool {
 
 /// agv.m(adm, cj) getNeighborEncouragement (공기 칸만)
 fn neighbor_encouragement(srv: &Server, x: i32, y: i32, z: i32) -> i32 {
-    if mat(srv.world.get(x, y, z)) != b'a' {
+    if !is_air_cell(srv.world.get(x, y, z)) {
         return 0;
     }
     FACES.iter().map(|&(dx, dy, dz)| encouragement(id_at(srv, x + dx, y + dy, z + dz))).max().unwrap_or(0)
@@ -181,5 +192,7 @@ fn catch_fire(srv: &mut Server, x: i32, y: i32, z: i32, chance: i32, age: i32) {
         if old >> 4 == 46 {
             crate::tnt::prime_at(srv, x, y, z);
         }
+        // ---- engfix ---- v5 모드 블록의 「불이 붙음」 훅 (TNT 자리를 모드가 채운다)
+        crate::v5::logic::fire(srv, crate::v5::block::hook::CAUGHT_FIRE, x, y, z, old, 0, 0);
     }
 }

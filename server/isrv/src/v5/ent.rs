@@ -103,6 +103,11 @@ pub struct EntDef {
     pub fire_immune: bool,
     /// 멀리 가면 사라짐 (ps.D despawnEntity 의 C() canDespawn). 기본 false
     pub despawn: bool,
+    /// ---- eng3 ---- 걸이 전용 엔티티 (정품 `un` EntityHanging — 그림·액자 꼴). 체력·무적 틱·넉백·죽음 대신 맞으면 부서진다:
+    /// 플레이어 주먹은 `un.l(pk)` hitByEntity → `un.a(ow.a(wn), 0)`, 화살·폭발·눈덩이·번개·떨어지는 블록·모드 hurt 는 `un.a(ow, float)`.
+    /// 불·용암·익사·낙하·벽 낌 같은 몸 피해는 안 받는다 (`un.t_` 가 pk.K 를 안 부름, pr 이 아님).
+    /// `hurt` 훅이 있으면 부수지 않고 사건만 (모드가 `se::remove` 로 부수거나 무시), 없으면 정품처럼 바로 사라지고 정의 drops 를 떨군다
+    pub hanging: bool,
     pub drops: Vec<EntDrop>,
     /// 받을 훅 비트 ([`hook::bit`])
     pub hooks: u8,
@@ -205,6 +210,9 @@ fn boolean(v: &serde_json::Value, k: &str) -> Result<bool, String> {
     }
 }
 
+/// ---- rtmgaps2 ---- 정의 `width`·`height` 하한 (예전 0.1)
+pub const MIN_SIZE: f64 = 0.05;
+
 impl EntDef {
     /// 정의 JSON 읽기 (칸 표는 docs/lanes/mods-v5.md §14)
     pub fn parse(mod_id: &str, json: &[u8]) -> Result<EntDef, String> {
@@ -221,8 +229,10 @@ impl EntDef {
         }
         // pk 기본 setSize(0.6, 1.8)
         // ---- RTM-B ---- 너비 4 → 8 (RTM NGT-1 비행기 5 — 정품 거대 몹 ghast 4 · 위더 0.9 · 용 16)
-        let width = num(&v, "width", 0.1, 8.0, 0.6)? as f32;
-        let height = num(&v, "height", 0.1, 8.0, 1.8)? as f32;
+        // ---- rtmgaps2 ---- 하한 0.1 → 0.05 (RTM 원본 setSize: 총알 EntityBullet 0.05 · 화물 EntityItemContainer 등 0.0625).
+        // 값은 정규 바이트에 f32 비트로 들어가 기존 정의 해시는 그대로
+        let width = num(&v, "width", MIN_SIZE, 8.0, 0.6)? as f32;
+        let height = num(&v, "height", MIN_SIZE, 8.0, 1.8)? as f32;
         let eye = num(&v, "eye", 0.0, height as f64, (height * 0.85) as f64)? as f32;
         let health = num(&v, "health", 1.0, 1024.0, 20.0)? as f32;
         let speed = num(&v, "speed", 0.0, 1024.0, 0.699999988079071)?;
@@ -299,6 +309,7 @@ impl EntDef {
             talk,
             fire_immune: boolean(&v, "fire_immune")?,
             despawn: boolean(&v, "despawn")?,
+            hanging: boolean(&v, "hanging")?, // ---- eng3 ----
             drops,
             hooks,
             egg,
@@ -325,7 +336,8 @@ impl EntDef {
         s(&mut o, self.hurt_sound);
         s(&mut o, self.death_sound);
         o.extend(self.talk.to_be_bytes());
-        o.push(self.fire_immune as u8 | (self.despawn as u8) << 1);
+        // ---- eng3 ---- 걸이 깃발 bit2 (안 쓰면 0 → 옛 모드 해시 그대로)
+        o.push(self.fire_immune as u8 | (self.despawn as u8) << 1 | (self.hanging as u8) << 2);
         o.push(self.hooks);
         o.push(self.drops.len() as u8);
         for d in &self.drops {
@@ -455,6 +467,18 @@ pub fn src_code(s: &crate::mob::living::Source) -> i32 {
         S::InWall => src::WALL,
         _ => src::OTHER,
     }
+}
+
+/// ---- eng3 ---- 걸이 전용 모드 엔티티인가 (정의 `"hanging": true`)
+pub fn is_hanging(m: &crate::mob::Mob) -> bool {
+    matches!(&m.x, crate::mob::Extra::V5(v) if v.def.hanging)
+}
+
+/// ---- eng3 ---- 걸이 엔티티가 받는 피해 원인: 플레이어·몹·화살(눈덩이·낚싯대 같은 던진 것 포함)·폭발·번개·떨어지는 블록·/kill.
+/// 정품 un 은 pk.K(불·용암)·pr(익사·낙하·벽 낌)를 안 거치고, 물약·가디언 광선·가시(간접 마법)는 산 것(pr)만 고르므로 그 원인은 오지 않는다
+pub fn hanging_takes(s: &crate::mob::living::Source) -> bool {
+    use crate::mob::living::Source as S;
+    matches!(s, S::Player { .. } | S::Mob { .. } | S::Arrow { .. } | S::Explosion { .. } | S::Lightning | S::Anvil | S::FallingBlock | S::OutOfWorld)
 }
 
 /// living.rs attack_base 끝 / on_death 에서: 받는 훅이면 사건을 쌓는다

@@ -197,6 +197,15 @@ fn 트랩과_종류_상한() {
     let t = std::time::Instant::now();
     event::fire(&mut srv, Event::post(kind::CHAT, vec![1.0]).with_data("x"));
     assert!(t.elapsed() < std::time::Duration::from_secs(2));
+    // ---- regfix ---- 한 번 끊긴 것은 그 호출만 실패, 10 초 안 3 번째에 내림 (v5/cut.rs). 예산 창이 차면 건너뛰므로 틱을 사이에 둔다
+    assert!(alive(&srv, "looper"));
+    for _ in 0..20 {
+        if !alive(&srv, "looper") {
+            break;
+        }
+        srv.v5.as_mut().unwrap().runner.as_mut().unwrap().tick();
+        event::fire(&mut srv, Event::post(kind::CHAT, vec![1.0]).with_data("x"));
+    }
     assert!(!alive(&srv, "looper"), "무한 루프 모드는 내림");
     assert!(alive(&srv, "spin"));
     for k in 0..50 {
@@ -300,5 +309,20 @@ fn 구독이_없으면_사건이_없다() {
     }
     let (i, _rx) = add_player(&mut srv, "p");
     assert!(crate::dig::harvest(&mut srv, i, (1, 3, 1)), "막는 모드가 있어도 구독이 없으면 정품대로 부서짐");
+    done(srv, base);
+}
+
+/// ---- EK-08 ---- WORLD_SAVE: 구독한 모드는 저장 직전 [flush] 를 받는다. 시험 모드는 flush=1 이면 트랩 → 내려감
+#[test]
+fn 세계_저장_알림() {
+    let ev = "(if (f64.eq (f64.load (i32.const 8200)) (f64.const 1)) (then unreachable)) (i32.const 0)";
+    let m = ev_mod("saver", &sub(kind::WORLD_SAVE, PRE | POST, 0), ev, "");
+    let (mut srv, base) = with_mods("wsave", &[("a.wasm", m)]);
+    assert!(event::wants(&srv, kind::WORLD_SAVE, POST), "구독됨");
+    assert!(!event::wants(&srv, kind::WORLD_SAVE, PRE), "PRE 는 없다");
+    srv.save_all();
+    assert!(alive(&srv, "saver"), "flush=0 저장은 그냥 받음");
+    srv.save_all_flush();
+    assert!(!alive(&srv, "saver"), "flush=1 저장을 받아 트랩으로 내려감 — 사건이 갔다");
     done(srv, base);
 }

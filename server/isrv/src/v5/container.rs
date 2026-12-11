@@ -182,13 +182,14 @@ fn insert(t: &Target, it: Item, sd: Option<u8>, simulate: bool) -> i32 {
 }
 
 pub fn link(l: &mut Linker<SState>) {
+    use crate::v5::hosttrace::HostLink;
     // 칸 수 (큰 상자 54, 그 자리에 인벤토리가 없으면 -1)
-    l.func_wrap(M, "size", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32| -> i32 {
+    l.host(M, "size", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         target(srv, x, y, z).map(|t| t.slots.len() as i32).unwrap_or(-1)
     })
     .unwrap();
-    l.func_wrap(M, "get", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, slot: i32, p: i32| -> i32 {
+    l.host(M, "get", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, slot: i32, p: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         let Some(t) = target(srv, x, y, z) else { return -1 };
         if slot < 0 || slot as usize >= t.slots.len() {
@@ -199,7 +200,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // 내 컨테이너 칸 쓰기 (id -1 또는 개수 0 = 비움). NBT 태그는 없어진다. changed 훅은 안 부름 (모드 자신의 쓰기)
-    l.func_wrap(M, "set", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, slot: i32, id: i32, count: i32, damage: i32| -> i32 {
+    l.host(M, "set", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, slot: i32, id: i32, count: i32, damage: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         let mid = c.data().id.clone();
         if !own(srv, &mid, x, y, z) {
@@ -222,7 +223,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // 창 진행값 (S31) — 연 사람에게 다음 틱 보낸다
-    l.func_wrap(M, "prop", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, k: i32, v: i32| -> i32 {
+    l.host(M, "prop", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, k: i32, v: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         let mid = c.data().id.clone();
         if !own(srv, &mid, x, y, z) || tiles::ensure(srv, (x, y, z)).is_none() {
@@ -243,7 +244,7 @@ pub fn link(l: &mut Linker<SState>) {
         0
     })
     .unwrap();
-    l.func_wrap(M, "prop_get", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, k: i32| -> i32 {
+    l.host(M, "prop_get", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, k: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         if tiles::ensure(srv, (x, y, z)).is_none() || k < 0 {
             return -1;
@@ -252,7 +253,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // 창을 연 사람 수 (aky.l numPlayersUsing 과 같은 뜻)
-    l.func_wrap(M, "viewers", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32| -> i32 {
+    l.host(M, "viewers", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         if tiles::ensure(srv, (x, y, z)).is_none() {
             return -1;
@@ -261,7 +262,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // 아이템 핸들러: 넣기 (face = 그 블록의 어느 면으로 들어가나, -1 = 면 없음). 넣은 개수. 태그 있는 아이템은 transfer 로
-    l.func_wrap(M, "insert", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, face: i32, id: i32, count: i32, damage: i32, simulate: i32| -> i32 {
+    l.host(M, "insert", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, face: i32, id: i32, count: i32, damage: i32, simulate: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         let Some(sd) = side(face) else { return -1 };
         if crate::block::item(id).is_none() || !(1..=64).contains(&count) || !(0..=32767).contains(&damage) {
@@ -272,7 +273,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // 빼기: 그 면에서 꺼낼 수 있는 첫 칸(태그 없는 것)에서 max 개까지 → ptr 8바이트. 뺀 개수 (0 = 없음)
-    l.func_wrap(M, "extract", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, face: i32, max: i32, simulate: i32, p: i32| -> i32 {
+    l.host(M, "extract", |mut c: Caller<'_, SState>, x: i32, y: i32, z: i32, face: i32, max: i32, simulate: i32, p: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         let Some(sd) = side(face) else { return -1 };
         if !(1..=64).contains(&max) {
@@ -302,7 +303,7 @@ pub fn link(l: &mut Linker<SState>) {
     .unwrap();
     // 옮기기: 앞 컨테이너(면 f1)에서 뒤 컨테이너(면 f2)로 max 개까지, NBT 태그 그대로 (호퍼 push 와 같은 순서: 꺼낼 수 있는 첫 칸부터,
     // 받는 쪽에 하나도 안 들어가면 다음 칸). 옮긴 개수
-    l.func_wrap(M, "transfer", |mut c: Caller<'_, SState>, x1: i32, y1: i32, z1: i32, f1: i32, x2: i32, y2: i32, z2: i32, f2: i32, max: i32| -> i32 {
+    l.host(M, "transfer", |mut c: Caller<'_, SState>, x1: i32, y1: i32, z1: i32, f1: i32, x2: i32, y2: i32, z2: i32, f2: i32, max: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         let (Some(s1), Some(s2)) = (side(f1), side(f2)) else { return -1 };
         if !(1..=64).contains(&max) || (x1, y1, z1) == (x2, y2, z2) {
@@ -333,7 +334,7 @@ pub fn link(l: &mut Linker<SState>) {
     .unwrap();
 
     // 화로 표 (정품 abo FurnaceRecipes.getSmeltingResult + v5 화로 조합법) — 결과 8바이트, 없으면 -1. 서버 밖에서도 된다
-    l.func_wrap(M, "smelt", |mut c: Caller<'_, SState>, id: i32, damage: i32, p: i32| -> i32 {
+    l.host(M, "smelt", |mut c: Caller<'_, SState>, id: i32, damage: i32, p: i32| -> i32 {
         if !(0..=i16::MAX as i32).contains(&id) || !(0..=32767).contains(&damage) {
             return -1;
         }
@@ -343,7 +344,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // 연료 틱 (정품 alh.b getItemBurnTime + v5 아이템 fuel). 연료가 아니면 0
-    l.func_wrap(M, "fuel", |_c: Caller<'_, SState>, id: i32, damage: i32| -> i32 {
+    l.host(M, "fuel", |_c: Caller<'_, SState>, id: i32, damage: i32| -> i32 {
         if !(0..=i16::MAX as i32).contains(&id) {
             return -1;
         }
@@ -352,10 +353,10 @@ pub fn link(l: &mut Linker<SState>) {
     .unwrap();
 
     // 아이템 최대 개수 (zw.j getItemStackLimit — 정품·v5 아이템 표). 없는 아이템 -1
-    l.func_wrap(M, "max_stack", |_c: Caller<'_, SState>, id: i32| -> i32 { crate::block::item(id).map(|r| r.stack as i32).unwrap_or(-1) }).unwrap();
+    l.host(M, "max_stack", |_c: Caller<'_, SState>, id: i32| -> i32 { crate::block::item(id).map(|r| r.stack as i32).unwrap_or(-1) }).unwrap();
 
     // ---------------------------------------------------------------- mc_store (세계마다 모드마다 키-값)
-    l.func_wrap(MS, "get", |mut c: Caller<'_, SState>, kp: i32, kl: i32, out: i32, cap: i32| -> i32 {
+    l.host(MS, "get", |mut c: Caller<'_, SState>, kp: i32, kl: i32, out: i32, cap: i32| -> i32 {
         let Some((mem, st)) = mem_of(&mut c) else { return -1 };
         let Some(k) = slice(mem, kp, kl).map(|k| k.to_vec()) else { return -1 };
         let Some(v) = st.store.get(&k).map(|v| v.to_vec()) else { return -1 };
@@ -366,21 +367,21 @@ pub fn link(l: &mut Linker<SState>) {
         v.len() as i32
     })
     .unwrap();
-    l.func_wrap(MS, "set", |mut c: Caller<'_, SState>, kp: i32, kl: i32, vp: i32, vl: i32| -> i32 {
+    l.host(MS, "set", |mut c: Caller<'_, SState>, kp: i32, kl: i32, vp: i32, vl: i32| -> i32 {
         let Some((mem, st)) = mem_of(&mut c) else { return -1 };
         let (Some(k), Some(v)) = (slice(mem, kp, kl), slice(mem, vp, vl)) else { return -1 };
         let (k, v) = (k.to_vec(), v.to_vec());
         if st.store.set(&k, &v) { 0 } else { -1 }
     })
     .unwrap();
-    l.func_wrap(MS, "del", |mut c: Caller<'_, SState>, kp: i32, kl: i32| -> i32 {
+    l.host(MS, "del", |mut c: Caller<'_, SState>, kp: i32, kl: i32| -> i32 {
         let Some((mem, st)) = mem_of(&mut c) else { return -1 };
         let Some(k) = slice(mem, kp, kl).map(|k| k.to_vec()) else { return -1 };
         if st.store.del(&k) { 0 } else { -1 }
     })
     .unwrap();
     // 접두사 키 목록 (u16le 길이 + 키 …) — 돌려주는 값 = 전체 바이트 (모자라면 앞부분만)
-    l.func_wrap(MS, "keys", |mut c: Caller<'_, SState>, pp: i32, pl: i32, out: i32, cap: i32| -> i32 {
+    l.host(MS, "keys", |mut c: Caller<'_, SState>, pp: i32, pl: i32, out: i32, cap: i32| -> i32 {
         let Some((mem, st)) = mem_of(&mut c) else { return -1 };
         let Some(pre) = slice(mem, pp, pl).map(|k| k.to_vec()) else { return -1 };
         let v = st.store.keys(&pre);
@@ -391,6 +392,6 @@ pub fn link(l: &mut Linker<SState>) {
         v.len() as i32
     })
     .unwrap();
-    l.func_wrap(MS, "used", |c: Caller<'_, SState>| -> i32 { c.data().store.used() as i32 }).unwrap();
-    l.func_wrap(MS, "quota", |_c: Caller<'_, SState>| -> i32 { super::store::TOTAL_MAX as i32 }).unwrap();
+    l.host(MS, "used", |c: Caller<'_, SState>| -> i32 { c.data().store.used() as i32 }).unwrap();
+    l.host(MS, "quota", |_c: Caller<'_, SState>| -> i32 { super::store::TOTAL_MAX as i32 }).unwrap();
 }

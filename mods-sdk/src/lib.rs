@@ -18,6 +18,8 @@
 extern crate alloc;
 
 pub mod anim;
+/// 키프레임 애니메이션 라이브러리 — 클라 `mc_anim` (모든 abi) · 서버 `mc_srv_anim` (docs/lanes/animlib.md)
+pub mod animlib;
 pub mod block;
 pub mod board;
 /// (v7) 몸 — 서버 `mc_srv_body` (abi 7, docs/lanes/mods-v7.md)
@@ -53,7 +55,7 @@ pub mod p4;
 pub mod pose;
 /// (v4) 렌더 — 후처리·모델 교체·동적 조명 (import 모듈 `mc_render`, docs/lanes/mods-v4-render.md)
 pub mod render;
-/// (v7) 3D 메시·고정 묶음·모델팩 (import 모듈 `mc_draw3`, docs/lanes/mods-v7-render.md)
+/// (v4) 3D 메시·고정 묶음·모델팩 (import 모듈 `mc_draw3`, `mc_abi >= 4` 면 링크 — v7 작업 때 들어옴, docs/lanes/mods-v7-render.md)
 pub mod draw3;
 /// (rtmpack, v7) 서버 모드 팩 읽기 (import 모듈 `mc_srv_pack`, docs/lanes/rtm-pack.md)
 pub mod srvpack;
@@ -71,6 +73,8 @@ pub mod srvent;
 // ---- mods v6 서버 ---- 서버 상태·이벤트 버스·모드 패킷 (docs/lanes/mods-v6-server.md)
 pub mod srvdata;
 pub mod srvevent;
+/// ---- isplug ---- 서버 플러그인 (import 모듈 `mc_plugin`, docs/lanes/isplug.md) — [`mc189_plugin!`]
+pub mod plugin;
 pub mod net;
 /// (v5 5단계) 몹 모양 — 클라 `mc_ent` (mc_client_init 안에서만)
 pub mod ent;
@@ -87,6 +91,10 @@ pub mod ver;
 /// ---- modev ---- ExtendVERSION 쓰기 도우미 — 버전마다 다른 정품 UI 배치·소리 이름을 맞춰 준다 (docs/lanes/extendversion.md)
 pub mod ev;
 pub mod world;
+/// ---- sdkfriendly ---- 매크로 하나로 모드 만들기 ([`veil_mod!`])
+pub mod veil;
+/// ---- sdkfriendly ---- `use mc189_mod_sdk::prelude::*;` 한 줄로 자주 쓰는 것 전부 (`format!`·`String`·`Vec` 포함)
+pub mod prelude;
 
 pub use types::{ClientV1, EffectV2, EntityV2, ItemV2, PlayerV1};
 
@@ -106,7 +114,7 @@ pub const ABI_VERSION_V7: u32 = 7;
 pub const SDK_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 매크로가 섹션에 적는 SDK 판 (매크로 안에서는 `env!` 가 모드 크레이트 판이 되므로 글자로 둔다 — 시험이 SDK_VERSION 과 같은지 본다)
 #[doc(hidden)]
-pub const __SDK_VERSION_LIT: &str = "0.5.0";
+pub const __SDK_VERSION_LIT: &str = "0.5.2";
 
 /// `subscribe` 마스크 비트.
 pub mod sub {
@@ -295,7 +303,10 @@ pub mod __private {
             }
             super::kind::SCREEN_CLOSE => Event::ScreenClose,
             super::kind::OPEN_SETTINGS => Event::OpenSettings,
-            super::kind::POSE => Event::Pose(pose::Pose::from_bytes(data)?),
+            super::kind::POSE => {
+                pose::stash(data);
+                Event::Pose(pose::Pose::from_bytes(data)?)
+            }
             // 내놓은 함수가 없는 모드(부르기만 하는 쪽)는 호스트가 canonical 17 ModReply 를 보낸다
             super::kind::MOD_CALL if !crate::modapi::exported() => {
                 if data.len() < 5 {
@@ -338,6 +349,55 @@ pub mod __private {
 
     fn le4(d: &[u8], o: usize) -> [u8; 4] {
         [d[o], d[o + 1], d[o + 2], d[o + 3]]
+    }
+
+    /// ---- sdkfriendly ---- `s` 안에 `pat` 이 몇 번 (const)
+    pub const fn count(s: &str, pat: &str) -> usize {
+        let (s, p) = (s.as_bytes(), pat.as_bytes());
+        let mut n = 0;
+        let mut i = 0;
+        while i + p.len() <= s.len() {
+            let mut k = 0;
+            while k < p.len() && s[i + k] == p[k] {
+                k += 1;
+            }
+            if k == p.len() {
+                n += 1;
+            }
+            i += 1;
+        }
+        n
+    }
+
+    /// ---- sdkfriendly ---- [`veil_mod!`](crate::veil_mod) 매니페스트 검사 (컴파일 때)
+    pub const fn veil_check_json(j: &str) {
+        if count(j, "\"id\":\"") != 1 {
+            panic!("veil_mod!: `id: \"my_mod\"` 칸이 없거나 두 번 있다 (꼭 한 번)");
+        }
+        if count(j, "\"name\":\"") != 1 {
+            panic!("veil_mod!: `name: \"…\"` 칸이 없거나 두 번 있다 (꼭 한 번)");
+        }
+        if count(j, "\"version\":\"") != 1 {
+            panic!("veil_mod!: `version: \"0.1.0\"` 칸이 없거나 두 번 있다 (꼭 한 번)");
+        }
+        let keys = ["\"side\":", "\"category\":", "\"groups\":", "\"caps\":", "\"depends\":"];
+        let mut i = 0;
+        while i < keys.len() {
+            if count(j, keys[i]) > 1 {
+                panic!("veil_mod!: side·category·groups·caps·depends 중 하나를 두 번 썼다");
+            }
+            i += 1;
+        }
+    }
+
+    /// ---- sdkfriendly ---- [`veil_mod!`](crate::veil_mod) 판 검사 (컴파일 때)
+    pub const fn veil_check_abi(abi: u32, v5: bool) {
+        if !crate::compat::known(abi) {
+            panic!("veil_mod!: abi 는 1·2·3·4·5·7 중 하나 (6 은 없다 — v6 기능은 groups 로 쓴다). 모르겠으면 abi 칸을 지우면 매크로가 고른다");
+        }
+        if v5 && abi < 5 {
+            panic!("veil_mod!: 블록·아이템·서버 칸(content·common·client·server_*·event·*_hook …)을 쓰는 모드는 abi 5 나 7 이다 — abi 칸을 지우면 알아서 5");
+        }
     }
 
     pub const fn json_bytes<const N: usize>(s: &str) -> [u8; N] {
@@ -387,7 +447,7 @@ pub mod __private {
 #[macro_export]
 macro_rules! mc189_mod_v5 {
     ($(abi = $abi:literal,)? id = $id:literal, name = $name:literal, version = $ver:literal, description = $desc:literal,
-     authors = [$first:literal $(, $rest:literal)* $(,)?] $(, groups = [$g0:literal $(, $g:literal)* $(,)?])? $(, side = $side:literal)?, common = $common:path
+     authors = [$first:literal $(, $rest:literal)* $(,)?] $(, groups = [$g0:literal $(, $g:literal)* $(,)?])? $(, depends = [$d0:literal $(, $d:literal)* $(,)?])? $(, side = $side:literal)?, common = $common:path
      $(, client = $client:path)? $(, server_tick = $tick:path)?
      $(, block_hook = $bhook:path)? $(, client_te = $cte:path)? $(, item_hook = $ihook:path)? $(, ent_hook = $ehook:path)?
      $(, server_init = $sinit:path)? $(, event = $evf:path)? $(, net_recv = $nrf:path)? $(, container_hook = $chook:path)? $(, container_draw = $cdraw:path)? $(,)?) => {
@@ -395,8 +455,9 @@ macro_rules! mc189_mod_v5 {
             const JSON: &str = concat!(
                 "{\"id\":\"", $id, "\",\"name\":\"", $name, "\",\"version\":\"", $ver,
                 "\",\"description\":\"", $desc, "\",\"authors\":[\"", $first, "\""
-                $(, ",\"", $rest, "\"")*, "],\"sdk\":\"0.5.0\""
+                $(, ",\"", $rest, "\"")*, "],\"sdk\":\"0.5.2\""
                 $(, ",\"groups\":[\"", $g0, "\"" $(, ",\"", $g, "\"")*, "]")?
+                $(, ",\"depends\":[\"", $d0, "\"" $(, ",\"", $d, "\"")*, "]")?
                 $(, ",\"side\":\"", $side, "\"")?, "}"
             );
             #[link_section = "mc189-mod"]
@@ -503,6 +564,101 @@ macro_rules! mc189_mod_v5 {
     };
 }
 
+/// ---- isplug ---- Umbra **서버 플러그인** (docs/lanes/isplug.md). `plugins/<이름>.wasm` 으로 서버에만 둔다 (클라에 안 감).
+///
+/// ```ignore
+/// fn enable() { plugin::command(&plugin::Command { name: "spawn", ..Default::default() }); }
+/// fn event(e: &srvevent::Event) -> bool { false }
+/// mc189_plugin!(id = "welcome", name = "Welcome", version = "1.0.0", description = "환영", authors = ["나"],
+///     depend = ["core"], softdepend = ["chat"], loadbefore = ["late"],
+///     permissions = [("welcome.spawn", "true", "/spawn 쓰기"), ("welcome.admin", "op", "관리")],
+///     enable = enable, disable = disable, tick = tick, event = event);
+/// ```
+/// - `enable`: 켤 때 한 번 (`mc_server_init`) — 명령·구독·작업 등록. 아직 서버를 안 본다 (플레이어에게 말하려면 `run_later(0, …)`).
+/// - `disable`: 끌 때·다시 불러오기 직전 한 번 (`mc_plugin_disable`) — 저장 등. 작업·구독·명령은 Umbra 가 지운다.
+/// - `tick`: 틱마다 (`mc_server_tick`, 예산은 모드와 같다).
+/// - `event`: [`srvevent`] 사건 + 내 명령(CMD_RUN·CMD_COMPLETE) + 작업([`plugin::kind::TASK`]) + 서비스 바뀜([`plugin::kind::SERVICE`]). true = 막기.
+/// - ---- isplug2 ---- `service`: 다른 플러그인이 내 서비스를 부를 때 (`mc_plugin_service`) — `fn(&plugin::ServiceRequest) -> Result<String, String>`
+///   (Err = 거절, 글은 부른 쪽에 [`plugin::ServiceError::Refused`] 로 간다).
+/// `depend`·`softdepend`·`loadbefore`·`permissions`(노드, 기본값 true·false·op·not_op, 설명)·
+/// `provides`(내놓는 서비스)·`uses`(꼭 쓰는 서비스)·`softuses`(있으면 쓰는 서비스)는 선택. 문자열에 `"`·`\` 금지.
+#[macro_export]
+macro_rules! mc189_plugin {
+    (id = $id:literal, name = $name:literal, version = $ver:literal, description = $desc:literal,
+     authors = [$first:literal $(, $rest:literal)* $(,)?]
+     $(, depend = [$($dep:literal),* $(,)?])?
+     $(, softdepend = [$($sdep:literal),* $(,)?])?
+     $(, loadbefore = [$($lb:literal),* $(,)?])?
+     $(, permissions = [$(($pn:literal, $pd:literal, $pdesc:literal)),* $(,)?])?
+     $(, provides = [$($prov:literal),* $(,)?])?
+     $(, uses = [$($use:literal),* $(,)?])?
+     $(, softuses = [$($suse:literal),* $(,)?])?
+     , enable = $enable:path $(, disable = $disable:path)? $(, tick = $tick:path)? $(, event = $evf:path)? $(, service = $svcf:path)? $(,)?) => {
+        const _: () = {
+            const JSON: &str = concat!(
+                "{\"id\":\"", $id, "\",\"name\":\"", $name, "\",\"version\":\"", $ver,
+                "\",\"description\":\"", $desc, "\",\"authors\":[\"", $first, "\""
+                $(, ",\"", $rest, "\"")*, "],\"sdk\":\"0.5.2\",\"side\":\"server\",\"plugin\":{\"depend\":["
+                $($(, "\"", $dep, "\",")*)?, "\"\"],\"softdepend\":["
+                $($(, "\"", $sdep, "\",")*)?, "\"\"],\"loadbefore\":["
+                $($(, "\"", $lb, "\",")*)?, "\"\"],\"permissions\":{"
+                $($(, "\"", $pn, "\":{\"default\":\"", $pd, "\",\"description\":\"", $pdesc, "\"},")*)?, "\"\":null},\"provides\":["
+                $($(, "\"", $prov, "\",")*)?, "\"\"],\"uses\":["
+                $($(, "\"", $use, "\",")*)?, "\"\"],\"softuses\":["
+                $($(, "\"", $suse, "\",")*)?, "\"\"]}}"
+            );
+            #[link_section = "mc189-mod"]
+            static INFO: [u8; JSON.len()] = $crate::__private::json_bytes::<{ JSON.len() }>(JSON);
+
+            #[no_mangle]
+            pub extern "C" fn mc_abi() -> u32 {
+                $crate::ABI_VERSION_V5
+            }
+            #[no_mangle]
+            pub extern "C" fn mc_alloc(len: u32) -> u32 {
+                $crate::rt::event_buf(len)
+            }
+            /// 플러그인은 등록이 없다 (빈 공통 초기화 — Veil v5 표시)
+            #[no_mangle]
+            pub extern "C" fn mc_common_init() {}
+            #[no_mangle]
+            pub extern "C" fn mc_server_init() {
+                $enable();
+            }
+            $(
+            #[no_mangle]
+            pub extern "C" fn mc_plugin_disable() {
+                $disable();
+            }
+            )?
+            $(
+            #[no_mangle]
+            pub extern "C" fn mc_server_tick() {
+                $tick();
+            }
+            )?
+            #[no_mangle]
+            pub extern "C" fn mc_server_event(_kind: i32, _phase: i32) -> i32 {
+                #[allow(unused_variables)]
+                let e = match $crate::srvevent::current() {
+                    Some(e) => e,
+                    None => return 0,
+                };
+                #[allow(unused_mut, unused_assignments)]
+                let mut r = false;
+                $( r = $evf(&e); )?
+                r as i32
+            }
+            $(
+            #[no_mangle]
+            pub extern "C" fn mc_plugin_service(slot: i32) -> i32 {
+                $crate::plugin::__service_return($svcf(&$crate::plugin::ServiceRequest { slot }))
+            }
+            )?
+        };
+    };
+}
+
 /// (HUD 배치 편집) [`hud::part`] 조각의 id·이름표 — 커스텀 섹션 `mc189-hud` 에 적는다 (순서 = 조각 번호).
 /// id 는 `[a-z0-9_]{1,32}`. `mc189-mod` 와 따로 둔 섹션이라 옛 게임은 읽지 않는다 (모드는 그대로 돈다).
 ///
@@ -579,7 +735,7 @@ macro_rules! mc189_mod {
      description = $desc:literal, authors = [$($a:literal),+ $(,)?],
      groups = [$g0:literal $(, $g:literal)* $(,)?], depends = [$d0:literal $(, $d:literal)* $(,)?] $(,)?) => {
         $crate::mc189_mod!(@body $ty, $crate::ABI_VERSION_V4,
-            [",\"sdk\":\"0.5.0\",\"caps\":[],\"groups\":[\"", $g0, "\"" $(, ",\"", $g, "\"")*, "],\"depends\":[\"", $d0, "\"" $(, ",\"", $d, "\"")*, "]"],
+            [",\"sdk\":\"0.5.2\",\"caps\":[],\"groups\":[\"", $g0, "\"" $(, ",\"", $g, "\"")*, "],\"depends\":[\"", $d0, "\"" $(, ",\"", $d, "\"")*, "]"],
             id = $id, name = $name, version = $ver, description = $desc, authors = [$($a),+]);
         $crate::mc189_mod!(@world $ty);
     };
@@ -590,7 +746,7 @@ macro_rules! mc189_mod {
      description = $desc:literal, authors = [$($a:literal),+ $(,)?], caps = [$c0:literal $(, $c:literal)* $(,)?],
      groups = [$g0:literal $(, $g:literal)* $(,)?] $(,)?) => {
         $crate::mc189_mod!(@body $ty, $crate::ABI_VERSION_V4,
-            [",\"sdk\":\"0.5.0\",\"caps\":[\"", $c0, "\"" $(, ",\"", $c, "\"")*, "],\"groups\":[\"", $g0, "\"" $(, ",\"", $g, "\"")*, "]"],
+            [",\"sdk\":\"0.5.2\",\"caps\":[\"", $c0, "\"" $(, ",\"", $c, "\"")*, "],\"groups\":[\"", $g0, "\"" $(, ",\"", $g, "\"")*, "]"],
             id = $id, name = $name, version = $ver, description = $desc, authors = [$($a),+]);
         $crate::mc189_mod!(@world $ty);
     };
@@ -598,7 +754,7 @@ macro_rules! mc189_mod {
      description = $desc:literal, authors = [$($a:literal),+ $(,)?] $(, caps = [])?,
      groups = [$g0:literal $(, $g:literal)* $(,)?] $(,)?) => {
         $crate::mc189_mod!(@body $ty, $crate::ABI_VERSION_V4,
-            [",\"sdk\":\"0.5.0\",\"caps\":[],\"groups\":[\"", $g0, "\"" $(, ",\"", $g, "\"")*, "]"],
+            [",\"sdk\":\"0.5.2\",\"caps\":[],\"groups\":[\"", $g0, "\"" $(, ",\"", $g, "\"")*, "]"],
             id = $id, name = $name, version = $ver, description = $desc, authors = [$($a),+]);
         $crate::mc189_mod!(@world $ty);
     };
@@ -608,20 +764,20 @@ macro_rules! mc189_mod {
     };
     ($ty:ty, abi = 4, id = $id:literal, name = $name:literal, version = $ver:literal,
      description = $desc:literal, authors = [$($a:literal),+ $(,)?], caps = [$c0:literal $(, $c:literal)* $(,)?] $(,)?) => {
-        $crate::mc189_mod!(@body $ty, $crate::ABI_VERSION_V4, [",\"sdk\":\"0.5.0\",\"caps\":[\"", $c0, "\"" $(, ",\"", $c, "\"")*, "]"],
+        $crate::mc189_mod!(@body $ty, $crate::ABI_VERSION_V4, [",\"sdk\":\"0.5.2\",\"caps\":[\"", $c0, "\"" $(, ",\"", $c, "\"")*, "]"],
             id = $id, name = $name, version = $ver, description = $desc, authors = [$($a),+]);
         $crate::mc189_mod!(@world $ty);
     };
     // (mods v6) v4 모드도 매니페스트 `groups` 를 적을 수 있다 — 예: `groups = ["base", "gameplay"]` (docs/lanes/mods-v6.md §1.2)
     ($ty:ty, abi = 4, id = $id:literal, name = $name:literal, version = $ver:literal,
      description = $desc:literal, authors = [$($a:literal),+ $(,)?], groups = [$g0:literal $(, $g:literal)* $(,)?] $(,)?) => {
-        $crate::mc189_mod!(@body $ty, $crate::ABI_VERSION_V4, [",\"sdk\":\"0.5.0\",\"caps\":[],\"groups\":[\"", $g0, "\"" $(, ",\"", $g, "\"")*, "]"],
+        $crate::mc189_mod!(@body $ty, $crate::ABI_VERSION_V4, [",\"sdk\":\"0.5.2\",\"caps\":[],\"groups\":[\"", $g0, "\"" $(, ",\"", $g, "\"")*, "]"],
             id = $id, name = $name, version = $ver, description = $desc, authors = [$($a),+]);
         $crate::mc189_mod!(@world $ty);
     };
     ($ty:ty, abi = 4, id = $id:literal, name = $name:literal, version = $ver:literal,
      description = $desc:literal, authors = [$($a:literal),+ $(,)?] $(,)?) => {
-        $crate::mc189_mod!(@body $ty, $crate::ABI_VERSION_V4, [",\"sdk\":\"0.5.0\",\"caps\":[]"],
+        $crate::mc189_mod!(@body $ty, $crate::ABI_VERSION_V4, [",\"sdk\":\"0.5.2\",\"caps\":[]"],
             id = $id, name = $name, version = $ver, description = $desc, authors = [$($a),+]);
         $crate::mc189_mod!(@world $ty);
     };
@@ -840,6 +996,30 @@ mod tests {
         e.extend_from_slice(b"wave");
         assert!(matches!(parse_event(kind::EMOTE, &e), Some(Event::Emote { entity: 7, start_tick: 123, looping: true, name: "wave" })));
         assert!(parse_event(kind::EMOTE, &e[..9]).is_none());
+    }
 
+    #[test]
+    fn v5_매크로_depends_문법() {
+        // 컴파일 검증: depends 인자가 붙은 mc189_mod_v5! 가 정상 전개되는지 (모듈 안에 격리)
+        #[allow(dead_code)]
+        mod m {
+            fn c() {}
+            crate::mc189_mod_v5!(
+                abi = 7,
+                id = "dep_demo",
+                name = "의존 시험",
+                version = "0.1.0",
+                description = "시험",
+                authors = ["shino"],
+                groups = ["base"],
+                depends = ["rtmdata", "extendversion@>=1.0"],
+                common = c,
+            );
+        }
+        // mc_abi 는 #[no_mangle] extern "C" 로 내보내짐
+        extern "C" {
+            fn mc_abi() -> u32;
+        }
+        assert_eq!(unsafe { mc_abi() }, 7);
     }
 }

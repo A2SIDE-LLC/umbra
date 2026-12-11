@@ -110,7 +110,7 @@ mod tests {
 
 /// 이 스레드의 서버가 1.12.2 인가 (버전 사슬 `ver::current()` — server::start_inner 가 적재·서버 두 스레드에 맞춤)
 pub fn on() -> bool {
-    crate::ver::current() == crate::ver::SrvVer::V1_12_2
+    crate::ver::current().v19()
 }
 
 /// 1.8.9 표에 없는 1.12.2 아이템 (방패 442·겉날개 443·토템 449 … 블록 아이템 198..=255) — 표는 v1122/tables.rs ITEMS12

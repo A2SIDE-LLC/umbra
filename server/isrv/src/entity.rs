@@ -214,6 +214,12 @@ pub fn spawn_item_motion(srv: &mut Server, x: f64, y: f64, z: f64, item: Item, v
     add(srv, Entity::new(eid, Kind::Item { item, pickup_delay: 10, thrower: None }, x, y, z, vx, vy, vz));
 }
 
+/// ---- blk1165 ---- spawn_item_motion 에 줍기 지연을 넘김 (1.16 aoq Containers.dropItemStack: new bcv 그대로 → 0)
+pub fn spawn_item_motion_delay(srv: &mut Server, x: f64, y: f64, z: f64, item: Item, vx: f64, vy: f64, vz: f64, delay: i32) {
+    let eid = next_eid(srv);
+    add(srv, Entity::new(eid, Kind::Item { item, pickup_delay: delay, thrower: None }, x, y, z, vx, vy, vz));
+}
+
 /// wn.a(zx, boolean dropAround, boolean traceItem) dropItem: 눈 높이 - 0.3 에서 바라보는 쪽으로, 줍기 지연 40
 pub fn drop_from_player(srv: &mut Server, i: usize, item: Item, toward_look: bool) {
     drop_from_player_delay(srv, i, item, toward_look, 40);
@@ -401,6 +407,46 @@ fn push_out_of_blocks(srv: &mut Server, e: &mut Entity, x: f64, y: f64, z: f64) 
     true
 }
 
+/// ---- blk1165 ---- 1.16.5 bcv.tick: noPhysics = !level.noCollision(this) → aqa.l(x, 상자 가운데 y, z) moveTowardsClosestSpace.
+/// 1.8 pushOutOfBlocks 와 다른 점: 방향 차례 북·남·서·동·위 (아래 없음), 옆 칸 검사는 ceh.r isCollisionShapeFullBlock
+/// (충돌 모양이 꽉 찬 한 칸), 고른 축만 ±(r·0.2+0.1) 로 바꾸고 나머지 두 축은 지금 속도 × 0.75.
+/// 퇴비통(속 빈 충돌 모양)에서 뼛가루가 밀려 나가는 쪽이 정품과 달랐다 (int1 I)
+fn push_out16(srv: &mut Server, e: &mut Entity, x: f64, y: f64, z: f64) -> bool {
+    use crate::mob::blocks::floor;
+    let mut boxes = Vec::new();
+    crate::mob::blocks::colliding_boxes(&srv.world, &item_bb(e), &mut boxes);
+    if boxes.is_empty() {
+        return false;
+    }
+    let (bx, by, bz) = (floor(x), floor(y), floor(z));
+    let (fx, fy, fz) = (x - bx as f64, y - by as f64, z - bz as f64);
+    let full = |srv: &Server, x: i32, y: i32, z: i32| {
+        let mut out = Vec::new();
+        let mask = crate::mob::phys::Aabb::new(x as f64 - 1.0, y as f64 - 1.0, z as f64 - 1.0, x as f64 + 2.0, y as f64 + 2.0, z as f64 + 2.0);
+        crate::mob::blocks::add_boxes(&srv.world, crate::mob::blocks::table(), x, y, z, &mask, &mut out);
+        let (x, y, z) = (x as f64, y as f64, z as f64);
+        out.iter().any(|b| b.min.x <= x && b.min.y <= y && b.min.z <= z && b.max.x >= x + 1.0 && b.max.y >= y + 1.0 && b.max.z >= z + 1.0)
+    };
+    // (dx, dy, dz, 거리) — gc.c 북 · gc.d 남 · gc.e 서 · gc.f 동 · gc.b 위
+    let dirs = [(0, 0, -1, fz), (0, 0, 1, 1.0 - fz), (-1, 0, 0, fx), (1, 0, 0, 1.0 - fx), (0, 1, 0, 1.0 - fy)];
+    let mut pick = (0, 1, 0);
+    let mut best = f64::MAX;
+    for (dx, dy, dz, d) in dirs {
+        if !full(srv, bx + dx, by + dy, bz + dz) && d < best {
+            best = d;
+            pick = (dx, dy, dz);
+        }
+    }
+    let f = (srv.randf() * 0.2 + 0.1) as f64;
+    let (ox, oy, oz) = (e.vx * 0.75, e.vy * 0.75, e.vz * 0.75);
+    match pick {
+        (dx, 0, 0) if dx != 0 => (e.vx, e.vy, e.vz) = (dx as f64 * f, oy, oz),
+        (0, dy, 0) if dy != 0 => (e.vx, e.vy, e.vz) = (ox, dy as f64 * f, oz),
+        (_, _, dz) => (e.vx, e.vy, e.vz) = (ox, oy, dz as f64 * f),
+    }
+    true
+}
+
 /// pk.U() isWet: 물 속이거나 발·머리(t + K) 칸에 비 (adm.C canLightningStrike)
 fn item_wet(srv: &Server, e: &Entity) -> bool {
     if e.in_water {
@@ -522,7 +568,7 @@ fn item_tick(srv: &mut Server, e: &mut Entity) {
     let (px, py, pz) = (e.x, e.y, e.z);
     e.vy -= 0.04f32 as f64;
     let (cx, cy, cz) = (e.x, (e.y + (e.y + e.height())) / 2.0, e.z);
-    let noclip = push_out_of_blocks(srv, e, cx, cy, cz);
+    let noclip = if crate::flat::on() { push_out16(srv, e, cx, cy, cz) } else { push_out_of_blocks(srv, e, cx, cy, cz) };
     item_move(srv, e, noclip);
     let moved = px as i32 != e.x as i32 || py as i32 != e.y as i32 || pz as i32 != e.z as i32;
     if moved || e.ticks % 25 == 0 {

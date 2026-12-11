@@ -12,6 +12,10 @@
 
 /// 칸 수 최대 (정품 상자 창 6줄)
 pub const MAX_SLOTS: usize = 54;
+/// ---- sbwengine ---- 엔티티 상자 정의의 칸 최대 (원본 SBW Huge 6×17 = 102)
+pub const MAX_ENT_SLOTS: usize = 102;
+/// ---- sbwengine ---- 창 덧그림 수 최대
+pub const MAX_IMAGES: usize = 8;
 /// 창 진행값(S31) 수 최대
 pub const MAX_PROPS: usize = 32;
 /// 그림 막대·글 수 최대
@@ -112,6 +116,21 @@ pub struct Button {
     pub text: String,
 }
 
+/// ---- sbwengine ---- 창 덧그림 (배경 다음에 그린다 — 원본 SBW 가방 그림 player_inventory.png 처럼)
+#[derive(Clone, Debug, PartialEq)]
+pub struct Image {
+    /// 모드 자원 묶음 PNG
+    pub tex: String,
+    pub x: i16,
+    pub y: i16,
+    pub w: i16,
+    pub h: i16,
+    pub u: i16,
+    pub v: i16,
+    pub tex_w: i16,
+    pub tex_h: i16,
+}
+
 /// 클라 창 모양 (우리 클라만 — 바닐라 클라는 정품 상자 창으로 본다)
 #[derive(Clone, Debug, PartialEq)]
 pub struct Gui {
@@ -128,6 +147,19 @@ pub struct Gui {
     pub texts: Vec<Text>,
     /// ---- rtmb 버튼 ---- 비면 정규 바이트가 그대로
     pub buttons: Vec<Button>,
+    /// ---- sbwengine ---- 가방 3×9 왼쪽 위 칸 자리 (핫바는 그 +58). None = (8, 높이 − 83) 정품 상자 창 자리
+    pub player: Option<(i16, i16)>,
+    /// ---- sbwengine ---- 배경 다음 덧그림
+    pub images: Vec<Image>,
+    /// ---- sbwengine ---- 「인벤토리」 글을 그린다 (기본 true — 원본 SBW 탈것 창은 false)
+    pub inv_label: bool,
+}
+
+impl Gui {
+    /// 가방 3×9 왼쪽 위 칸
+    pub fn player_xy(&self) -> (i16, i16) {
+        self.player.unwrap_or((8, self.height - 83))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -145,6 +177,10 @@ pub struct InvDef {
     /// 부술 때 내용물을 떨굼 (정품 BlockFurnace/BlockChest.breakBlock 의 InventoryHelper.dropInventoryItems)
     pub drop_on_break: bool,
     pub gui: Gui,
+    /// ---- rtmgaps2 ---- 엔티티 상자만: 가방에서 쉬프트 클릭하면 이 칸 범위 [시작, 끝) 으로만 넣는다 (정의 `"shift_in":[0,27]`).
+    /// 원본 RTM ContainerNPC.transferStackInSlot 의 mergeItemStack(…, 40, size) — 가방 → NPC main 27칸, 갑옷 칸은 안 넣음.
+    /// None = 예전 계획 그대로
+    pub shift_in: Option<(u8, u8)>,
 }
 
 fn get_num(v: &serde_json::Value, k: &str, lo: i64, hi: i64, def: i64) -> Result<i64, String> {
@@ -246,12 +282,59 @@ fn dir(v: &serde_json::Value) -> Result<u8, String> {
 impl InvDef {
     /// 블록 정의의 `inventory` 칸
     pub fn parse(v: &serde_json::Value) -> Result<InvDef, String> {
+        // ---- rtmgaps2 ---- shift_in 은 엔티티 상자 정의 전용 (블록 정의 정규 바이트에 안 넣으려고)
+        if v.get("shift_in").is_some_and(|x| !x.is_null()) {
+            return Err("블록 inventory 에는 `shift_in` 을 못 쓴다 (엔티티 상자 정의 전용)".into());
+        }
+        Self::parse_max(v, MAX_SLOTS)
+    }
+
+    /// ---- sbwengine ---- 엔티티 상자 정의 (`mc_container.ent_open_def`): 칸 [`MAX_ENT_SLOTS`] 까지, `cols`·`rows` 로도.
+    /// 칸 규칙(rules·faces)·진행값은 못 쓴다 — 서버 엔티티 상자 창은 수레 상자 규칙(아무거나, 64)이라 클라 예측과 어긋나지 않게
+    pub fn parse_ent(v: &serde_json::Value) -> Result<InvDef, String> {
+        // ---- rtmgaps ---- `rules`(칸마다 넣을 수 있는 것·최대·집기)는 받는다 — RTM 화물차 칸당 1개·EntityContainer. 면·진행값·훅·비교기는 블록 전용
+        for k in ["faces", "props", "hooks", "comparator"] {
+            if v.get(k).is_some_and(|x| !x.is_null()) {
+                return Err(format!("엔티티 상자 정의에는 `{k}` 를 못 쓴다"));
+            }
+        }
+        let mut d = Self::parse_max(v, MAX_ENT_SLOTS)?;
+        // ---- rtmgaps2 ---- 쉬프트로 넣을 칸 범위
+        match v.get("shift_in") {
+            None | Some(serde_json::Value::Null) => {}
+            Some(x) => {
+                let r = x.as_array().filter(|a| a.len() == 2).ok_or("shift_in 은 [시작, 끝] (끝은 안 들어감)")?;
+                let a = r[0].as_u64().ok_or("shift_in 시작은 0 이상 정수")? as usize;
+                let b = r[1].as_u64().ok_or("shift_in 끝은 정수")? as usize;
+                if a >= b || b > d.slots as usize {
+                    return Err(format!("shift_in [{a}, {b}] 는 0 ≤ 시작 < 끝 ≤ slots({}) 이어야 한다", d.slots));
+                }
+                d.shift_in = Some((a as u8, b as u8));
+            }
+        }
+        Ok(d)
+    }
+
+    fn parse_max(v: &serde_json::Value, max: usize) -> Result<InvDef, String> {
         if !v.is_object() {
             return Err("inventory 는 객체여야 한다".into());
         }
-        let slots = get_num(v, "slots", 1, MAX_SLOTS as i64, -1)?;
-        if slots < 1 {
-            return Err("inventory 에 `slots`(1..54) 가 없다".into());
+        // ---- sbwengine ---- cols × rows (기본 칸 배치가 cols 열 격자) — slots 대신
+        let cols = get_num(v, "cols", 1, 17, 0)?;
+        let grid_rows = get_num(v, "rows", 1, 6, 0)?;
+        if (cols == 0) != (grid_rows == 0) {
+            return Err("cols·rows 는 같이".into());
+        }
+        let slots = if cols > 0 {
+            if v.get("slots").is_some_and(|x| !x.is_null()) {
+                return Err("slots 와 cols·rows 를 같이 못 쓴다".into());
+            }
+            cols * grid_rows
+        } else {
+            get_num(v, "slots", 1, max as i64, -1)?
+        };
+        if slots < 1 || slots as usize > max {
+            return Err(format!("inventory 에 `slots`(1..{max}) 가 없다"));
         }
         let n = slots as usize;
         let title = v.get("title").and_then(|t| t.as_str()).unwrap_or("").to_string();
@@ -321,13 +404,18 @@ impl InvDef {
         };
         let comparator = get_bool(v, "comparator", false)?;
         let drop_on_break = get_bool(v, "drop_on_break", true)?;
-        let rows = n.div_ceil(9) as i16;
-        let mut gui = Gui { width: 176, height: 114 + rows * 18, background: String::new(), tex_w: 256, tex_h: 256, slots: Vec::new(), bars: Vec::new(), texts: Vec::new(), buttons: Vec::new() };
+        let (gc, rows) = if cols > 0 { (cols as i16, grid_rows as i16) } else { (9, n.div_ceil(9) as i16) };
+        let mut gui = Gui { width: 176.max(16 + 18 * gc), height: 114 + rows * 18, background: String::new(), tex_w: 256, tex_h: 256, slots: Vec::new(), bars: Vec::new(), texts: Vec::new(), buttons: Vec::new(), player: None, images: Vec::new(), inv_label: true };
+        if gc != 9 {
+            // 9 열이 아닌 격자: 칸 자리를 적어 둔다 (클라 기본 배치는 9 열), 가방은 가운데
+            gui.slots = (0..n).map(|k| (8 + 18 * (k as i16 % gc), 18 + 18 * (k as i16 / gc))).collect();
+            gui.player = Some(((gui.width - 176) / 2 + 8, gui.height - 83));
+        }
         if let Some(g) = v.get("gui").filter(|g| !g.is_null()) {
             if !g.is_object() {
                 return Err("gui 는 객체".into());
             }
-            gui.width = get_num(g, "width", 32, 512, 176)? as i16;
+            gui.width = get_num(g, "width", 32, 512, gui.width as i64)? as i16;
             gui.height = get_num(g, "height", 96, 512, gui.height as i64)? as i16;
             gui.background = g.get("background").and_then(|b| b.as_str()).unwrap_or("").to_string();
             if !gui.background.is_empty() && (!gui.background.ends_with(".png") || gui.background.len() > 128 || gui.background.contains("..")) {
@@ -340,6 +428,7 @@ impl InvDef {
                 if a.len() != n {
                     return Err(format!("gui slots 가 {} 개 — slots {n} 와 같아야 한다", a.len()));
                 }
+                gui.slots.clear();
                 for p in a {
                     let xy = p.as_array().filter(|q| q.len() == 2).ok_or("gui slots 원소는 [x, y]")?;
                     let x = xy[0].as_i64().filter(|x| (-64..=512).contains(x)).ok_or("gui 칸 x 가 틀렸다")? as i16;
@@ -397,6 +486,39 @@ impl InvDef {
                     gui.texts.push(Text { prop, x: get_num(x, "x", -64, 512, 0)? as i16, y: get_num(x, "y", -64, 512, 0)? as i16, argb: color(x, "color", 0xFF40_4040)?, text });
                 }
             }
+            // ---- sbwengine ---- 가방 자리 · 덧그림 · 「인벤토리」 글
+            if let Some(p) = g.get("player").filter(|s| !s.is_null()) {
+                let xy = p.as_array().filter(|q| q.len() == 2).ok_or("gui player 는 [x, y]")?;
+                let x = xy[0].as_i64().filter(|x| (-256..=512).contains(x)).ok_or("gui player x 가 틀렸다")? as i16;
+                let y = xy[1].as_i64().filter(|y| (-256..=512).contains(y)).ok_or("gui player y 가 틀렸다")? as i16;
+                gui.player = Some((x, y));
+            } else if g.get("width").is_some() || g.get("height").is_some() {
+                gui.player = if gc != 9 { Some(((gui.width - 176) / 2 + 8, gui.height - 83)) } else { None };
+            }
+            if let Some(t) = g.get("images").filter(|s| !s.is_null()) {
+                let a = t.as_array().ok_or("gui images 는 목록")?;
+                if a.len() > MAX_IMAGES {
+                    return Err(format!("gui images 는 {MAX_IMAGES} 개까지"));
+                }
+                for x in a {
+                    let tex = x.get("tex").and_then(|s| s.as_str()).unwrap_or("").to_string();
+                    if !tex.ends_with(".png") || tex.len() > 128 || tex.contains("..") {
+                        return Err("gui images tex 는 자원 묶음 .png 이름".into());
+                    }
+                    gui.images.push(Image {
+                        tex,
+                        x: get_num(x, "x", -256, 512, 0)? as i16,
+                        y: get_num(x, "y", -256, 512, 0)? as i16,
+                        w: get_num(x, "w", 1, 512, 16)? as i16,
+                        h: get_num(x, "h", 1, 512, 16)? as i16,
+                        u: get_num(x, "u", 0, 4096, 0)? as i16,
+                        v: get_num(x, "v", 0, 4096, 0)? as i16,
+                        tex_w: get_num(x, "tex_w", 1, 4096, 256)? as i16,
+                        tex_h: get_num(x, "tex_h", 1, 4096, 256)? as i16,
+                    });
+                }
+            }
+            gui.inv_label = get_bool(g, "inventory_label", true)?;
             // ---- rtmb 버튼 ----
             if let Some(t) = g.get("buttons").filter(|s| !s.is_null()) {
                 let a = t.as_array().ok_or("gui buttons 는 목록")?;
@@ -426,7 +548,7 @@ impl InvDef {
                 }
             }
         }
-        Ok(InvDef { slots: n as u8, title, rules, faces, props, hooks, comparator, drop_on_break, gui })
+        Ok(InvDef { slots: n as u8, title, rules, faces, props, hooks, comparator, drop_on_break, gui, shift_in: None })
     }
 
     /// 정규 바이트 (블록 정의 정규 바이트 끝 `inv-v6` 뒤)
@@ -519,6 +641,21 @@ impl InvDef {
                 s(o, &b.text);
             }
         }
+        // ---- sbwengine ---- 가방 자리·덧그림·글 끔이 있을 때만 (없는 정의의 정규 바이트·등록 해시는 그대로)
+        if g.player.is_some() || !g.images.is_empty() || !g.inv_label {
+            o.extend(b"gui-v9");
+            let (px, py) = g.player.unwrap_or((i16::MIN, i16::MIN));
+            o.extend(px.to_be_bytes());
+            o.extend(py.to_be_bytes());
+            o.push(g.inv_label as u8);
+            o.push(g.images.len() as u8);
+            for im in &g.images {
+                s(o, &im.tex);
+                for v in [im.x, im.y, im.w, im.h, im.u, im.v, im.tex_w, im.tex_h] {
+                    o.extend(v.to_be_bytes());
+                }
+            }
+        }
     }
 
     /// 정품 상자 창(S2D `minecraft:chest`)의 칸 수 = 9 의 배수로 올림 (남는 칸은 잠긴 빈칸)
@@ -529,6 +666,11 @@ impl InvDef {
     /// 상자 틀(xo)인가: 모든 칸이 아무거나·64·꺼내기 됨
     pub fn chest_like(&self) -> bool {
         self.rules.iter().all(|r| *r == SlotRule::default())
+    }
+
+    /// ---- rtmgaps2 ---- 엔티티 상자 정의가 예전 수레 상자 규칙 그대로인가 (칸 규칙도 쉬프트 범위도 없음)
+    pub fn plain_ent(&self) -> bool {
+        self.chest_like() && self.shift_in.is_none()
     }
 
     /// 면에서 보이는 칸 (ot.a(cq) getSlotsForFace). side None = 면 없음 (모든 칸)
@@ -554,6 +696,10 @@ impl InvDef {
     pub fn shift_plan(&self, s: usize, c: usize, id: i16, damage: i16) -> (Vec<usize>, bool) {
         let n = c + 36;
         let real = self.slots as usize;
+        // ---- rtmgaps2 ---- 가방 → 정한 칸 범위로만 (그 안에서도 칸 규칙·최대는 합치기가 본다)
+        if let Some((a, b)) = self.shift_in.filter(|_| s >= c) {
+            return ((a as usize..(b as usize).min(real)).collect(), !self.chest_like());
+        }
         if self.chest_like() {
             // xo.b(wn, int): 상자 칸 → 가방(뒤에서부터), 가방 → 상자 칸
             return if s < c { ((c..n).rev().collect(), false) } else { ((0..real).collect(), false) };
@@ -649,6 +795,33 @@ mod tests {
         assert_eq!(x, z);
     }
 
+    /// ---- rtmgaps2 ---- 엔티티 상자 `shift_in`: 가방 → 정한 칸 범위로만 (원본 ContainerNPC mergeItemStack(…, 40, size) = NPC main 27칸)
+    #[test]
+    fn rtmgaps2_쉬프트_범위() {
+        let ent = |j: &str| InvDef::parse_ent(&serde_json::from_str(j).unwrap());
+        // 규칙 없는 31칸(상자 틀): 예전엔 가방 → 0..31 전부, shift_in 이면 0..27 만
+        let old = ent(r#"{"slots":31}"#).unwrap();
+        let npc = ent(r#"{"slots":31,"shift_in":[0,27]}"#).unwrap();
+        let c = npc.window_slots();
+        assert_eq!(c, 36);
+        assert_eq!(old.shift_plan(c + 27, c, 1, 0).0, (0..31).collect::<Vec<_>>());
+        assert_eq!(npc.shift_plan(c + 27, c, 1, 0), ((0..27).collect::<Vec<_>>(), false), "핫바 → main 27칸만 (갑옷 27..31 은 안 넣음)");
+        assert_eq!(npc.shift_plan(c, c, 1, 0).0, (0..27).collect::<Vec<_>>(), "가방 칸도 같다");
+        assert_eq!(npc.shift_plan(28, c, 1, 0), ((c..c + 36).rev().collect::<Vec<_>>(), false), "상자 칸 → 가방은 예전 그대로");
+        assert!(old.plain_ent() && !npc.plain_ent() && npc.chest_like(), "규칙은 없어도 정의 계획을 쓴다");
+        // 칸 규칙이 있는 정의 (원본 NPC 갑옷 칸): 범위 안에서 칸 규칙·최대는 합치기가 본다
+        let armor = ent(r#"{"slots":31,"shift_in":[0,27],"rules":{"27":{"max":1},"28":{"max":1},"29":{"max":1},"30":{"max":1}}}"#).unwrap();
+        assert_eq!(armor.shift_plan(c + 27, c, 1, 0), ((0..27).collect::<Vec<_>>(), true));
+        assert_eq!(armor.shift_plan(27, c, 1, 0).1, true, "모드 칸 → 가방 (규칙 정의 xu 틀 그대로)");
+        // 끝이 slots 이면 마지막 칸까지
+        assert_eq!(ent(r#"{"slots":5,"shift_in":[2,5]}"#).unwrap().shift_plan(10, 9, 1, 0).0, vec![2, 3, 4]);
+        for bad in [r#"{"slots":31,"shift_in":[3,3]}"#, r#"{"slots":31,"shift_in":[0,32]}"#, r#"{"slots":31,"shift_in":[-1,2]}"#, r#"{"slots":31,"shift_in":[5,2]}"#, r#"{"slots":31,"shift_in":[1]}"#, r#"{"slots":31,"shift_in":"0-27"}"#] {
+            assert!(ent(bad).is_err(), "{bad}");
+        }
+        assert!(parse(r#"{"slots":9,"shift_in":[0,3]}"#).is_err(), "블록 inventory 에는 못 씀");
+        assert!(ent(r#"{"slots":9,"shift_in":null}"#).unwrap().shift_in.is_none());
+    }
+
     #[test]
     fn 쉬프트_계획은_정품_화로_상자와_같다() {
         // 정품 화로 xu.b: 칸 0 입력·1 연료·2 결과, 가방 3..30, 핫바 30..39 — 같은 규칙의 모드 화로(창 9칸 = 0..9, 가방 9..36, 핫바 36..45)
@@ -668,5 +841,37 @@ mod tests {
         assert_eq!(f.shift_plan(10, c, 325, 0).0, (36..45).collect::<Vec<_>>(), "빈 양동이는 쉬프트로 연료 칸에 안 감 (alh.c)");
         assert_eq!(f.limit(1, 325, 16), 1, "연료 칸 빈 양동이 1 (xt.b)");
         assert_eq!(f.limit(0, 1, 64), 64);
+    }
+
+    /// ---- sbwengine ---- 엔티티 상자 정의: cols·rows (원본 SBW Huge 6×17 = 102), 가방 자리·덧그림, 규칙 금지, 옛 정의 정규 바이트 그대로
+    #[test]
+    fn sbw_엔티티_상자_정의() {
+        let huge = serde_json::json!({"cols": 17, "rows": 6, "gui": {"width": 320, "height": 222, "background": "gui/huge.png", "tex_w": 328, "tex_h": 328,
+            "player": [80, 139], "inventory_label": false, "images": [{"tex": "gui/player_inventory.png", "x": 72, "y": 131, "w": 176, "h": 90}]}});
+        let d = InvDef::parse_ent(&huge).unwrap();
+        assert_eq!((d.slots, d.window_slots()), (102, 108), "102 칸, 창은 9 의 배수 108");
+        assert_eq!((d.gui.slots[0], d.gui.slots[16], d.gui.slots[17], d.gui.slots[101]), ((8, 18), (8 + 18 * 16, 18), (8, 36), (8 + 18 * 16, 18 + 18 * 5)), "17 열 격자 (원본 HugeVehicleContainerMenu 8+18c, 18+18r — 창 왼쪽 기준)");
+        assert_eq!(d.gui.player_xy(), (80, 139));
+        assert!(!d.gui.inv_label && d.gui.images.len() == 1 && d.gui.images[0].tex_w == 256);
+        assert!(d.chest_like(), "규칙 없음 = 수레 상자 규칙");
+        // 칸 수 한도: 블록은 54, 엔티티는 102. 규칙은 엔티티 정의에 못 씀
+        assert!(InvDef::parse(&serde_json::json!({"cols": 17, "rows": 6})).is_err());
+        assert!(InvDef::parse_ent(&serde_json::json!({"slots": 103})).is_err());
+        // ---- rtmgaps ---- rules 는 받는다 (예전엔 거절)
+        assert!(InvDef::parse_ent(&serde_json::json!({"slots": 9, "rules": [{}]})).is_ok());
+        assert!(InvDef::parse_ent(&serde_json::json!({"slots": 9, "faces": {}})).is_err());
+        assert!(InvDef::parse_ent(&serde_json::json!({"cols": 18, "rows": 1})).is_err());
+        assert!(InvDef::parse_ent(&serde_json::json!({"cols": 9})).is_err(), "cols·rows 는 같이");
+        // 격자 기본: 가방은 가운데, 9 열이면 예전과 같은 정의(가방 자리 없음)
+        let g = InvDef::parse_ent(&serde_json::json!({"cols": 13, "rows": 6})).unwrap();
+        assert_eq!((g.gui.width, g.gui.player_xy()), (250, ((250 - 176) / 2 + 8, 114 + 6 * 18 - 83)));
+        let old = parse(r#"{"slots":27,"gui":{"width":176,"height":166}}"#).unwrap();
+        assert!(old.gui.player.is_none() && old.gui.images.is_empty() && old.gui.inv_label);
+        let mut a = Vec::new();
+        old.canon(&mut a);
+        assert!(!a.windows(6).any(|w| w == b"gui-v9"), "옛 정의 정규 바이트에 새 칸이 안 붙는다");
+        let mut b = Vec::new();
+        d.canon(&mut b);
+        assert!(b.windows(6).any(|w| w == b"gui-v9"));
     }
 }

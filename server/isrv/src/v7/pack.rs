@@ -111,7 +111,8 @@ fn credit(c: &mut Caller<'_, SState>, cpu0: u64) {
 }
 
 pub fn link(l: &mut Linker<SState>) {
-    l.func_wrap(MODULE, "list", |mut c: Caller<'_, SState>, out: i32, cap: i32| -> i32 {
+    use crate::v5::hosttrace::HostLink;
+    l.host(MODULE, "list", |mut c: Caller<'_, SState>, out: i32, cap: i32| -> i32 {
         let t0 = thread_cpu_ns();
         let r = (|| -> i32 {
             let Some((mem, st)) = mem_of(&mut c) else { return -1 };
@@ -125,7 +126,7 @@ pub fn link(l: &mut Linker<SState>) {
         r
     })
     .unwrap();
-    l.func_wrap(MODULE, "open", |mut c: Caller<'_, SState>, p: i32, n: i32| -> i32 {
+    l.host(MODULE, "open", |mut c: Caller<'_, SState>, p: i32, n: i32| -> i32 {
         let t0 = thread_cpu_ns();
         let r = (|| -> i32 {
             let Some((mem, st)) = mem_of(&mut c) else { return -1 };
@@ -146,7 +147,7 @@ pub fn link(l: &mut Linker<SState>) {
         r
     })
     .unwrap();
-    l.func_wrap(MODULE, "close", |mut c: Caller<'_, SState>, h: i32| -> i32 {
+    l.host(MODULE, "close", |mut c: Caller<'_, SState>, h: i32| -> i32 {
         let st = c.data_mut();
         match st.packs.open.get_mut((h as usize).wrapping_sub(1)).and_then(Option::take) {
             Some(_) => 0,
@@ -154,7 +155,7 @@ pub fn link(l: &mut Linker<SState>) {
         }
     })
     .unwrap();
-    l.func_wrap(MODULE, "find", |mut c: Caller<'_, SState>, h: i32, p: i32, n: i32, out: i32, cap: i32| -> i32 {
+    l.host(MODULE, "find", |mut c: Caller<'_, SState>, h: i32, p: i32, n: i32, out: i32, cap: i32| -> i32 {
         let t0 = thread_cpu_ns();
         let r = (|| -> i32 {
             let Some((mem, st)) = mem_of(&mut c) else { return -1 };
@@ -167,7 +168,7 @@ pub fn link(l: &mut Linker<SState>) {
         r
     })
     .unwrap();
-    l.func_wrap(MODULE, "read", |mut c: Caller<'_, SState>, h: i32, p: i32, n: i32, out: i32, cap: i32| -> i32 {
+    l.host(MODULE, "read", |mut c: Caller<'_, SState>, h: i32, p: i32, n: i32, out: i32, cap: i32| -> i32 {
         let t0 = thread_cpu_ns();
         let r = (|| -> i32 {
             let Some((mem, st)) = mem_of(&mut c) else { return -1 };

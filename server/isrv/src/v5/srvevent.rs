@@ -42,9 +42,10 @@ fn with_cur<R>(f: impl FnOnce(&mut event::Event) -> R) -> Option<R> {
 }
 
 pub fn link(l: &mut Linker<SState>) {
-    // 구독: 종류 1..=22, 단계 비트(1 PRE 2 POST), priority 작을수록 먼저. 다시 부르면 바꿈. phases 0 = 풀기
-    l.func_wrap(M, "subscribe", |mut c: Caller<'_, SState>, k: i32, phases: i32, prio: i32| -> i32 {
-        if !(1..=kind::EXPLOSION).contains(&k) || phases & !(PRE | POST) != 0 {
+    use crate::v5::hosttrace::HostLink;
+    // 구독: 종류 1..=22 와 WORLD_SAVE(29), 단계 비트(1 PRE 2 POST), priority 작을수록 먼저. 다시 부르면 바꿈. phases 0 = 풀기
+    l.host(M, "subscribe", |mut c: Caller<'_, SState>, k: i32, phases: i32, prio: i32| -> i32 {
+        if !((1..=kind::EXPLOSION).contains(&k) || k == kind::WORLD_SAVE) || phases & !(PRE | POST) != 0 {
             return -1;
         }
         // PRE 가 없는 종류에 PRE 만 달라면 -1
@@ -57,13 +58,13 @@ pub fn link(l: &mut Linker<SState>) {
         0
     })
     .unwrap();
-    l.func_wrap(M, "unsubscribe", |mut c: Caller<'_, SState>, k: i32| -> i32 {
+    l.host(M, "unsubscribe", |mut c: Caller<'_, SState>, k: i32| -> i32 {
         c.data_mut().v6.subs.retain(|(kk, _, _)| *kk != k);
         0
     })
     .unwrap();
     // 지금 사건 바이트 (event.rs Event::encode) — 전체 길이, 사건 밖이면 -1
-    l.func_wrap(M, "get", |mut c: Caller<'_, SState>, p: i32, cap: i32| -> i32 {
+    l.host(M, "get", |mut c: Caller<'_, SState>, p: i32, cap: i32| -> i32 {
         let Some(b) = with_cur(|e| e.encode()) else { return -1 };
         let Some((mem, _)) = mem_of(&mut c) else { return -1 };
         let n = b.len().min(cap.max(0) as usize);
@@ -74,7 +75,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // 막기/풀기 (PRE·막을 수 있는 종류만)
-    l.func_wrap(M, "cancel", |_c: Caller<'_, SState>, on: i32| -> i32 {
+    l.host(M, "cancel", |_c: Caller<'_, SState>, on: i32| -> i32 {
         with_cur(|e| {
             if !e.cancellable {
                 return -1;
@@ -85,9 +86,9 @@ pub fn link(l: &mut Linker<SState>) {
         .unwrap_or(-1)
     })
     .unwrap();
-    l.func_wrap(M, "cancelled", |_c: Caller<'_, SState>| -> i32 { with_cur(|e| e.cancelled as i32).unwrap_or(-1) }).unwrap();
+    l.host(M, "cancelled", |_c: Caller<'_, SState>| -> i32 { with_cur(|e| e.cancelled as i32).unwrap_or(-1) }).unwrap();
     // 숫자 칸 고치기 (그 종류가 허락한 칸만, 유한한 값)
-    l.func_wrap(M, "set_num", |_c: Caller<'_, SState>, k: i32, v: f64| -> i32 {
+    l.host(M, "set_num", |_c: Caller<'_, SState>, k: i32, v: f64| -> i32 {
         with_cur(|e| {
             if !(0..32).contains(&k) || e.num_mut & (1 << k) == 0 || !v.is_finite() || k as usize >= e.nums.len() {
                 return -1;
@@ -99,7 +100,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // 바이트 칸 고치기 (채팅 글 — UTF-8, 256 바이트까지)
-    l.func_wrap(M, "set_data", |mut c: Caller<'_, SState>, p: i32, n: i32| -> i32 {
+    l.host(M, "set_data", |mut c: Caller<'_, SState>, p: i32, n: i32| -> i32 {
         let Some((mem, _)) = mem_of(&mut c) else { return -1 };
         let Some(b) = slice(mem, p, n).filter(|b| b.len() <= 256 && std::str::from_utf8(b).is_ok()).map(|b| b.to_vec()) else { return -1 };
         with_cur(|e| {
@@ -113,7 +114,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // 칸 목록 고치기 (폭발: 원래 목록의 부분집합만 남는다 — 원래 순서). count 개 (i32 x,y,z)
-    l.func_wrap(M, "set_list", |mut c: Caller<'_, SState>, p: i32, count: i32| -> i32 {
+    l.host(M, "set_list", |mut c: Caller<'_, SState>, p: i32, count: i32| -> i32 {
         if !(0..=65536).contains(&count) {
             return -1;
         }
@@ -131,7 +132,7 @@ pub fn link(l: &mut Linker<SState>) {
     })
     .unwrap();
     // 탭 완성 답 하나 더하기 (CMD_COMPLETE 안에서만, 64 개·하나 100 바이트까지)
-    l.func_wrap(M, "suggest", |mut c: Caller<'_, SState>, p: i32, n: i32| -> i32 {
+    l.host(M, "suggest", |mut c: Caller<'_, SState>, p: i32, n: i32| -> i32 {
         let Some((mem, _)) = mem_of(&mut c) else { return -1 };
         let Some(s) = slice(mem, p, n).filter(|b| b.len() <= 100).and_then(|b| std::str::from_utf8(b).ok()).map(String::from) else { return -1 };
         with_cur(|e| {
@@ -147,7 +148,7 @@ pub fn link(l: &mut Linker<SState>) {
 
     // ------------------------------------------------------ mc_net (서버 쪽)
     // 같은 모드 클라 쪽으로 바이트 (S3F gesshoku:net). eid -1 = v5 확인을 마친 모든 플레이어 (이 차원). 보낸 통 수, 한도 넘김·없는 대상 -1
-    l.func_wrap(N, "send_to", |mut c: Caller<'_, SState>, eid: i32, p: i32, n: i32| -> i32 {
+    l.host(N, "send_to", |mut c: Caller<'_, SState>, eid: i32, p: i32, n: i32| -> i32 {
         let Some(srv) = server(&mut c) else { return -1 };
         let Some((mem, st)) = mem_of(&mut c) else { return -1 };
         let Some(b) = slice(mem, p, n).filter(|b| b.len() <= event::NET_MAX).map(|b| b.to_vec()) else { return -1 };

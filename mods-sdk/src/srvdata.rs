@@ -25,6 +25,9 @@ extern "C" {
     fn damage(eid: i32, amount: f32, src: i32, by: i32) -> i32;
     fn heal(eid: i32, amount: f32) -> i32;
     fn effect(eid: i32, id: i32, secs: i32, amp: i32, hide: i32) -> i32;
+    fn effect_ticks(eid: i32, id: i32, ticks: i32, amp: i32, hide: i32) -> i32;
+    #[link_name = "effects"]
+    fn effects_raw(eid: i32, p: u32, cap: u32) -> i32;
     fn set_name(eid: i32, p: u32, n: u32) -> i32;
     fn equip_get(eid: i32, slot: i32, p: u32, cap: u32) -> i32;
     fn equip_set(eid: i32, slot: i32, p: u32, n: u32) -> i32;
@@ -43,6 +46,8 @@ extern "C" {
     fn title_times(eid: i32, fade_in: i32, stay: i32, fade_out: i32) -> i32;
     fn score(op: u32, ol: u32, np: u32, nl: u32, value: i32, mode: i32) -> i32;
     fn team(tp: u32, tl: u32, np: u32, nl: u32, join: i32) -> i32;
+    fn team_get(eid: i32, p: u32, cap: u32) -> i32;
+    fn team_same(a: i32, b: i32) -> i32;
     fn op_level(eid: i32) -> i32;
     fn op_set(eid: i32, on: i32) -> i32;
     fn pdata_get(eid: i32, p: u32, cap: u32) -> i32;
@@ -52,7 +57,17 @@ extern "C" {
     fn ench_level(eid: i32, slot: i32, p: u32, n: u32) -> i32;
     fn time() -> i64;
     fn time_set(t: i64) -> i32;
-    fn weather(kind: i32, ticks: i32) -> i32;
+    #[link_name = "weather"]
+    fn weather_set(kind: i32, ticks: i32) -> i32;
+    // ---- engfix ----
+    fn weather_get(p: u32) -> i32;
+    fn hurt_resist_reset(eid: i32) -> i32;
+    fn fire_set(eid: i32, ticks: i32) -> i32;
+    fn fall_set(eid: i32, d: f32) -> i32;
+    fn absorb_get(eid: i32) -> f32;
+    fn absorb_set(eid: i32, v: f32) -> i32;
+    // ---- eng3 ----
+    fn pos_lease(eid: i32, x: f64, y: f64, z: f64, r: f32) -> i32;
     fn gamerule(np: u32, nl: u32, p: u32, cap: u32) -> i32;
     fn gamerule_set(np: u32, nl: u32, vp: u32, vl: u32) -> i32;
     fn spawn_get(p: u32) -> i32;
@@ -203,7 +218,7 @@ pub fn summon(kind: &str, x: f64, y: f64, z_: f64, nbt: &[u8]) -> Option<i32> {
     let r = unsafe { spawn(a, l, x, y, z_, tp, tl) };
     (r >= 0).then_some(r)
 }
-/// setDead (플레이어 안 됨)
+/// setDead (플레이어 안 됨). (eng4) 화살·경험치 구슬도 (예전엔 false) — PROJECTILE_HIT 사건 안에서 그 화살을 지우면 맞힘·이동 없이 끝
 pub fn kill_silent(eid: i32) -> bool {
     ok0(unsafe { remove(eid) })
 }
@@ -211,9 +226,38 @@ pub fn kill_silent(eid: i32) -> bool {
 pub fn teleport_to(eid: i32, x: f64, y: f64, z_: f64, yaw: f32, pitch: f32) -> bool {
     ok0(unsafe { teleport(eid, x, y, z_, yaw, pitch) })
 }
-/// setVelocity (플레이어 S12)
+/// setVelocity (플레이어 S12) — 플레이어·몹·(engfix) 떨어진 아이템·떨어지는 블록·경험치 구슬·화살 (구슬·화살은 near OTHER·entity_type "XPOrb"/"Arrow" 로 찾는다)
 pub fn set_motion(eid: i32, mx: f64, my: f64, mz: f64) -> bool {
     ok0(unsafe { motion(eid, mx, my, mz) })
+}
+/// (engfix) 무적 시간 지우기 — 정품 `hurtResistantTime = 0` (1.20 `invulnerableTime = 0`). 바로 다음 [`hurt`] 가 무적에 안 막힌다. 플레이어·몹
+pub fn reset_hurt_resist(eid: i32) -> bool {
+    ok0(unsafe { hurt_resist_reset(eid) })
+}
+/// (engfix) 불 남은 틱을 그대로 쓴다 — 정품 `Entity.fire` (NBT `Fire`, 1.20 `setRemainingFireTicks`). 0 = 끄기, 음수 = 불 저항 대기.
+/// 플레이어·몹·떨어진 아이템·(eng3) 화살 — 불붙은 화살은 맞은 대상을 5초 태운다(정품 EntityArrow). 1.20 `setSecondsOnFire(s)` 는 「지금보다 길 때만 s×20」 이니 [`entity`]`.fire` 와 견줘서 부른다
+pub fn set_fire_ticks(eid: i32, ticks: i32) -> bool {
+    ok0(unsafe { fire_set(eid, ticks) })
+}
+/// (engfix) 낙하 거리 쓰기 — 정품 `fallDistance` (0 = 1.20 `resetFallDistance`). 0..1024 로 자름. 플레이어·몹
+pub fn set_fall_distance(eid: i32, d: f32) -> bool {
+    ok0(unsafe { fall_set(eid, d) })
+}
+/// (engfix) 플레이어 흡수 체력(노란 하트) — 정품 `getAbsorptionAmount`. 플레이어가 아니면 None
+pub fn absorption(eid: i32) -> Option<f32> {
+    let v = unsafe { absorb_get(eid) };
+    (v >= 0.0).then_some(v)
+}
+/// (engfix) 플레이어 흡수 체력 쓰기 — 정품 `setAbsorptionAmount` (음수 = 0, 2048 까지). 더하기는 `absorption(eid)` 에 더해서 쓴다
+pub fn set_absorption(eid: i32, v: f32) -> bool {
+    ok0(unsafe { absorb_set(eid, v) })
+}
+/// (eng3) 그 플레이어 클라에 「가운데 (x, y, z)·반지름 `r` 공 안에서는 클라 모드가 제 몸 자리를 정해도 된다」 를 연다 (r ≤ 0 = 닫음, 4 까지).
+/// 클라 쪽은 [`crate::ctl::set_pos`] — 열린 공 밖이거나 허락이 없으면 엔진이 거절한다. 삼각대 거치·궤도 좌석처럼 서버가 매 틱 당기면
+/// 한 틱 늦게 떨리는 것 (원본 SBW DeployedWeaponHandler clientTick applyOrbit) 대신. 내릴 때 r = 0 으로 꼭 닫는다.
+/// 클라는 끊김·리스폰·차원 이동 때 스스로 닫는다. 서버의 정품 이동 검사는 그대로다. 플레이어가 아니면 false
+pub fn allow_client_pos(player: i32, x: f64, y: f64, z_: f64, r: f32) -> bool {
+    ok0(unsafe { pos_lease(player, x, y, z_, r) })
 }
 /// 정품 attackEntityFrom — 들어갔으면 true. src 는 [`crate::srvent::src`] 번호, by 는 때린 eid (-1)
 pub fn hurt(eid: i32, amount: f32, src: i32, by: i32) -> bool {
@@ -227,6 +271,53 @@ pub fn heal_entity(eid: i32, amount: f32) -> bool {
 pub fn potion(eid: i32, id: i32, secs: i32, amp: i32, hide_particles: bool) -> bool {
     ok0(unsafe { effect(eid, id, secs, amp, hide_particles as i32) })
 }
+/// (sbwengine 7) 물약 효과를 **틱**으로 준다 — 정품 `PotionEffect(id, duration 틱, amplifier)` 그대로 (20 틱 = 1 초).
+/// [`potion`] 은 `/effect` 처럼 초 단위라 30 틱(1.5 초) 같은 원본 값을 못 준다. `ticks` 0 = 그 효과 지우기 (그 효과가 없으면 false).
+/// 플레이어·몹 모두, 같은 효과가 이미 있으면 정품 `PotionEffect.combine` (세기가 크거나, 같고 더 길면 바꿈). `amp` 0 = I.
+/// (옛 엔진은 이 함수가 없어 모드 로드가 실패한다 — 새 엔진 전용)
+/// ```ignore
+/// srvdata::potion_ticks(eid, 15, 30, 0, true);   // 원본 BLU-43: 실명 30 틱, 입자 숨김
+/// srvdata::potion_ticks(eid, 2, 600, 2, true);   // 구속 III 600 틱
+/// ```
+pub fn potion_ticks(eid: i32, id: i32, ticks: i32, amp: i32, hide_particles: bool) -> bool {
+    ok0(unsafe { effect_ticks(eid, id, ticks, amp, hide_particles as i32) })
+}
+/// (sbwengine 8차) [`effects`] 의 효과 하나 — 정품 PotionEffect 그대로.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Effect {
+    /// 정품 물약 id (1 신속 … 15 실명 … 23 포화)
+    pub id: i32,
+    /// 남은 시간 (틱, 20 = 1 초) — 정품 PotionEffect.duration
+    pub ticks: i32,
+    /// 세기 (0 = I, 1 = II …) — 정품 amplifier
+    pub amp: i32,
+    /// 신호기 효과 (정품 isAmbient)
+    pub ambient: bool,
+    /// 입자 보임 (정품 showParticles)
+    pub particles: bool,
+}
+
+/// (sbwengine 8차) 걸린 물약 효과 목록 (id 순). 정품 `EntityLivingBase.getActivePotionEffects` — 플레이어·몹 다.
+/// 산 것(플레이어·몹)이 아니거나 없는 eid 면 `None`, 효과가 없으면 빈 목록.
+/// 남은 틱은 이번 서버 틱 시점 값이라, [`potion_ticks`] 로 30 틱을 준 바로 뒤에 읽으면 30.
+/// ```ignore
+/// // BLU-43 실명이 아직 걸려 있나 · 남은 틱
+/// let left = srvdata::effects(eid).unwrap_or_default().iter().find(|e| e.id == 15).map(|e| e.ticks);
+/// ```
+pub fn effects(eid: i32) -> Option<Vec<Effect>> {
+    let b = read(16 * 8, |p, c| unsafe { effects_raw(eid, p, c) })?;
+    let i = |k: usize| i32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+    Some(
+        (0..b.len() / 16)
+            .map(|n| {
+                let o = n * 16;
+                let f = i(o + 12);
+                Effect { id: i(o), ticks: i(o + 4), amp: i(o + 8), ambient: f & 1 != 0, particles: f & 2 != 0 }
+            })
+            .collect(),
+    )
+}
+
 /// 이름표 (빈 글 = 지우기)
 pub fn custom_name(eid: i32, v: &str) -> bool {
     let (p, n) = s(v);
@@ -353,6 +444,18 @@ pub fn team_join(team_name: &str, who: &str, join: bool) -> bool {
     let ((tp, tl), (np, nl)) = (s(team_name), s(who));
     ok0(unsafe { team(tp, tl, np, nl, join as i32) })
 }
+/// (sbwengine 11) 그 엔티티의 정품 팀 이름 — 정품 `Entity.getTeam()` (플레이어 = 이름, 다른 산 것 = UUID 로 찾음). 팀 없음·없는 엔티티 = None
+pub fn team_of(eid: i32) -> Option<String> {
+    text(read(32, |p, c| unsafe { team_get(eid, p, c) }))
+}
+/// (sbwengine 11) 두 엔티티가 같은 팀인가 — 정품 `Entity.isOnSameTeam` (1.20 `isAlliedTo`, SBW SeekTool.IS_FRIENDLY).
+/// 한쪽이라도 팀이 없으면 false, 없는 엔티티면 None
+pub fn same_team(a: i32, b: i32) -> Option<bool> {
+    match unsafe { team_same(a, b) } {
+        r if r < 0 => None,
+        r => Some(r == 1),
+    }
+}
 /// op 단계 (-1 = 아님)
 pub fn op(eid: i32) -> i32 {
     unsafe { op_level(eid) }
@@ -388,6 +491,9 @@ pub fn enchant_level(eid: i32, slot: i32, name_: &str) -> i32 {
 }
 
 // ------------------------------------------------------------------ 세계
+/// 하루 시각 (정품 WorldInfo DayTime — `/time` 가 바꾸고, doDaylightCycle false 면 멈춘다. 0 에 멈춘 세계도 흔하다).
+/// 쿨타임·「방금 ~했나」 같은 틱 시계로 쓰지 말 것 — 늘 1씩 느는 세계 나이는 [`crate::srvblock::time`].
+/// (superb_warfare 가 이것을 시계로 써서 하루 시각 0 에 멈춘 세계에서 모든 블록 부수기를 막았다 — isrv tests/dig_survival.rs)
 pub fn world_time() -> i64 {
     unsafe { time() }
 }
@@ -396,7 +502,16 @@ pub fn set_world_time(t: i64) -> bool {
 }
 /// 0 맑음 1 비 2 천둥, 틱
 pub fn set_weather(kind: i32, ticks: i32) -> bool {
-    ok0(unsafe { weather(kind, ticks) })
+    ok0(unsafe { weather_set(kind, ticks) })
+}
+/// (engfix) 비·천둥 세기 `(rain, thunder)` 0..1 — 정품 `World.getRainStrength(1)`·`getThunderStrength(1)` (천둥 = 천둥 세기 × 비 세기).
+/// 정품 `isRaining` = rain > 0.2, `isThundering` = thunder > 0.9. 정품 `skylightSubtracted` 의 비·천둥 몫이 이 값이다. 훅 밖이면 (0, 0)
+pub fn weather() -> (f32, f32) {
+    let mut o = [0f32; 2];
+    if unsafe { weather_get(o.as_mut_ptr() as u32) } != 0 {
+        return (0.0, 0.0);
+    }
+    (o[0], o[1])
 }
 pub fn game_rule(n: &str) -> Option<String> {
     let (np, nl) = s(n);

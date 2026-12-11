@@ -120,7 +120,8 @@ fn execute(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&str]
         crate::cmd_sel::Target::Other(_) => None,
     };
     // ad 의 익명 m: e_() = 대상 이름
-    let lines = crate::cmd::with_sender(&tname, || crate::cmd::run_at_owner(srv, inner_me, me, &cmdline, inner_src, inner_owner));
+    // ---- iscmd ---- 1.12 @s = 감싼 보낸이의 f() (대상 엔티티)
+    let lines = crate::cmd_sel12::with_self(Some(t), || crate::cmd::with_sender(&tname, || crate::cmd::run_at_owner(srv, inner_me, me, &cmdline, inner_src, inner_owner)));
     // 안쪽 명령의 stats 는 그 엔티티가 이미 적었다 (정품 execute 의 sender = 엔티티).
     // 바깥(커맨드 블록 등)이 같은 값을 또 적지 않게 지운다.
     srv.stat_query = None;
@@ -181,6 +182,15 @@ pub fn nbt_matches(want: &Compound, have: &Compound) -> bool {
     true
 }
 
+/// i.a(pk) entityToNBT — 대상의 저장 NBT
+pub fn entity_nbt(srv: &Server, t: crate::cmd_sel::Target) -> Compound {
+    match t {
+        crate::cmd_sel::Target::Player(i) => srv.players[i].save_nbt(srv.world.dim),
+        crate::cmd_sel::Target::Mob(i) => crate::mob::store::write(&srv.mobs.list[i]),
+        crate::cmd_sel::Target::Other(e) => crate::ride::node(srv, e).unwrap_or_default(),
+    }
+}
+
 /// bq CommandTestFor
 fn testfor(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&str]) -> Vec<String> {
     if a.is_empty() {
@@ -195,11 +205,7 @@ fn testfor(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&str]
             Ok(c) => c,
             Err(e) => return vec![tr::err("commands.testfor.tagError", &[tr::s(e)])],
         };
-        let have = match t {
-            crate::cmd_sel::Target::Player(i) => srv.players[i].save_nbt(srv.world.dim),
-            crate::cmd_sel::Target::Mob(i) => crate::mob::store::write(&srv.mobs.list[i]),
-            crate::cmd_sel::Target::Other(e) => crate::ride::node(srv, e).unwrap_or_default(),
-        };
+        let have = entity_nbt(srv, t);
         if !nbt_matches(&want, &have) {
             return vec![tr::err("commands.testfor.failure", &[tr::s(&name)])];
         }
@@ -265,8 +271,9 @@ fn tellraw(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&str]
     if a.len() < 2 {
         return vec![tr::usage("commands.tellraw.usage")];
     }
-    let Ok(t) = crate::cmd_sel::one_player(srv, me, src, a[0]) else {
-        return vec![tr::player_not_found()];
+    let t = match crate::cmd_sel::one_player(srv, me, src, a[0]) {
+        Ok(t) => t,
+        Err(e) => return vec![e],
     };
     let json = a[1..].join(" ");
     // eu.a.a (Gson lenient — `{text:"a",color:red}` 도 읽는다): 실패면 cc commands.tellraw.jsonException [근본 원인 메시지] — 메시지 글은 우리 것 (미확인)
@@ -280,7 +287,8 @@ fn tellraw(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&str]
         Err(e) => return vec![e],
     };
     let mut o = Out::id(0x02);
-    o.string(&vanilla_json(&v)).i8(0);
+    // ---- iscmd2 ---- tellraw: addChatMessage → 위치 1 (정품 1.8.9·1.12.2)
+    o.string(&vanilla_json(&v)).i8(1);
     srv.players[t].conn.send(o);
     vec![]
 }
@@ -400,19 +408,24 @@ fn title(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&str]) 
         return vec![tr::usage("commands.title.usage")];
     }
     if a.len() < 3 {
-        if a[1] == "title" || a[1] == "subtitle" {
+        // ---- isrv12c ---- 1.12 ea: actionbar 도 usage.title
+        if a[1] == "title" || a[1] == "subtitle" || (a[1] == "actionbar" && srv.props.ver >= crate::ver::SrvVer::V1_12_2) {
             return vec![tr::usage("commands.title.usage.title")];
         }
         if a[1] == "times" {
             return vec![tr::usage("commands.title.usage.times")];
         }
     }
-    let Ok(t) = crate::cmd_sel::one_player(srv, me, src, a[0]) else {
-        return vec![tr::player_not_found()];
+    let t = match crate::cmd_sel::one_player(srv, me, src, a[0]) {
+        Ok(t) => t,
+        Err(e) => return vec![e],
     };
     // hv.a.a(String): 이름 대소문자 무시, 모르는 것은 TITLE
+    let v12 = srv.props.ver >= crate::ver::SrvVer::V1_12_2;
     let action = match a[1].to_ascii_lowercase().as_str() {
         "subtitle" => 1,
+        // ---- isrv12c ---- 1.12 kp.a ACTIONBAR (1.8.9 에 없음 → 아래에서 1.12 본문으로 바로)
+        "actionbar" if v12 => 5,
         "times" => 2,
         "clear" => 3,
         "reset" => 4,
@@ -420,7 +433,7 @@ fn title(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&str]) 
     };
     let mut o = Out::id(0x45);
     o.varint(action);
-    if action >= 3 {
+    if action == 3 || action == 4 {
         if a.len() != 2 {
             return vec![tr::usage("commands.title.usage")];
         }
@@ -450,6 +463,13 @@ fn title(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&str]) 
             Ok(v) => v,
             Err(e) => return vec![e],
         };
+        if action == 5 {
+            // kp 1.12 번호 2 = ACTIONBAR (와이어 0x45 → 0x48 번호 바꾸기를 거치지 않게 raw12)
+            let mut o = Out::id(0x48);
+            o.varint(2).string(&vanilla_json(&v));
+            srv.players[t].conn.send(crate::v1122::wire::raw12(o));
+            return vec![tr::ok("commands.title.success", &[])];
+        }
         o.string(&vanilla_json(&v));
     }
     srv.players[t].conn.send(o);
@@ -544,8 +564,9 @@ fn playsound(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&st
         return vec![tr::usage("commands.playsound.usage")];
     }
     let sound = a[0];
-    let Ok(t) = crate::cmd_sel::one_player(srv, me, src, a[1]) else {
-        return vec![tr::player_not_found()];
+    let t = match crate::cmd_sel::one_player(srv, me, src, a[1]) {
+        Ok(t) => t,
+        Err(e) => return vec![e],
     };
     let (mut x, mut y, mut z) = src;
     let mut volume = 1.0;

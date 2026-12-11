@@ -493,6 +493,38 @@ fn summon_112_names() {
     h.stop();
 }
 
+/// ---- isrv12c ---- 조합법 책 (qm·js 0x31): 접속 처음 보내기, 판자 → 조합법 발전 과제 보상, /recipe, 0x12 놓기 (Paper 1.12.2 에서 받은 바이트와 대조)
+#[test]
+fn recipe_book() {
+    let (h, addr) = server("v12_recipe");
+    let mut b = Bot12::join(&addr, "host");
+    ready(&mut b);
+    let books = |b: &Bot12| b.log.iter().filter(|p| p.first() == Some(&0x31)).cloned().collect::<Vec<_>>();
+    // Paper: 31 00 00 00 00 00 (처음 · 닫힘 · 거르기 끔 · 0 · 0)
+    assert_eq!(books(&b).first().map(|p| p[1..].to_vec()), Some(vec![0, 0, 0, 0, 0]));
+    let n0 = books(&b).len();
+    h.command("give host planks 4");
+    assert!(b.until(5.0, |b| books(b).len() >= n0 + 5), "판자 → 조합법 여러 개");
+    b.pump(0.5);
+    let adds: Vec<Vec<u8>> = books(&b)[n0..].iter().map(|p| p[1..].to_vec()).collect();
+    assert!(adds.iter().all(|p| p[0] == 1 && p[3] == 1), "하나씩 더함 {adds:?}");
+    // 작업대 360 = e8 02
+    assert!(adds.contains(&vec![1, 0, 0, 1, 0xE8, 0x02]), "작업대 {adds:?}");
+    // Paper /recipe give: 보상 안에서 빈 더함이 먼저, 그다음 [329]
+    let n1 = books(&b).len();
+    h.command("recipe give host diamond_sword");
+    assert!(b.until(5.0, |b| books(b).len() >= n1 + 2));
+    let two: Vec<Vec<u8>> = books(&b)[n1..n1 + 2].iter().map(|p| p[1..].to_vec()).collect();
+    assert_eq!(two, vec![vec![1, 0, 0, 0], vec![1, 0, 0, 1, 0xC9, 0x02]]);
+    // 0x12 놓기: 플레이어 창 0, 작업대 → 결과 칸 0 에 작업대
+    let mut o = Out::id(0x12);
+    o.i8(0).varint(360).bool(false);
+    b.send(o);
+    assert!(b.until(5.0, |b| b.slots.get(&0).is_some_and(|s| s.0 == 58)), "결과 칸 {:?}", b.slots.get(&0));
+    assert_eq!(b.kicked, None);
+    h.stop();
+}
+
 /// ---- isrv12 ---- 발전 과제 (np·ku 0x4D): 작업대 → 뿌리 (알림 없음), 조약돌 → 「석기 시대」 채팅 알림
 #[test]
 fn advancements_story() {

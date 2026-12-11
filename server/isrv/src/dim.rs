@@ -69,6 +69,8 @@ pub struct Here {
     pub fireballs: Vec<crate::fireball::Fireball>,
     /// ---- isrv12b ---- 셜커 탄·라마 침·송곳니 (v1122/proj.rs) — 저장하지 않는다
     pub proj12: Vec<crate::v1122::proj::Proj>,
+    /// ---- fix12s-content ---- 남는 구름 ve (v1122/cloud.rs) — 저장하지 않는다
+    pub clouds12: Vec<crate::v1122::cloud::Cloud>,
     /// 날아가는 투척 물약 (마녀 xc) — 저장하지 않는다
     pub potions: Vec<crate::potion_entity::Potion>,
     /// 날아가는 폭죽 로켓 (wt) — 저장하지 않는다
@@ -261,6 +263,7 @@ pub fn tick_here(srv: &mut Server) {
     crate::end::tick(srv);
     crate::fireball::tick(srv);
     crate::v1122::proj::tick(srv); // ---- isrv12b ----
+    crate::v1122::cloud::tick(srv); // ---- fix12s-content ----
     crate::potion_entity::tick(srv);
     crate::firework::tick(srv);
     crate::mob::wither::tick(srv);
@@ -268,6 +271,7 @@ pub fn tick_here(srv: &mut Server) {
     crate::v1122::bossbar::tick(srv);
     // ---- isrv12 ---- 1.12.2 발전 과제 (조건·알림·ku)
     crate::v1122::advance::tick(srv);
+    crate::v1122::structgen::tick(srv); // ---- fix12s-struct ---- 구조물 엔티티
 }
 
 /// 플레이어를 다른 차원으로 옮겨 달라고 쌓는다
@@ -499,9 +503,32 @@ pub fn on_client_respawn(srv: &mut Server, i: usize) -> bool {
     false
 }
 
-/// 죽은 플레이어 리스폰 (tick::respawn 맨 앞): 겉세계가 아니면 겉세계로 옮기고 그쪽에서 리스폰 (정품 WorldProvider.canRespawnHere — 네더·엔드 false)
+/// 죽은 플레이어 리스폰 (tick::respawn 맨 앞): 리스폰 차원(기본 겉세계, 1.16.5 네더 정박기는 -1)이
+/// 현재 차원과 다르면 그 차원으로 옮겨 리스폰한다.
 pub fn respawn_elsewhere(srv: &mut Server, i: usize) -> bool {
-    if srv.world.dim == 0 {
+    let target = if srv.players[i].spawn_point.is_some() {
+        srv.players[i].spawn_dim
+    } else {
+        0
+    };
+    if srv.world.dim == target {
+        return false;
+    }
+    if target != 0 && !srv.dims.parked.iter().any(|s| s.world.dim == target) {
+        // 대상 차원이 없으면 겉세계로 (단일 차원 테스트 포함)
+        if srv.world.dim == 0 {
+            return false;
+        }
+        queue_player(srv, i, 0, How::Respawn);
+        return true;
+    }
+    queue_player(srv, i, target, How::Respawn);
+    true
+}
+
+/// 네더/엔드에서 스폰 지점(예: 정박기 충전 0/파괴)이 무효일 때 겉세계가 있으면 겉세계로 되돌려 리스폰한다.
+pub fn respawn_fallback_overworld(srv: &mut Server, i: usize) -> bool {
+    if srv.world.dim == 0 || !srv.dims.parked.iter().any(|s| s.world.dim == 0) {
         return false;
     }
     queue_player(srv, i, 0, How::Respawn);

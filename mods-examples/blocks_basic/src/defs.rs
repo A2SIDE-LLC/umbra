@@ -1,0 +1,5 @@
+// 블록 정의 JSON (docs/lanes/mods-v5.md §11 칸). 충돌 상자는 ledge_N.json 모델 큐브와 같은 자리
+pub const LEDGE: &str = "{\"name\":\"ledge\",\"states\":8,\"collision\":{\"0\":[[0,0,0,1,0.5,1],[0,0.5,0.75,1,1,1]],\"1\":[[0,0,0,1,0.5,1],[0,0.5,0,0.25,1,1]],\"2\":[[0,0,0,1,0.5,1],[0,0.5,0,1,1,0.25]],\"3\":[[0,0,0,1,0.5,1],[0.75,0.5,0,1,1,1]],\"4\":[[0,0.5,0,1,1,1],[0,0,0.75,1,0.5,1]],\"5\":[[0,0.5,0,1,1,1],[0,0,0,0.25,0.5,1]],\"6\":[[0,0.5,0,1,1,1],[0,0,0,1,0.5,0.25]],\"7\":[[0,0.5,0,1,1,1],[0.75,0,0,1,0.5,1]]},\"hardness\":2.0,\"tool\":\"pickaxe\",\"harvest_level\":0,\"sound\":\"stone\",\"place\":\"facing4_half\",\"drops\":[{\"item\":\"self\"}],\"fallback\":\"minecraft:stone_slab\"}";
+pub const LAMP: &str = "{\"name\":\"moon_lamp\",\"light\":15,\"hardness\":0.3,\"tool\":\"pickaxe\",\"sound\":\"glass\",\"drops\":[{\"item\":\"self\"}],\"fallback\":\"minecraft:glowstone\"}";
+/// 면 셋 그림판 시험 블록 (꽉 찬 칸)
+pub const PANEL3: &str = "{\"name\":\"panel3\",\"hardness\":1.0,\"tool\":\"pickaxe\",\"sound\":\"stone\",\"drops\":[{\"item\":\"self\"}],\"fallback\":\"minecraft:stone\"}";

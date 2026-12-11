@@ -1,7 +1,7 @@
 //! mods v5 5단계 끝까지 시험 (docs/lanes/mods-v5.md §14): 진짜 서버(isrv start) + 프로토콜 47 봇.
 //! 예제 `mob_basic` 의 몹을 /summon → 봇이 `gesshoku:ent` 다음 운반 엔티티(S0E 78)를 받고, 때리고(C02), 서버를 껐다 켜도
 //! 같은 번호·같은 모드 바이트로 남는지. 서버 전용 모드 몹은 정품(v5 없는) 클라도 접속해 거치대만 받는다.
-//! 127.0.0.1, 포트 25970~25973.
+//! 127.0.0.1, 포트 0 (OS 가 고름 — isplug2).
 mod common;
 
 use common::Bot;
@@ -16,7 +16,7 @@ fn server(world: &Path, mods: &Path, port: u16) -> mc189_isrv::Handle {
     // lx.h: 치트 켜진 싱글에서 명령 권한은 주인(host)만 — 봇 이름 tester 가 주인
     o.host = Some("tester".into());
     o.create = Some(mc189_isrv::NewWorld { name: "v5e".into(), seed: 5, game_mode: 1, hardcore: false, cheats: true, generator: "flat".into(), generator_options: String::new(), map_features: false, difficulty: 1 });
-    o.port = port;
+    o.port = port; // ---- isplug2 ---- 부르는 쪽이 0 (빈 포트를 OS 가 고른다 — 고정 포트 충돌)
     o.view_distance = 2;
     o.work_threads = 1;
     o.login_ticks = 200;
@@ -109,7 +109,7 @@ fn 예제_몹이_저장_왕복에서_살아남는다() {
     std::fs::create_dir_all(&mods).unwrap();
     std::fs::write(mods.join("mob_basic.wasm"), example_wasm("mob_basic")).unwrap();
     let w = d.join("w");
-    let h = server(&w, &mods, 25970);
+    let h = server(&w, &mods, 0);
     let (mut b, nums) = enter(h.port, "tester");
     let num = nums["mob_basic:puff"];
     assert!((32000..=32767).contains(&num), "번호 {num}");
@@ -137,7 +137,7 @@ fn 예제_몹이_저장_왕복에서_살아남는다() {
     assert_eq!(s1[0].1.len(), 6);
     assert_eq!(&s1[0].1[2..4], &1u16.to_le_bytes(), "맞은 횟수 1");
     // 다시 열기: 같은 번호, 같은 모드 바이트, 다시 보인다
-    let h = server(&w, &mods, 25971);
+    let h = server(&w, &mods, 0);
     let (mut b, nums2) = enter(h.port, "tester");
     assert_eq!(nums2["mob_basic:puff"], num, "번호 고정");
     assert!(b.until(4.0, |b| !ents(b).is_empty()), "다시 연 뒤 gesshoku:ent");
@@ -153,7 +153,7 @@ fn 예제_몹이_저장_왕복에서_살아남는다() {
     // 모드를 빼고 열면: 몹은 안 나오고 태그는 청크에 그대로
     let empty = d.join("empty");
     std::fs::create_dir_all(&empty).unwrap();
-    let h = server(&w, &empty, 25971);
+    let h = server(&w, &empty, 0);
     let mut b = Bot::join(h.port, "tester");
     b.pump(1.5);
     assert!(objects(&b).iter().all(|o| o.2 != 78), "모드 없으면 안 보낸다");
@@ -161,7 +161,7 @@ fn 예제_몹이_저장_왕복에서_살아남는다() {
     h.stop();
     assert_eq!(saved(&w).len(), 1, "모드가 빠져도 태그가 남는다");
     // 다시 넣으면 살아난다
-    let h = server(&w, &mods, 25971);
+    let h = server(&w, &mods, 0);
     let (mut b, _) = enter(h.port, "tester");
     assert!(b.until(4.0, |b| !ents(b).is_empty()), "모드를 다시 넣으면 살아난다");
     drop(b);
@@ -189,7 +189,7 @@ fn 정품_클라는_운반_엔티티만_받는다() {
     };
     std::fs::write(mods.join("srvmob.wasm"), wat::parse_str(wat(&t)).unwrap()).unwrap();
     let w = d.join("w");
-    let h = server(&w, &mods, 25972);
+    let h = server(&w, &mods, 0);
     let mut b = Bot::join(h.port, "tester");
     assert!(b.until(8.0, |b| b.log.iter().any(|p| matches!(p.first(), Some(&0x21) | Some(&0x26)))), "정품 클라 청크");
     b.chat("/summon srvmob:ghost ~2 ~ ~");

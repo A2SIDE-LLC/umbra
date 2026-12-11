@@ -5,10 +5,15 @@
 //!   클라 import 모듈(`mc`·`mc_fx`·`mc_anim`·`mc_render`·`mc_caps`)은 **링크하지 않고 부르면 트랩** — 그 모드만 내린다.
 //!   그 밖의 모듈·이름은 로드 실패.
 //! - 부르는 순서: `mc_abi`(=5) → `mc_common_init` → `mc_server_init`(있으면). 틱마다 `mc_server_tick`(있으면).
-//! - 틱 예산: 모드마다 기본 2 ms. 넘긴 틱이 [`STRIKES_MAX`] 번 이어지면 내린다. 무한 루프는 epoch 마감(6 ms 이상)에서 끊겨 바로 내린다.
+//! - 틱 예산: 모드마다 기본 2 ms. 넘긴 틱이 [`STRIKES_MAX`] 번 이어지면 내린다. 무한 루프는 epoch 마감(6 ms 이상)에서 끊긴다 (그 호출만 실패, 몰리면 내림 — 아래 regfix).
+//!   ---- sbwengine ---- 예산·마감 모두 **서버 스레드 CPU 시간** (벽시계 아님 — 부하로 밀려난 시간은 안 셈, [`arm_call`]).
+//!   벽시계는 호출마다 [`CALL_WALL_MAX`] 안전 상한만. 예산 저금(v7 규칙)을 모든 v5 모드에.
 //!   트랩도 그 모드만 내린다. 서버 틱은 계속 돈다.
+//!   ---- regfix ---- epoch 마감에 끊긴 호출은 그 호출만 실패 — 짧은 시간에 여러 번일 때만 내린다 ([`super::cut`]: 10 초에 3 번 또는 10 분에 10 번).
+//!   끊길 때마다 모드 함수·마지막 호스트 호출([`super::hosttrace`])을 로그에 남긴다.
 //! - 파일: 세계 폴더 `gesshoku/<모드id>/` 아래만 (`mc_srv.file_read`·`file_write`). 네트워크 없음.
 
+use super::hosttrace::HostLink;
 use super::{Kind, Manifest, Reg};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -55,13 +60,30 @@ pub struct SState {
     /// 3단계: 훅·`mc_server_tick` 동안만 0 이 아닌 서버 주소 (v5/logic.rs 가 실행기를 서버에서 떼어 둔 동안). 0 이면 `mc_srv_block` 은 -1
     pub(crate) srv: usize,
     // ---- mods v6 서버 ---- 구독·명령·마법 부여 (v5/srvevent.rs)
-    pub(super) v6: super::srvevent::ModEv,
+    pub(crate) v6: super::srvevent::ModEv,
+    /// ---- isplug ---- 서버 플러그인이면 그 상태 (스케줄러·데이터 폴더·명령 설명 — src/plugin)
+    pub(crate) plugin: Option<crate::plugin::PlugSt>,
     /// ---- mods v6 컨테이너 ---- 이 세계의 모드 키-값 저장소 (`mc_store`)
     pub(super) store: super::store::Store,
     /// ---- mods v7 몸 ---- 이 호출의 남은 예산 (`mc_srv_body.budget_left_us`)
     pub(crate) v7: crate::v7::ride::CallBudget,
     /// ---- rtmpack ---- `mc_srv_pack` 열린 팩 (docs/lanes/rtm-pack.md)
     pub(crate) packs: crate::v7::pack::Packs,
+    /// ---- sbwengine ---- 지금 호출의 CPU 마감 ([`arm_call`])
+    pub(crate) watch: CallWatch,
+    /// ---- regfix ---- 이 호출에서 마지막으로 부른 호스트 함수 (`모듈.이름`, 없으면 "") · 부른 수 — [`arm_call`] 때 비운다
+    pub(crate) host_last: &'static str,
+    pub(crate) host_calls: u32,
+    /// ---- ek1206 (EK-10) ---- 서버 쪽 `mc.config_get`/`config_set` 값 (`<세계>/gesshoku/<id>/config.json`, 처음 부를 때 읽음)
+    pub(crate) config: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+impl super::hosttrace::HostTrace for SState {
+    #[inline]
+    fn host_enter(&mut self, tag: &'static str) {
+        self.host_last = tag;
+        self.host_calls = self.host_calls.wrapping_add(1);
+    }
 }
 
 /// 훅 export 시그니처: (ev, blk, x, y, z, meta, a, b) -> i32
@@ -105,17 +127,69 @@ pub struct SrvMod {
     /// 내린 까닭 (내려도 등록은 남는다 — 그 블록은 세계에 그대로)
     pub dead: Option<String>,
     strikes: u32,
+    /// ---- regfix ---- epoch 마감에 끊긴 호출들 (v5/cut.rs — 몰릴 때만 내린다)
+    cuts: super::cut::Cuts,
+    /// ---- regfix ---- 마지막으로 끊긴 호출 한 줄 (모드를 내리지 않았을 때 — 로그와 같은 글)
+    pub last_cut: Option<String>,
     // ---- mods v6 정책 ---- 이 모드의 틱 예산·epoch 마감 (기본 = Runner 것, `v6.tick_budget_ms.<id>` 로 바꿈)
     pub budget: Duration,
     hard_ticks: u64,
     /// ---- mods v7 몸 ---- mc_abi 7 모드만: 예산 저금 (mods-v7.md §6)
     pub v7: bool,
     pub bank: Duration,
+    /// ---- isplug ---- 서버 플러그인 (`plugins/` 에서 올림, 클라에 안 보냄). 모드면 None
+    pub plugin: Option<crate::plugin::Loaded>,
+    /// ---- isplug ---- export `mc_plugin_disable` (있으면 — 끌 때·다시 불러오기 전에 한 번)
+    disable_fn: Option<TypedFunc<(), ()>>,
+    /// ---- isplug2 ---- export `mc_plugin_service(서비스 번호) -> i32` (있으면 — 다른 플러그인이 내 서비스를 부를 때, plugin/svc.rs)
+    svc_fn: Option<TypedFunc<i32, i32>>,
 }
 
 impl SrvMod {
     pub fn alive(&self) -> bool {
         self.dead.is_none()
+    }
+    /// ---- isplug2 ---- 지금 내놓은 서비스 (이름, priority) — export `mc_plugin_service` 가 없으면 없음
+    pub fn plugin_services(&self) -> Vec<(String, i32)> {
+        if self.svc_fn.is_none() {
+            return Vec::new();
+        }
+        self.store.as_ref().and_then(|s| s.data().plugin.as_ref()).map(|p| p.services.iter().filter(|(n, _)| !n.is_empty()).cloned().collect()).unwrap_or_default()
+    }
+}
+
+/// ---- isplug2 ---- 서비스 요청 하나를 제공자에게 (plugin/svc.rs 가 사슬 검사 뒤 부른다). 같은 예산 창·트랩 규칙 (사건과 같다).
+/// Ok((export 가 돌려준 값, 답 몸통)) · Err(svc 오류 번호)
+pub(crate) fn serve_call(m: &mut SrvMod, srv: usize, req: crate::plugin::svc::Req) -> Result<(i32, Vec<u8>), i32> {
+    use crate::plugin::svc;
+    if !m.alive() {
+        return Err(svc::NONE);
+    }
+    let (budget, hard) = (m.budget, m.hard_ticks);
+    let (Some(f), Some(store)) = (m.svc_fn.clone(), m.store.as_mut()) else { return Err(svc::NONE) };
+    let Some(slot) = store.data().plugin.as_ref().and_then(|p| p.services.iter().position(|(n, _)| *n == req.service)) else { return Err(svc::NONE) };
+    if m.used > budget + m.bank {
+        m.skipped += 1;
+        return Err(svc::FAILED);
+    }
+    let room = (budget + m.bank).saturating_sub(m.used);
+    let old_srv = store.data().srv;
+    store.data_mut().srv = srv;
+    store.data_mut().v7.arm(room);
+    if let Some(p) = store.data_mut().plugin.as_mut() {
+        p.svc_in = Some(req);
+    }
+    let t = arm_call(store, hard);
+    let r = f.call(&mut *store, slot as i32);
+    m.used += disarm_call(store, t);
+    store.data_mut().srv = old_srv;
+    let reply = store.data_mut().plugin.as_mut().and_then(|p| p.svc_in.take()).map(|q| q.reply).unwrap_or_default();
+    match r {
+        Ok(v) => Ok((v, reply)),
+        Err(e) => {
+            Runner::trapped(m, "mc_plugin_service".into(), &e);
+            Err(svc::FAILED)
+        }
     }
 }
 
@@ -171,7 +245,7 @@ pub(crate) fn call_init<R>(store: &mut Store<SState>, f: impl FnOnce(&mut Store<
     });
     store.set_epoch_deadline(INIT_TICKS);
     let r = f(store);
-    store.epoch_deadline_trap();
+    store.epoch_deadline_callback(call_watchdog);
     let got = store.data_mut().packs.init_end();
     (r, got, thread_cpu_ns().saturating_sub(cpu0))
 }
@@ -185,12 +259,84 @@ pub const INIT_CPU: Duration = Duration::from_millis(1000);
 /// ---- rtmcompat ---- 30 s → 120 s: 느린 디스크·부하 환경 첫 읽기에서 팩 16 파일 init 이 벽시계 30.3 s (CPU 0.3 s) 로 끊겼다. 멈춤 막기용이라 넉넉히
 pub const INIT_WALL_MAX: Duration = Duration::from_secs(120);
 
+/// ---- sbwengine ---- 보통 호출(틱·훅·사건) 하나의 벽시계 안전 상한. 마감은 [`arm_call`] 의 **스레드 CPU 시간**으로 보고,
+/// 이건 CPU 를 안 쓰고 오래 잡혀 있는 경우(있으면 안 되지만)만 끊는다. 부하 큰 빌드 서버(load 17~25)에서 서버 스레드가 밖에서
+/// 몇 ms 멈추는 것은 CPU 를 안 쓴 시간이라 마감에 안 든다 (SBW 9차 tick9.txt — 대조군까지 15 배 튄 외부 멈춤에 모드가 꺼짐)
+pub const CALL_WALL_MAX: Duration = Duration::from_secs(5);
+
+/// ---- sbwengine ---- 호출 하나의 마감 상태 (SState 안)
+#[derive(Clone, Copy, Debug)]
+pub struct CallWatch {
+    armed: bool,
+    cpu0: u64,
+    cap_ns: u64,
+    wall_until: Option<Instant>,
+}
+
+impl Default for CallWatch {
+    fn default() -> Self {
+        CallWatch { armed: false, cpu0: 0, cap_ns: 0, wall_until: None }
+    }
+}
+
+/// ---- sbwengine ---- 호출 마감 걸기: epoch 틱 `hard` 개 뒤에 [`call_watchdog`] 가 불리고, 이 스레드가 이 호출에서 실제로 쓴
+/// CPU 가 `hard` ms 를 넘었을 때만 끊는다 (클라 host.rs `arm`·`watchdog` 과 같은 규칙). 돌려주는 것 = 시작 CPU ns ([`disarm_call`] 에 넘김)
+pub(crate) fn arm_call(store: &mut Store<SState>, hard: u64) -> u64 {
+    store.set_epoch_deadline(hard.max(1));
+    let cpu0 = crate::v7::pack::thread_cpu_ns();
+    let d = store.data_mut();
+    d.watch = CallWatch { armed: true, cpu0, cap_ns: hard.max(1) * EPOCH_TICK.as_nanos() as u64, wall_until: Some(Instant::now() + CALL_WALL_MAX) };
+    d.host_last = "";
+    d.host_calls = 0;
+    cpu0
+}
+
+/// ---- sbwengine ---- 호출 끝: 마감을 풀고 이 호출의 모드 CPU 시간을 돌려준다 (예산 창 `used` 에 더하는 값)
+pub(crate) fn disarm_call(store: &mut Store<SState>, cpu0: u64) -> Duration {
+    store.data_mut().watch.armed = false;
+    Duration::from_nanos(crate::v7::pack::thread_cpu_ns().saturating_sub(cpu0))
+}
+
+/// ---- sbwengine ---- epoch 마감에 닿았을 때 (wasm 을 돌리던 서버 스레드에서). 무장 안 된 호출(P4 교차 호출 등)은 예전 그대로 끊는다
+pub(crate) fn call_watchdog(cx: wasmtime::StoreContextMut<'_, SState>) -> wasmtime::Result<wasmtime::UpdateDeadline> {
+    let w = cx.data().watch;
+    if !w.armed {
+        return Ok(wasmtime::UpdateDeadline::Interrupt);
+    }
+    let used = crate::v7::pack::thread_cpu_ns().saturating_sub(w.cpu0);
+    if used >= w.cap_ns || w.wall_until.is_some_and(|t| Instant::now() >= t) {
+        return Ok(wasmtime::UpdateDeadline::Interrupt);
+    }
+    let tick = EPOCH_TICK.as_nanos() as u64;
+    Ok(wasmtime::UpdateDeadline::Continue((w.cap_ns - used).div_ceil(tick).max(1)))
+}
+
 fn trap_reason(e: &wasmtime::Error) -> String {
     match e.downcast_ref::<Trap>() {
         Some(Trap::Interrupt) => "너무 오래 걸려".into(),
         Some(t) => format!("오류({t})로"),
         None => format!("오류({e:#})로"),
     }
+}
+
+/// ---- ek1206 (EK-10) ---- 서버 쪽 모드 설정 파일 (모드 파일 폴더 `<세계>/gesshoku/<id>/` 안)
+pub(crate) const SRV_CONFIG: &str = "config.json";
+
+/// 서버 쪽 모드 설정 (처음 부를 때 파일에서 읽음 — 없거나 JSON 객체가 아니면 빈 표)
+fn srv_config(st: &mut SState) -> &mut serde_json::Map<String, serde_json::Value> {
+    if st.config.is_none() {
+        let m = std::fs::read(st.files.join(SRV_CONFIG))
+            .ok()
+            .filter(|b| b.len() <= FILE_MAX)
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|v| match v {
+                serde_json::Value::Object(m) => Some(m),
+                _ => None,
+            })
+            .unwrap_or_default();
+        st.config = Some(m);
+    }
+    st.config.as_mut().unwrap()
 }
 
 pub(crate) fn mem_of<'a>(c: &'a mut Caller<'_, SState>) -> Option<(&'a mut [u8], &'a mut SState)> {
@@ -240,10 +386,12 @@ fn reg_fn(kind: Kind) -> impl Fn(Caller<'_, SState>, i32, i32) -> i32 + Send + S
 
 fn base_linker(engine: &Engine) -> Linker<SState> {
     let mut l: Linker<SState> = Linker::new(engine);
-    l.func_wrap(super::MOD_REG, "block", reg_fn(Kind::Block)).unwrap();
-    l.func_wrap(super::MOD_REG, "item", reg_fn(Kind::Item)).unwrap();
+    #[cfg(test)]
+    l.host("mc_test", "sleep_ms", |_c: Caller<'_, SState>, ms: i32| std::thread::sleep(Duration::from_millis(ms.max(0) as u64))).unwrap();
+    l.host(super::MOD_REG, "block", reg_fn(Kind::Block)).unwrap();
+    l.host(super::MOD_REG, "item", reg_fn(Kind::Item)).unwrap();
     // 2단계: 블록 정의 JSON (v5/block.rs) — 클라 src/mods/v5.rs 와 같은 함수(Reg::add_def)
-    l.func_wrap(super::MOD_REG, "block_def", |mut c: Caller<'_, SState>, p: i32, n: i32| -> i32 {
+    l.host(super::MOD_REG, "block_def", |mut c: Caller<'_, SState>, p: i32, n: i32| -> i32 {
         let Some((mem, st)) = mem_of(&mut c) else { return -1 };
         if !st.in_common {
             return -1;
@@ -260,7 +408,7 @@ fn base_linker(engine: &Engine) -> Linker<SState> {
         }
     })
     .unwrap();
-    l.func_wrap(super::MOD_SRV, "log", |mut c: Caller<'_, SState>, p: i32, n: i32| -> i32 {
+    l.host(super::MOD_SRV, "log", |mut c: Caller<'_, SState>, p: i32, n: i32| -> i32 {
         let Some((mem, st)) = mem_of(&mut c) else { return -1 };
         if st.logs_left == 0 {
             return -1;
@@ -271,7 +419,7 @@ fn base_linker(engine: &Engine) -> Linker<SState> {
         0
     })
     .unwrap();
-    l.func_wrap(super::MOD_SRV, "file_read", |mut c: Caller<'_, SState>, pp: i32, pl: i32, op: i32, ol: i32| -> i32 {
+    l.host(super::MOD_SRV, "file_read", |mut c: Caller<'_, SState>, pp: i32, pl: i32, op: i32, ol: i32| -> i32 {
         let Some((mem, st)) = mem_of(&mut c) else { return -1 };
         let Some(rel) = slice(mem, pp, pl).and_then(|b| std::str::from_utf8(b).ok()).and_then(safe_rel) else { return -1 };
         let Ok(data) = std::fs::read(st.files.join(rel)) else { return -1 };
@@ -285,7 +433,7 @@ fn base_linker(engine: &Engine) -> Linker<SState> {
         data.len() as i32
     })
     .unwrap();
-    l.func_wrap(super::MOD_SRV, "file_write", |mut c: Caller<'_, SState>, pp: i32, pl: i32, dp: i32, dl: i32| -> i32 {
+    l.host(super::MOD_SRV, "file_write", |mut c: Caller<'_, SState>, pp: i32, pl: i32, dp: i32, dl: i32| -> i32 {
         let Some((mem, st)) = mem_of(&mut c) else { return -1 };
         let Some(rel) = slice(mem, pp, pl).and_then(|b| std::str::from_utf8(b).ok()).and_then(safe_rel) else { return -1 };
         let Some(data) = slice(mem, dp, dl).filter(|d| d.len() <= FILE_MAX) else { return -1 };
@@ -300,7 +448,7 @@ fn base_linker(engine: &Engine) -> Linker<SState> {
     super::srvblock::link(&mut l);
     super::p4::link(&mut l);
     // ---- mods v5 5단계 ---- 엔티티 정의 JSON (클라 src/mods/v5.rs 와 같은 Reg::add_ent_def) · 몹 도우미 모듈
-    l.func_wrap(super::MOD_REG, "entity_def", |mut c: Caller<'_, SState>, p: i32, n: i32| -> i32 {
+    l.host(super::MOD_REG, "entity_def", |mut c: Caller<'_, SState>, p: i32, n: i32| -> i32 {
         let Some((mem, st)) = mem_of(&mut c) else { return -1 };
         if !st.in_common {
             return -1;
@@ -319,7 +467,7 @@ fn base_linker(engine: &Engine) -> Linker<SState> {
     .unwrap();
     super::srvent::link(&mut l);
     // ---- ctab ---- 크리에이티브 탭 나누기 JSON (클라 src/mods/v5.rs 와 같은 Reg::add_tab, 등록 해시 밖)
-    l.func_wrap(super::MOD_REG, "creative_tab", |mut c: Caller<'_, SState>, p: i32, n: i32| -> i32 {
+    l.host(super::MOD_REG, "creative_tab", |mut c: Caller<'_, SState>, p: i32, n: i32| -> i32 {
         let Some((mem, st)) = mem_of(&mut c) else { return -1 };
         if !st.in_common {
             return -1;
@@ -337,8 +485,26 @@ fn base_linker(engine: &Engine) -> Linker<SState> {
     })
     .unwrap();
     // ---- mods v5 4단계 ---- 아이템 정의·조합법 (클라 src/mods/v5.rs 와 같은 Reg::add_item_def·add_recipe), 아이템 훅 import
+    // ---- itemalias ---- 옛 이름 별칭 (등록 해시 밖 — 클라 src/mods/v5.rs 도 같은 Reg::add_item_alias 로 검사만)
+    l.host(super::MOD_REG, "item_alias", |mut c: Caller<'_, SState>, p: i32, n: i32| -> i32 {
+        let Some((mem, st)) = mem_of(&mut c) else { return -1 };
+        if !st.in_common {
+            return -1;
+        }
+        let Some(json) = slice(mem, p, n).filter(|b| b.len() <= super::item::MAX_ALIAS_JSON) else { return -1 };
+        let json = json.to_vec();
+        let id = st.id.clone();
+        match st.reg.add_item_alias(&id, &json) {
+            Ok(n) => n,
+            Err(e) => {
+                eprintln!("[v5] {id}: {e}");
+                -1
+            }
+        }
+    })
+    .unwrap();
     for (name, item) in [("item_def", true), ("recipe", false)] {
-        l.func_wrap(super::MOD_REG, name, move |mut c: Caller<'_, SState>, p: i32, n: i32| -> i32 {
+        l.host(super::MOD_REG, name, move |mut c: Caller<'_, SState>, p: i32, n: i32| -> i32 {
             let Some((mem, st)) = mem_of(&mut c) else { return -1 };
             if !st.in_common {
                 return -1;
@@ -365,16 +531,22 @@ fn base_linker(engine: &Engine) -> Linker<SState> {
     // ---- mods v7 몸 ---- mc_srv_body
     crate::v7::body::link(&mut l);
     crate::v7::pack::link(&mut l); // ---- rtmpack ----
+    crate::animlib::srv::link(&mut l); // ---- animlib ---- mc_srv_anim
     // ---- mods v6 컨테이너 ---- mc_container · mc_store
     super::container::link(&mut l);
+    super::entinv::link(&mut l); // ---- sbwengine ---- mc_container.ent_*
+    crate::plugin::host::link(&mut l); // ---- isplug ---- mc_plugin (플러그인만 — check_imports 가 거른다)
     l
 }
 
 /// import 검사: 서버 모듈은 아는 이름만, 클라 모듈은 (트랩으로) 통과, 그 밖은 거부
-fn check_imports(m: &Module) -> Result<(), String> {
+fn check_imports(m: &Module, plugin: bool) -> Result<(), String> {
     for i in m.imports() {
         let (md, n) = (i.module(), i.name());
         let ok = match md {
+            // ---- isplug ---- 플러그인 전용 모듈 (모드 폴더의 모드는 못 쓴다)
+            crate::plugin::MODULE if plugin => crate::plugin::IMPORTS.contains(&n),
+            crate::plugin::MODULE => return Err(format!("`{md}.{n}` 은 서버 플러그인(plugins/)만 쓸 수 있다")),
             "mc_p4" => ["p4_call", "is_server"].contains(&n),
             super::MOD_REG => super::REG_IMPORTS.contains(&n),
             super::MOD_SRV => super::SRV_IMPORTS.contains(&n),
@@ -392,6 +564,10 @@ fn check_imports(m: &Module) -> Result<(), String> {
             crate::v7::MOD_SRV_BODY => crate::v7::SRV_BODY_IMPORTS.contains(&n),
             crate::v7::MOD_SOUND => crate::v7::SOUND_IMPORTS.contains(&n),
             crate::v7::pack::MODULE => crate::v7::pack::IMPORTS.contains(&n), // ---- rtmpack ----
+            crate::animlib::srv::MODULE => crate::animlib::srv::IMPORTS.contains(&n), // ---- animlib ----
+            // ---- sbwengine ---- 시험에서만: 서버 스레드를 밖에서 멈춘 것처럼 재운다 (CPU 시간 마감 시험)
+            #[cfg(test)]
+            "mc_test" => n == "sleep_ms",
             x if super::CLIENT_MODULES.contains(&x) => true,
             _ => return Err(format!("모르는 import 모듈 `{md}` (`{md}.{n}`)")),
         };
@@ -410,19 +586,26 @@ fn wasm_files(dir: &Path) -> Vec<PathBuf> {
     v
 }
 
+/// ---- v1165fix ---- 클라와 번호를 맞춰야 하는 등록이 있는 모드 (블록·아이템·엔티티·조합법·크리에이티브 탭)
+pub fn is_content(reg: &Reg) -> bool {
+    !reg.entries.is_empty() || !reg.recipes.is_empty() || !reg.tabs.is_empty()
+}
+
 impl Runner {
-    fn p4_scope(&mut self) -> crate::p4_runtime::Scope {
+    fn p4_scope(&mut self) -> (crate::p4_runtime::Scope, crate::plugin::svc::Scope) {
+        // ---- isplug2 ---- 플러그인 서비스 범위 (같은 계약: 호출 동안 모드 벡터 고정, 사슬에 있는 모드는 다시 빌리지 않음)
+        let svc = unsafe { crate::plugin::svc::Scope::new(&mut self.mods) };
         let stores = self.mods.iter_mut().filter_map(|m| { let s=m.store.as_mut()?; let mem=s.data().memory; Some((s,m.p4.clone(),m.alloc.clone(),mem)) }).collect();
         // 호출 중 모드 벡터는 고정. 현재 모드 외의 Store는 빌리지 않는다.
-        unsafe { crate::p4_runtime::Scope::new(stores) }
+        (unsafe { crate::p4_runtime::Scope::new(stores) }, svc)
     }
 
-    /// 모드 폴더의 v5 모드(서버에서 도는 것)를 모두 올린다. v1~v4 모드·`side = client` 는 건너뛴다
-    pub fn open(mods_dir: &Path, world_dir: &Path, budget_ms: f64) -> Runner {
+    /// ---- isplug ---- 빈 실행기 (모드 폴더 없이 플러그인만 올릴 때도)
+    pub fn empty(packs_dir: Option<PathBuf>, budget_ms: f64) -> Runner {
         let engine = Engine::new(&engine_config()).expect("wasmtime Engine");
         let linker = base_linker(&engine);
         let budget_ms = if budget_ms.is_finite() && budget_ms > 0.0 { budget_ms } else { DEFAULT_BUDGET_MS };
-        let mut r = Runner {
+        Runner {
             engine,
             linker,
             mods: Vec::new(),
@@ -430,8 +613,13 @@ impl Runner {
             budget: Duration::from_secs_f64(budget_ms / 1000.0),
             hard_ticks: CALL_TICKS.max(budget_ms.ceil() as u64 * 3),
             _ticker: None,
-            packs_dir: Some(mods_dir.to_path_buf()),
-        };
+            packs_dir,
+        }
+    }
+
+    /// 모드 폴더의 v5 모드(서버에서 도는 것)를 모두 올린다. v1~v4 모드·`side = client` 는 건너뛴다
+    pub fn open(mods_dir: &Path, world_dir: &Path, budget_ms: f64) -> Runner {
+        let mut r = Runner::empty(Some(mods_dir.to_path_buf()), budget_ms);
         let disabled = read_disabled(mods_dir);
         for path in wasm_files(mods_dir) {
             let file = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -491,16 +679,29 @@ impl Runner {
 
     /// 바이트로 모드 하나 올리기 (시험·폴더 공통)
     pub fn load(&mut self, file: String, manifest: Manifest, wasm: Vec<u8>, sig_json: Option<String>, world_dir: &Path) -> Result<SrvMod, String> {
+        self.load_ex(file, manifest, wasm, sig_json, world_dir, None)
+    }
+
+    /// ---- isplug ---- 모드 또는 플러그인 하나 올리기 (`plugin` = (정보, 데이터 폴더))
+    pub fn load_ex(&mut self, file: String, manifest: Manifest, wasm: Vec<u8>, sig_json: Option<String>, world_dir: &Path, plugin: Option<(crate::plugin::Loaded, PathBuf)>) -> Result<SrvMod, String> {
         self.ensure_ticker();
         let module = Module::new(&self.engine, &wasm).map_err(|e| format!("컴파일 실패: {e}"))?;
-        check_imports(&module)?;
+        check_imports(&module, plugin.is_some())?;
+        let (plugin, plug_st) = match plugin {
+            Some((l, dir)) => {
+                let mut st = crate::plugin::PlugSt::new(dir);
+                st.declared = l.meta.provides.clone(); // ---- isplug2 ----
+                (Some(l), Some(st))
+            }
+            None => (None, None),
+        };
         // ---- mods v6 정책 ---- 매니페스트 `groups` 밖 그룹의 import 는 링크 거부 (v1~v5 모드는 선언 없이 그대로)
         crate::v6::check_link(module.imports().map(|i| (i.module(), i.name())), crate::v6::wasm_groups(&wasm)?)?;
         let mut linker = self.linker.clone();
         // ---- sdkdx ---- 클라 모듈 `mc.log` 만은 서버에서도 진짜로 (SDK 패닉 핸들러가 부른다 — 트랩이면 패닉 자리가 「모르는 import」에 묻힌다)
         if module.imports().any(|i| i.module() == "mc" && i.name() == "log") {
             linker
-                .func_wrap("mc", "log", |mut c: Caller<'_, SState>, p: u32, n: u32| {
+                .host("mc", "log", |mut c: Caller<'_, SState>, p: u32, n: u32| {
                     let Some((mem, st)) = mem_of(&mut c) else { return };
                     let Some(b) = slice(mem, p as i32, (n as i32).min(1024)) else { return };
                     let s = String::from_utf8_lossy(b).into_owned();
@@ -512,6 +713,52 @@ impl Runner {
                         st.logs_left -= 1;
                     }
                     eprintln!("[v5:{}] {s}", st.id);
+                })
+                .map_err(|e| format!("링크 실패: {e}"))?;
+        }
+        // ---- ek1206 (EK-10) ---- 클라 `mc.config_get`·`config_set` 도 서버에서 진짜로. 한 wasm 이 클라·서버 양쪽에서 돌 때
+        //   서버 훅(아이템 use_on_block 등) 안에서 SDK `config::get` 을 부르면 트랩 → 모드 전체가 내려갔다.
+        //   서버 값 = 서버 주인이 두는 `<세계>/gesshoku/<id>/config.json` (없으면 get = -1 = None). set 은 그 파일에 바로 쓴다.
+        if module.imports().any(|i| i.module() == "mc" && i.name() == "config_get") {
+            linker
+                .host("mc", "config_get", |mut c: Caller<'_, SState>, kp: u32, kl: u32, out: u32, out_len: u32| -> i32 {
+                    let Some((mem, st)) = mem_of(&mut c) else { return -1 };
+                    let Some(k) = slice(mem, kp as i32, kl as i32).and_then(|b| std::str::from_utf8(b).ok()).map(str::to_owned) else { return -1 };
+                    let Some(v) = srv_config(st).get(&k) else { return -1 };
+                    let v = match v {
+                        serde_json::Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    };
+                    let b = v.as_bytes();
+                    let (o, n) = (out as usize, b.len().min(out_len as usize));
+                    let Some(dst) = o.checked_add(n).and_then(|e| mem.get_mut(o..e)) else { return -1 };
+                    dst.copy_from_slice(&b[..n]);
+                    b.len().min(i32::MAX as usize) as i32
+                })
+                .map_err(|e| format!("링크 실패: {e}"))?;
+        }
+        if module.imports().any(|i| i.module() == "mc" && i.name() == "config_set") {
+            linker
+                .host("mc", "config_set", |mut c: Caller<'_, SState>, kp: u32, kl: u32, vp: u32, vl: u32| {
+                    let Some((mem, st)) = mem_of(&mut c) else { return };
+                    let s = |p: u32, l: u32| slice(mem, p as i32, l as i32).and_then(|b| std::str::from_utf8(b).ok()).map(str::to_owned);
+                    let (Some(k), Some(v)) = (s(kp, kl), s(vp, vl)) else { return };
+                    if k.len() > 256 || v.len() > 1024 {
+                        return;
+                    }
+                    srv_config(st).insert(k, serde_json::Value::String(v));
+                    let body = serde_json::to_vec_pretty(st.config.as_ref().unwrap()).unwrap_or_default();
+                    if body.len() > FILE_MAX {
+                        return;
+                    }
+                    let path = st.files.join(SRV_CONFIG);
+                    let ok = path.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && {
+                        let tmp = path.with_extension("v5tmp");
+                        std::fs::write(&tmp, &body).and_then(|_| std::fs::rename(&tmp, &path)).is_ok()
+                    };
+                    if !ok {
+                        eprintln!("[v5:{}] config.json 쓰기 실패", st.id);
+                    }
                 })
                 .map_err(|e| format!("링크 실패: {e}"))?;
         }
@@ -532,6 +779,11 @@ impl Runner {
             store: super::store::Store::open(super::store::world_path(world_dir, &manifest.id)),
             v7: Default::default(),
             packs: crate::v7::pack::Packs::new(self.packs_dir.clone()),
+            watch: CallWatch::default(),
+            host_last: "",
+            host_calls: 0,
+            config: None,
+            plugin: plug_st,
         };
         let mut store = Store::new(&self.engine, st);
         store.limiter(|s| &mut s.limits);
@@ -550,6 +802,12 @@ impl Runner {
         let p4 = inst.get_func(&mut store, "mc_p4").map(|_| inst.get_typed_func::<(u32,u32,u32),u64>(&mut store,"mc_p4")).transpose().map_err(|e|e.to_string())?;
         let alloc = inst.get_func(&mut store,"mc_alloc").map(|_|inst.get_typed_func::<u32,u32>(&mut store,"mc_alloc")).transpose().map_err(|e|e.to_string())?;
         let server_init = opt(&inst, &mut store, "mc_server_init")?;
+        let disable_fn = opt(&inst, &mut store, "mc_plugin_disable")?; // ---- isplug ----
+        // ---- isplug2 ---- 서비스 export (플러그인만 뜻이 있다)
+        let svc_fn = match inst.get_func(&mut store, "mc_plugin_service") {
+            Some(_) => Some(inst.get_typed_func::<i32, i32>(&mut store, "mc_plugin_service").map_err(|e| format!("export `mc_plugin_service` 시그니처가 틀렸다 (i32 -> i32): {e}"))?),
+            None => None,
+        };
         let tick = opt(&inst, &mut store, "mc_server_tick")?;
         let hook = if inst.get_func(&mut store, "mc_block_hook").is_some() {
             Some(inst.get_typed_func::<(i32, i32, i32, i32, i32, i32, i32, i32), i32>(&mut store, "mc_block_hook").map_err(|e| format!("export `mc_block_hook` 시그니처가 틀렸다 (i32×8 -> i32): {e}"))?)
@@ -601,7 +859,11 @@ impl Runner {
             r.map_err(|e| format!("mc_server_init {} 실패", trap_reason(&e)))?;
         }
         let reg = store.data().reg.clone();
-        Ok(SrvMod { manifest, file, sha256: super::sha256(&wasm), wasm: Arc::new(wasm), sig_json, reg, store: Some(store), p4, alloc, tick, hook, item_hook, ent_hook, ev_fn, ev_used: [Duration::ZERO; 32], ev_skipped: 0, container_hook, dead_store: Default::default(), used: Duration::ZERO, skipped: 0, dead: None, strikes: 0, budget: self.budget, hard_ticks: self.hard_ticks, v7: v == crate::v7::ABI_V7, bank: Duration::ZERO })
+        // ---- isplug ---- 플러그인은 서버에만 있다 — 클라와 맞춰야 하는 등록(블록·아이템·몹·조합법·탭)은 못 한다
+        if plugin.is_some() && (!reg.entries.is_empty() || !reg.recipes.is_empty() || !reg.tabs.is_empty()) {
+            return Err("서버 플러그인은 블록·아이템·엔티티·조합법·탭을 등록할 수 없다 (클라가 모르는 것) — 모드로 만들 것".into());
+        }
+        Ok(SrvMod { manifest, file, sha256: super::sha256(&wasm), wasm: Arc::new(wasm), sig_json, reg, store: Some(store), p4, alloc, tick, hook, item_hook, ent_hook, ev_fn, ev_used: [Duration::ZERO; 32], ev_skipped: 0, container_hook, dead_store: Default::default(), used: Duration::ZERO, skipped: 0, dead: None, strikes: 0, cuts: Default::default(), last_cut: None, budget: self.budget, hard_ticks: self.hard_ticks, v7: v == crate::v7::ABI_V7, bank: Duration::ZERO, plugin, disable_fn, svc_fn })
     }
 
     /// ---- mods v6 정책 ---- 서버 주인이 정한 모드별 틱 예산 (`v6.tick_budget_ms.<id>`). 없는 id 면 false.
@@ -615,6 +877,26 @@ impl Runner {
     }
 
     /// requires 를 못 채운 모드를 뺀다 (뺀 뒤 다시 본다 — 사슬)
+    /// ---- v1165fix ---- 콘텐츠 모드(블록·아이템·엔티티·조합법·탭을 등록한 모드)를 내린다 — 1.16.5 와이어는 v5 번호(블록 512..·아이템 4096..·
+    /// 엔티티 32000..)를 1.16 상태·아이템·엔티티 번호로 옮기는 표가 아직 없다 (docs/lanes/mods-v5.md 「1.13 ~ 1.16.5 를 붙일 때」).
+    /// 그 모드를 `requires` 하던 모드도 같이 내린다. 내린 모드 id (차례대로)
+    pub fn drop_content(&mut self) -> Vec<String> {
+        let mut off = Vec::new();
+        self.mods.retain(|m| {
+            let c = m.plugin.is_none() && is_content(&m.reg);
+            if c {
+                off.push(m.manifest.id.clone());
+            }
+            !c
+        });
+        if !off.is_empty() {
+            let before: Vec<String> = self.mods.iter().map(|m| m.manifest.id.clone()).collect();
+            self.check_requires();
+            off.extend(before.into_iter().filter(|id| !self.mods.iter().any(|m| &m.manifest.id == id)));
+        }
+        off
+    }
+
     pub fn check_requires(&mut self) {
         loop {
             let present: std::collections::BTreeMap<String, String> = self.mods.iter().map(|m| (m.manifest.id.clone(), m.manifest.version.clone())).collect();
@@ -644,6 +926,32 @@ impl Runner {
         m.item_hook = None;
         m.ev_fn = None;
         m.container_hook = None;
+        m.disable_fn = None;
+        m.svc_fn = None;
+    }
+
+    /// ---- regfix ---- 호출 하나가 오류로 끝났을 때. epoch 마감에 끊긴 것(무한 루프·잠깐 느린 컴)은 그 호출만 실패로 치고
+    /// [`super::cut`] 규칙(10 초에 3 번 · 10 분에 10 번)에 닿을 때만 내린다. 그 밖의 트랩은 예전처럼 바로 내린다.
+    /// 끊길 때마다 한 줄: 모드 함수 · 마지막 호스트 호출 · 셈
+    fn trapped(m: &mut SrvMod, what: String, e: &wasmtime::Error) {
+        if !super::cut::is_cut(e) {
+            Self::kill(m, format!("{what} {}", trap_reason(e)));
+            return;
+        }
+        let (last, calls) = m.store.as_ref().map(|s| (s.data().host_last, s.data().host_calls)).unwrap_or(("", 0));
+        let at = format!(
+            "모드 함수 {} · 마지막 호스트 호출 {} (이 호출에서 호스트 {calls} 번)",
+            super::cut::mod_fn(e).as_deref().unwrap_or("(이름 없음)"),
+            if last.is_empty() { "없음" } else { last }
+        );
+        let v = m.cuts.hit(Instant::now());
+        if v.kill {
+            Self::kill(m, format!("{what} 너무 오래 걸려 마감({} ms CPU)에 끊김 — {} — {at}", m.hard_ticks, v.line()));
+        } else {
+            let line = format!("{what} 가 마감({} ms CPU)을 넘겨 끊음 — 이 호출만 실패, 모드는 그대로 ({}) — {at}", m.hard_ticks, v.line());
+            eprintln!("[isrv] v5 모드 `{}`: {line}", m.manifest.id);
+            m.last_cut = Some(line);
+        }
     }
 
     /// 서버 틱 한 번 (모드마다 `mc_server_tick`, 예산·트랩 검사) — 서버 없이 (시험)
@@ -665,24 +973,24 @@ impl Runner {
             if let Some(f) = m.tick.clone() {
                 store.data_mut().srv = srv;
                 store.data_mut().v7.arm(room);
-                store.set_epoch_deadline(hard);
-                let t = Instant::now();
+                let t = arm_call(store, hard);
                 let r = f.call(&mut *store, ());
-                el = t.elapsed();
+                el = disarm_call(store, t);
                 store.data_mut().srv = 0;
                 if let Err(e) = r {
-                    Self::kill(m, format!("mc_server_tick {}", trap_reason(&e)));
-                    continue;
+                    Self::trapped(m, "mc_server_tick".into(), &e);
+                    if !m.alive() {
+                        continue;
+                    }
                 }
             }
             let total = m.used + el;
             // ---- mods v7 몸 ---- v7 모드: 남은 몫은 저금, 넘긴 창은 저금으로 갚고 바닥나면 스트라이크 (v5/v6 모드는 예전 그대로)
-            let over = if m.v7 {
+            // ---- sbwengine ---- 저금을 v5/v6 모드에도 (더 느슨해지기만 한다 — 예전에 살던 모드가 내려가는 일은 없다)
+            let over = {
                 let (b, strike) = crate::v7::bank_close(m.bank, budget, total);
                 m.bank = b;
                 strike
-            } else {
-                total > budget
             };
             if over {
                 m.strikes += 1;
@@ -711,15 +1019,14 @@ impl Runner {
         let room = (budget + m.bank).saturating_sub(m.used);
         store.data_mut().srv = srv;
         store.data_mut().v7.arm(room);
-        store.set_epoch_deadline(hard);
-        let t = Instant::now();
+        let t = arm_call(store, hard);
         let r = f.call(&mut *store, (c.ev, local, c.x, c.y, c.z, c.meta as i32, c.a, c.b));
-        m.used += t.elapsed();
+        m.used += disarm_call(store, t);
         store.data_mut().srv = 0;
         match r {
             Ok(v) => v,
             Err(e) => {
-                Self::kill(m, format!("mc_block_hook {} {}", c.ev, trap_reason(&e)));
+                Self::trapped(m, format!("mc_block_hook {}", c.ev), &e);
                 0
             }
         }
@@ -739,15 +1046,14 @@ impl Runner {
         let room = (budget + m.bank).saturating_sub(m.used);
         store.data_mut().srv = srv;
         store.data_mut().v7.arm(room);
-        store.set_epoch_deadline(hard);
-        let t = Instant::now();
+        let t = arm_call(store, hard);
         let r = f.call(&mut *store, args);
-        m.used += t.elapsed();
+        m.used += disarm_call(store, t);
         store.data_mut().srv = 0;
         match r {
             Ok(v) => v,
             Err(e) => {
-                Self::kill(m, format!("mc_item_hook {} {}", args.0, trap_reason(&e)));
+                Self::trapped(m, format!("mc_item_hook {}", args.0), &e);
                 0
             }
         }
@@ -767,15 +1073,14 @@ impl Runner {
         let room = (budget + m.bank).saturating_sub(m.used);
         store.data_mut().srv = srv;
         store.data_mut().v7.arm(room);
-        store.set_epoch_deadline(hard);
-        let t = Instant::now();
+        let t = arm_call(store, hard);
         let r = f.call(&mut *store, (ev, local, eid, src, by, amount));
-        m.used += t.elapsed();
+        m.used += disarm_call(store, t);
         store.data_mut().srv = 0;
         match r {
             Ok(v) => v,
             Err(e) => {
-                Self::kill(m, format!("mc_ent_hook {ev} {}", trap_reason(&e)));
+                Self::trapped(m, format!("mc_ent_hook {ev}"), &e);
                 0
             }
         }
@@ -785,8 +1090,8 @@ impl Runner {
     // (event::kind_cap_us). 다 썼으면 건너뜀(0), 트랩·epoch 넘김은 그 모드만 내림
     pub fn call_event(&mut self, srv: usize, mi: usize, kind: i32, phase: i32) -> i32 {
         let _p4 = self.p4_scope();
-        let (budget, hard) = (self.budget, self.hard_ticks);
         let Some(m) = self.mods.get_mut(mi) else { return 0 };
+        let (budget, hard) = (m.budget, m.hard_ticks); // ---- sbwengine ---- 모드별 예산 (예전엔 Runner 기본값을 봤다)
         let (Some(f), Some(store)) = (m.ev_fn.clone(), m.store.as_mut()) else { return 0 };
         let k = (kind as usize).min(31);
         let cap = super::event::kind_cap_us(kind);
@@ -798,17 +1103,16 @@ impl Runner {
         let room = (budget + m.bank).saturating_sub(m.used);
         store.data_mut().srv = srv;
         store.data_mut().v7.arm(room);
-        store.set_epoch_deadline(hard);
-        let t = Instant::now();
+        let t = arm_call(store, hard);
         let r = f.call(&mut *store, (kind, phase));
-        let el = t.elapsed();
+        let el = disarm_call(store, t);
         m.used += el;
         m.ev_used[k] += el;
         store.data_mut().srv = 0;
         match r {
             Ok(v) => v,
             Err(e) => {
-                Self::kill(m, format!("mc_server_event {kind}/{phase} {}", trap_reason(&e)));
+                Self::trapped(m, format!("mc_server_event {kind}/{phase}"), &e);
                 0
             }
         }
@@ -817,8 +1121,8 @@ impl Runner {
     /// ---- mods v6 컨테이너 ---- 컨테이너 훅 하나 (v5/container.rs). 블록 훅과 같은 예산 창·트랩 규칙
     pub fn call_container_hook(&mut self, srv: usize, mi: usize, args: (i32, i32, i32, i32, i32, i32, i32)) -> i32 {
         let _p4 = self.p4_scope();
-        let (budget, hard) = (self.budget, self.hard_ticks);
         let Some(m) = self.mods.get_mut(mi) else { return 0 };
+        let (budget, hard) = (m.budget, m.hard_ticks); // ---- sbwengine ---- 모드별 예산 (예전엔 Runner 기본값을 봤다)
         let (Some(f), Some(store)) = (m.container_hook.clone(), m.store.as_mut()) else { return 0 };
         if m.used > budget + m.bank {
             m.skipped += 1;
@@ -827,15 +1131,14 @@ impl Runner {
         let room = (budget + m.bank).saturating_sub(m.used);
         store.data_mut().srv = srv;
         store.data_mut().v7.arm(room);
-        store.set_epoch_deadline(hard);
-        let t = Instant::now();
+        let t = arm_call(store, hard);
         let r = f.call(&mut *store, args);
-        m.used += t.elapsed();
+        m.used += disarm_call(store, t);
         store.data_mut().srv = 0;
         match r {
             Ok(v) => v,
             Err(e) => {
-                Self::kill(m, format!("mc_container_hook {} {}", args.0, trap_reason(&e)));
+                Self::trapped(m, format!("mc_container_hook {}", args.0), &e);
                 0
             }
         }
@@ -877,7 +1180,17 @@ impl Runner {
                 if out.iter().any(|c| c.name == *name) {
                     continue;
                 }
-                out.push(super::event::ModCmd { name: name.clone(), mi, local: k as i32, perm: *perm });
+                // ---- isplug ---- 플러그인 명령: 권한 노드·별칭 (src/plugin)
+                let meta = store.data().plugin.as_ref().and_then(|p| p.cmds.get(&(k as i32)));
+                let node = meta.and_then(|x| x.node.clone());
+                let deny = meta.and_then(|x| x.deny.clone());
+                let plugin = m.plugin.is_some();
+                out.push(super::event::ModCmd { name: name.clone(), mi, local: k as i32, perm: *perm, node: node.clone(), deny: deny.clone(), plugin });
+                for a in meta.map(|x| x.aliases.as_slice()).unwrap_or(&[]) {
+                    if !out.iter().any(|c| c.name == *a) {
+                        out.push(super::event::ModCmd { name: a.clone(), mi, local: k as i32, perm: *perm, node: node.clone(), deny: deny.clone(), plugin });
+                    }
+                }
             }
         }
         out
@@ -908,6 +1221,82 @@ impl Runner {
 
     pub fn alive(&self) -> impl Iterator<Item = &SrvMod> {
         self.mods.iter().filter(|m| m.alive())
+    }
+
+    // ------------------------------------------------------------ ---- isplug ---- 서버 플러그인 (src/plugin)
+
+    /// 플러그인 하나를 끈다: `mc_plugin_disable`(있으면, 보통 호출 마감 안에서) → 실행기를 버린다.
+    /// 스케줄러 작업·구독·명령은 실행기와 함께 사라진다. 자리(순번)는 그대로 남는다 (`/plugin enable` 이 같은 자리에 다시 올린다)
+    pub fn disable_plugin(&mut self, srv: usize, mi: usize, why: &str) {
+        let _p4 = self.p4_scope();
+        let Some(m) = self.mods.get_mut(mi) else { return };
+        if !m.alive() {
+            return;
+        }
+        let hard = m.hard_ticks;
+        if let (Some(f), Some(store)) = (m.disable_fn.clone(), m.store.as_mut()) {
+            store.data_mut().srv = srv;
+            store.data_mut().v7.arm(m.budget);
+            let t = arm_call(store, hard);
+            let r = f.call(&mut *store, ());
+            disarm_call(store, t);
+            store.data_mut().srv = 0;
+            if let Err(e) = r {
+                eprintln!("[isrv] 플러그인 `{}` mc_plugin_disable {} — 그래도 끈다", m.manifest.id, trap_reason(&e));
+            }
+        }
+        if let Some(s) = m.store.as_mut() {
+            m.dead_store = std::mem::take(&mut s.data_mut().store);
+        }
+        m.store = None;
+        m.tick = None;
+        m.hook = None;
+        m.ent_hook = None;
+        m.item_hook = None;
+        m.ev_fn = None;
+        m.container_hook = None;
+        m.disable_fn = None;
+        m.svc_fn = None;
+        m.dead = Some(why.to_string());
+        eprintln!("[isrv] 플러그인 `{}` 끔: {why}", m.manifest.id);
+    }
+
+    /// 같은 자리에 새로 올린 것을 넣는다 (다시 불러오기·켜기)
+    pub fn replace(&mut self, mi: usize, m: SrvMod) {
+        if mi < self.mods.len() {
+            self.mods[mi] = m;
+        }
+    }
+
+    /// 이번 틱에 할 스케줄러 작업 (실행기 순번, 작업 번호, 꼬리표) — 셈만 하고 부르지는 않는다 (부르는 건 사건 TASK)
+    pub fn due_tasks(&mut self) -> Vec<(usize, i32, i32)> {
+        let mut out = Vec::new();
+        for (mi, m) in self.mods.iter_mut().enumerate() {
+            let Some(p) = m.store.as_mut().and_then(|s| s.data_mut().plugin.as_mut()) else { continue };
+            for (id, tag) in p.step() {
+                out.push((mi, id, tag));
+            }
+        }
+        out
+    }
+
+    /// 이 구독자가 MONITOR 인가 (플러그인 + priority ≥ [`crate::plugin::prio::MONITOR`]) — 보기만, 막기·고치기 못 함
+    pub fn monitor(&self, mi: usize, kind: i32) -> bool {
+        let Some(m) = self.mods.get(mi) else { return false };
+        if m.plugin.is_none() {
+            return false;
+        }
+        m.store.as_ref().is_some_and(|s| s.data().v6.subs.iter().any(|&(k, _, p)| k == kind && p >= crate::plugin::prio::MONITOR))
+    }
+
+    /// 플러그인 상태 (명령 설명·작업 수 — /plugin info)
+    pub fn plugin_state(&self, mi: usize) -> Option<&crate::plugin::PlugSt> {
+        self.mods.get(mi)?.store.as_ref()?.data().plugin.as_ref()
+    }
+
+    /// 살아 있는 플러그인의 구독 수
+    pub fn sub_count(&self, mi: usize) -> usize {
+        self.mods.get(mi).and_then(|m| m.store.as_ref()).map(|s| s.data().v6.subs.len()).unwrap_or(0)
     }
 }
 
@@ -1007,6 +1396,12 @@ mod tests {
         r.tick();
         // 무한 루프는 epoch 마감에서 끊긴다 (서버 틱을 멈추지 않는다)
         assert!(t.elapsed() < Duration::from_millis(500), "{:?}", t.elapsed());
+        // ---- regfix ---- 트랩은 바로 내리고, 마감에 끊긴 무한 루프는 그 호출만 실패 → 10 초 안 3 번째에 내린다
+        let dead: Vec<&str> = r.mods.iter().filter(|m| !m.alive()).map(|m| m.manifest.id.as_str()).collect();
+        assert_eq!(dead, vec!["a_trap", "c_client"]);
+        r.tick();
+        assert!(r.mods.iter().find(|m| m.manifest.id == "b_loop").unwrap().alive());
+        r.tick();
         let dead: Vec<(&str, &str)> = r.mods.iter().filter_map(|m| m.dead.as_deref().map(|d| (m.manifest.id.as_str(), d))).collect();
         assert_eq!(dead.len(), 3, "{dead:?}");
         assert!(dead.iter().any(|(id, d)| *id == "b_loop" && d.contains("너무 오래")), "{dead:?}");
@@ -1017,6 +1412,34 @@ mod tests {
         assert!(r.mods.iter().find(|m| m.manifest.id == "d_ok").unwrap().alive());
         // 내린 모드도 등록은 남는다
         assert_eq!(r.mods.len(), 4);
+        let _ = std::fs::remove_dir_all(m.parent().unwrap());
+    }
+
+    /// ---- ek1206 (EK-10) ---- 서버 훅에서 `mc.config_get`·`config_set` 은 트랩이 아니다 (서버 주인 config.json 을 읽고 쓴다)
+    #[test]
+    fn 서버에서_config_get_set_은_트랩이_아니다() {
+        let (m, w) = dirs("cfg");
+        let fd = w.join("gesshoku").join("cfgm");
+        std::fs::create_dir_all(&fd).unwrap();
+        std::fs::write(fd.join(SRV_CONFIG), r#"{"speed":"12","n":3}"#).unwrap();
+        // 30000 = "speed", 30008 = "n", 30016 = "nope", 30024 = "k", 30032 = "v1" · 읽은 값은 31000 에
+        let body = r#"(data (i32.const 30000) "speed") (data (i32.const 30008) "n") (data (i32.const 30016) "nope") (data (i32.const 30024) "k") (data (i32.const 30032) "v1")"#;
+        let tick = "(if (i32.ne (call $cg (i32.const 30000) (i32.const 5) (i32.const 31000) (i32.const 64)) (i32.const 2)) (then unreachable))
+            (if (i32.ne (i32.load16_u (i32.const 31000)) (i32.const 0x3231)) (then unreachable))
+            (if (i32.ne (call $cg (i32.const 30008) (i32.const 1) (i32.const 31000) (i32.const 64)) (i32.const 1)) (then unreachable))
+            (if (i32.ne (call $cg (i32.const 30016) (i32.const 4) (i32.const 31000) (i32.const 64)) (i32.const -1)) (then unreachable))
+            (call $cs (i32.const 30024) (i32.const 1) (i32.const 30032) (i32.const 2))
+            (if (i32.ne (call $cg (i32.const 30024) (i32.const 1) (i32.const 31000) (i32.const 64)) (i32.const 2)) (then unreachable))";
+        let imports = r#"(import "mc" "config_get" (func $cg (param i32 i32 i32 i32) (result i32))) (import "mc" "config_set" (func $cs (param i32 i32 i32 i32)))"#;
+        put(&m, "cfgm.wasm", &T { id: "cfgm", imports, server_tick: Some(tick), body, ..Default::default() });
+        let mut r = Runner::open(&m, &w, 2.0);
+        assert_eq!(r.mods.len(), 1, "{:?}", r.failed);
+        r.tick();
+        r.tick();
+        assert!(r.mods[0].alive(), "{:?}", r.mods[0].dead);
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(fd.join(SRV_CONFIG)).unwrap()).unwrap();
+        assert_eq!(v["k"], "v1");
+        assert_eq!(v["speed"], "12");
         let _ = std::fs::remove_dir_all(m.parent().unwrap());
     }
 
@@ -1115,6 +1538,87 @@ mod tests {
         assert!(r2.mods.is_empty() && !r2.failed.is_empty());
         let _ = std::fs::remove_dir_all(m.parent().unwrap());
         let _ = std::fs::remove_dir_all(m2.parent().unwrap());
+    }
+
+    /// ---- sbwengine ---- 서버 스레드가 밖에서 멈춘 것(재움 = CPU 안 씀)은 마감·예산에 안 든다 — 벽시계로는 6 ms 마감을 넘는 30 ms
+    #[test]
+    fn 재운_스레드는_안_내리고_바쁜_고리는_내린다() {
+        let (m, w) = dirs("cpuwatch");
+        let imp = r#"(import "mc_test" "sleep_ms" (func $sl (param i32)))"#;
+        put(&m, "a_sleep.wasm", &T { id: "a_sleep", imports: imp, server_tick: Some("(call $sl (i32.const 30))"), ..Default::default() });
+        put(&m, "b_spin.wasm", &T { id: "b_spin", server_tick: Some("(loop $l (br $l))"), ..Default::default() });
+        let mut r = Runner::open(&m, &w, 2.0);
+        assert_eq!(r.mods.len(), 2, "{:?}", r.failed);
+        for _ in 0..(STRIKES_MAX + 5) {
+            r.tick();
+        }
+        let a = r.mods.iter().find(|m| m.manifest.id == "a_sleep").unwrap();
+        assert!(a.alive(), "재운 모드가 내려감: {:?}", a.dead);
+        assert_eq!(a.strikes, 0, "재운 시간은 예산에 안 든다");
+        let b = r.mods.iter().find(|m| m.manifest.id == "b_spin").unwrap();
+        assert!(b.dead.as_deref().is_some_and(|d| d.contains("너무 오래")), "{:?}", b.dead);
+        let _ = std::fs::remove_dir_all(m.parent().unwrap());
+    }
+
+    /// ---- regfix ---- 한 번 느린 호출(마감에 끊김)은 그 호출만 실패하고 모드는 산다 — 끊긴 줄에 모드 함수·마지막 호스트 호출.
+    /// 계속 끝없이 도는 모드는 결국 내려간다 (10 초 안 3 번째)
+    #[test]
+    fn 한_번_끊긴_호출은_살고_계속_돌면_내린다() {
+        let (m, w) = dirs("cutonce");
+        let imp = r#"(import "mc_srv" "log" (func $log (param i32 i32) (result i32)))"#;
+        // 첫 틱에만 log 를 부르고 끝없이 돈다 (컴이 잠깐 느렸던 판처럼 한 번만 마감을 넘김), 그 뒤는 바로 끝
+        let once = r#"(global $n (mut i32) (i32.const 0))
+  (func $spin (loop $l (br $l)))
+  (func (export "mc_server_tick") (if (i32.eqz (global.get $n)) (then (global.set $n (i32.const 1)) (drop (call $log (i32.const 0) (i32.const 1))) (call $spin))))"#;
+        put(&m, "a_once.wasm", &T { id: "a_once", imports: imp, body: once, ..Default::default() });
+        let always = r#"(func $spin (loop $l (br $l)))
+  (func (export "mc_server_tick") (drop (call $log (i32.const 0) (i32.const 1))) (call $spin))"#;
+        put(&m, "b_always.wasm", &T { id: "b_always", imports: imp, body: always, ..Default::default() });
+        let mut r = Runner::open(&m, &w, 2.0);
+        assert_eq!(r.mods.len(), 2, "{:?}", r.failed);
+        r.tick();
+        let a = &r.mods[0];
+        assert!(a.alive(), "{:?}", a.dead);
+        let line = a.last_cut.as_deref().unwrap();
+        eprintln!("한 번 끊긴 줄: {line}");
+        assert!(line.contains("mc_server_tick") && line.contains("이 호출만 실패") && line.contains("1/3"), "{line}");
+        assert!(line.contains("모드 함수 spin") && line.contains("마지막 호스트 호출 mc_srv.log (이 호출에서 호스트 1 번)"), "{line}");
+        for _ in 0..(STRIKES_MAX + 5) {
+            r.tick();
+        }
+        assert!(r.mods[0].alive(), "한 번 느렸던 모드가 내려감: {:?}", r.mods[0].dead);
+        assert_eq!(r.mods[0].strikes, 0);
+        let b = &r.mods[1];
+        let d = b.dead.as_deref().expect("끝없이 도는 모드는 내려가야");
+        eprintln!("내린 줄: {d}");
+        assert!(d.contains("너무 오래") && d.contains("3/3") && d.contains("마지막 호스트 호출 mc_srv.log"), "{d}");
+        let _ = std::fs::remove_dir_all(m.parent().unwrap());
+    }
+
+    /// ---- sbwengine ---- 예산 넘김은 「이어서」 STRIKES_MAX 번만 내린다 — 중간에 한 번 예산 안 틱이 끼면 다시 센다.
+    /// 블록·엔티티·아이템·컨테이너 훅도 같은 창(m.used)에 들어가 같은 규칙
+    #[test]
+    fn 스트라이크는_이어질_때만() {
+        let (m, w) = dirs("strikes");
+        // 틱 번호 g: (g % 20 == 19) 면 쉼, 아니면 수 ms 바쁜 고리. 뒤 (g >= 60) 는 쉬지 않음
+        let body = r#"(local $i i32)
+      (global.set $g (i32.add (global.get $g) (i32.const 1)))
+      (if (i32.or (i32.ne (i32.rem_u (global.get $g) (i32.const 20)) (i32.const 19)) (i32.ge_u (global.get $g) (i32.const 60))) (then
+        (local.set $i (i32.const 20000000))
+        (loop $l (local.set $i (i32.sub (local.get $i) (i32.const 1))) (br_if $l (local.get $i)))))"#;
+        put(&m, "s.wasm", &T { id: "s", body: "(global $g (mut i32) (i32.const -1))", server_tick: Some(body), ..Default::default() });
+        let mut r = Runner::open(&m, &w, 2.0);
+        assert_eq!(r.mods.len(), 1, "{:?}", r.failed);
+        r.mods[0].hard_ticks = 2000; // 바쁜 고리 하나가 마감에 안 걸리게 (예산 2 ms 는 넘긴다)
+        for k in 0..60 {
+            r.tick();
+            assert!(r.mods[0].alive(), "틱 {k}: 19 번 넘기고 쉬었는데 내려감 {:?}", r.mods[0].dead);
+        }
+        for _ in 0..STRIKES_MAX {
+            r.tick();
+        }
+        assert!(r.mods[0].dead.as_deref().is_some_and(|d| d.contains("예산")), "{:?}", r.mods[0].dead);
+        let _ = std::fs::remove_dir_all(m.parent().unwrap());
     }
 
     #[test]

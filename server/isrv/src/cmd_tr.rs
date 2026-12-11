@@ -88,6 +88,15 @@ pub fn player_not_found() -> String {
     err("commands.generic.player.notFound", &[])
 }
 
+/// ---- iscmd ---- 1.12.2 bi.a(server, oq, String): en("commands.generic.player.notFound", 글자) — 1.12 는 인자가 붙는다
+pub fn player_not_found_named(name: &str) -> String {
+    if crate::ver::current() >= crate::ver::SrvVer::V1_12_2 {
+        err("commands.generic.player.notFound", &[s(name)])
+    } else {
+        player_not_found()
+    }
+}
+
 /// i.b(m, String) getEntity 실패: commands.generic.entity.notFound
 pub fn entity_not_found() -> String {
     err("commands.generic.entity.notFound", &[])
@@ -230,6 +239,12 @@ pub fn to_block(l: &str, track: bool) -> bool {
 /// i.a(m, Class) getEntity 실패 (i.java:150-175): 선택자도 플레이어 이름도 아니면 UUID 로 읽어 보고,
 /// UUID 모양이 아니면 commands.generic.entity.invalidUuid, 모양은 맞는데 없으면 entity.notFound.
 pub fn entity_err(name: &str) -> String {
+    // ---- iscmd ---- 1.12.2 bi.a(…, Class): UUID.fromString 이 실패하고 split("-") 이 다섯 조각이면 invalidUuid [글자],
+    // 그 밖(모양이 맞는데 없음 포함)은 ej(글자) = entity.notFound [글자]
+    if crate::ver::current() >= crate::ver::SrvVer::V1_12_2 {
+        let five = name.trim_end_matches('-').split('-').count() == 5;
+        return if !java_uuid_ok(name) && five { err("commands.generic.entity.invalidUuid", &[s(name)]) } else { err("commands.generic.entity.notFound", &[s(name)]) };
+    }
     if java_uuid_ok(name) {
         entity_not_found()
     } else {

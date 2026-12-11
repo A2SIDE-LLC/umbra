@@ -144,10 +144,13 @@ fn invoke<T: Context>(
     result.map_err(|_| w::FAILED)
 }
 /// 두 호스트의 import 시그니처와 경계 검사를 한 곳에 둔다.
-pub fn link<T: Context>(l: &mut Linker<T>, owner: fn(&T, w::Pos) -> Option<String>, server: bool) {
-    l.func_wrap("mc_p4", "is_server", move || -> i32 { server as i32 })
+/// ---- bug22 ---- `l.host` 로 넣어 다른 호스트 함수와 같은 입구(HostTrace: 마지막 호출 기록·`host_gate`)를 지난다.
+/// (클라 공개 함수 안에서 content 그룹 `mc_p4` 도 막히게 — docs/lanes/bug22.md)
+pub fn link<T: Context + crate::v5::hosttrace::HostTrace>(l: &mut Linker<T>, owner: fn(&T, w::Pos) -> Option<String>, server: bool) {
+    use crate::v5::hosttrace::HostLink;
+    l.host("mc_p4", "is_server", move || -> i32 { server as i32 })
         .unwrap();
-    l.func_wrap(
+    l.host(
         "mc_p4",
         "p4_call",
         move |mut c: Caller<'_, T>, k: u32, p: u32, n: u32, out: u32, cap: u32| -> i32 {
@@ -201,6 +204,9 @@ mod tests {
     use super::*;
     struct TestState {
         p4: State,
+    }
+    impl crate::v5::hosttrace::HostTrace for TestState {
+        fn host_enter(&mut self, _: &'static str) {}
     }
     impl Context for TestState {
         fn p4(&self) -> &State {

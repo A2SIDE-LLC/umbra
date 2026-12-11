@@ -2,11 +2,11 @@
 //
 // 손으로 쓴 목록이 아니라 **빌드 때 소스에서 뽑는다** — SDK 가 바뀌면 같이 바뀐다.
 // 쓰는 곳 (둘 다 `include!` 로 이 파일을 끼운다):
-//   - 月蝕 운영 서버(비공개) → AI 시스템 지시
+//   - server/eklise-ai/build.rs    → Eklise AI 시스템 지시 (`modai_prompt.rs`, ---- ai4 ---- cosmo 에서 옮김 — cosmo 도 이 크레이트를 씀)
 //   - 月蝕 런처(비공개) → MCP `read_guide topic=sdk` (Claude Code·Codex·opencode)
 // 라이브러리 크레이트가 아니라 build.rs 용 조각이라 std 만 쓰고 의존성이 없다. 파서는 줄 단위 근사다:
 // SDK 의 실제 모양(rustfmt 된 `pub fn` 한두 줄, `///` 설명)에 맞춘 것이고, 못 읽는 꼴은 빼고 넘어간다.
-// 시험: 月蝕 운영 서버(비공개)의 시험 (주요 함수가 들어 있는지·크기 한도).
+// 시험: server/eklise-ai `modai_prompt::tests` (주요 함수가 들어 있는지·크기 한도).
 
 #[allow(dead_code)]
 pub mod sdkdoc {
@@ -27,7 +27,8 @@ pub mod sdkdoc {
     /// 시그니처·설명 없이 함수 이름만 보여 줄 모듈 (덜 쓰는 것 — 크기를 줄이려고)
     const BRIEF: &[&str] = &["p4", "p4::wire", "pose", "board", "srvent", "content", "modapi", "res"];
     /// 시그니처는 두고 한 줄 설명만 빼는 모듈 (이름·인수로 뜻이 보이는 것 — 크기를 줄이려고)
-    const NODOC: &[&str] = &["srvdata", "srvblock", "srvitem", "srv", "inv", "ents", "world", "cam", "board", "ent", "item", "block", "chat", "config"];
+    /// ---- postfix ---- `ev`(ExtendVERSION 도우미)는 쓰는 꼴·주요 메서드 뜻을 aiguide.md 「여러 버전 서버」 가 코드로 보인다 — 설명 뺌 (크기 한도)
+    const NODOC: &[&str] = &["srvdata", "srvblock", "srvitem", "srv", "inv", "ents", "world", "cam", "board", "ent", "item", "block", "chat", "config", "ev"];
     /// 이름만 보여 줄 함수 묶음 (앞머리)
     const BRIEF_PREFIX: &[&str] = &["ease::"];
 

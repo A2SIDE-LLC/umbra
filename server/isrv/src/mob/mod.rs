@@ -18,11 +18,39 @@ pub mod explode;
 pub mod kinds;
 pub mod living;
 pub mod m12;
+/// ---- mob1165 ---- 1.16.5 서버 모드 1.13~1.16 몹
+pub mod m16;
+/// ---- raid1165 ---- 1.16 벌 행동 · 벌집 블록 엔티티 · 관심 지점 · 습격
+pub mod bee;
+pub mod hive;
+pub mod poi;
+pub mod raid;
+pub mod turtle;
+// ---- rest165 ---- 드라운드 bde.b 바닷가로
+pub mod beach;
+// ---- sp1165 ----
+pub mod panda;
+pub mod fox;
+pub mod catgift;
+pub mod dolphin;
+pub mod trader_spawn;
+#[cfg(test)]
+mod m16_tests;
+#[cfg(test)]
+mod ai165_tests;
+#[cfg(test)]
+mod rest165_tests;
+#[cfg(test)]
+mod rest165_fp_tests;
+#[cfg(test)]
+mod raid_tests;
 pub mod more;
 pub mod villager;
 pub mod more2;
 pub mod nether;
 pub mod path;
+pub mod swimnav; // ---- ai165 ----
+pub mod water_nav;
 pub mod pig;
 pub mod phys;
 pub mod rand;
@@ -130,6 +158,8 @@ pub enum Extra {
     V5(Box<crate::v5::ent::V5Mob>),
     /// ---- isrv12b ---- 1.12.2 몹 (셜커·습격자·벡스 — m12.rs). 북극곰·라마·앵무새는 Animal(+m12)
     M12(m12::M12),
+    /// ---- mob1165 ---- 1.16.5 몹 (Animal 이 아닌 것 — 물고기·돌고래·드라운드·팬텀·약탈자 …). 동물은 Animal(+m16)
+    M16(Box<m16::State>),
 }
 
 /// 아기 좀비가 탈 닭 (we.a(ok, pu))
@@ -199,6 +229,8 @@ pub struct Animal {
     pub eat_ticks: i32,
     /// ---- isrv12b ---- 북극곰·라마·앵무새 덧칸
     pub m12: m12::AnimalM12,
+    /// ---- mob1165 ---- 1.16.5 동물 (거북·판다·여우·고양이·벌·호글린·스트라이더·상인 라마) 상태
+    pub m16: m16::State,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -277,9 +309,19 @@ pub struct Mob {
     pub nbt_extra: Compound,
     /// 0 손 1 신발 2 바지 3 갑옷 4 머리
     pub equipment: [Option<Item>; 5],
+    /// ---- fix12s-mob ---- 1.12 vl.b 보조손 (HandItems[1]) — 1.12.2·1.16.5 서버에서만 읽고 쓴다 (스켈레톤 화살 adk.a(float)·토템 vp.e)
+    pub offhand: Option<Item>,
+    /// ---- fix12s-mob ---- 1.12 vp 손 쓰기 (c(ub.a) setActiveHand ~ cN() resetActiveHand): 쓴 틱 cL() (None = 안 씀)
+    pub use_ticks: Option<i32>,
+    /// ---- fix12s-mob ---- 1.12 vr.a(vf, float, float) 이동 도우미 STRAFE (앞, 옆) — 다음 update_move 가 한 번 쓴다
+    pub strafe12: Option<(f32, f32)>,
+    /// ---- fix12s-mob ---- 1.12 wq.a.d JUMPING 상태 (땅에 닿을 때까지 속도 유지)
+    pub mv_jumping: bool,
     pub drop_chances: [f32; 5],
     pub can_pick_up: bool,
     pub no_ai: bool,
+    /// ---- rest165 ---- 1.16 aqn.s(bool) setAggressive (aqn 깃발 14 의 0x04 — 좀비·드라운드 팔 들기). 1.16 근접(awf·axm)만 바꾼다
+    pub aggressive: bool,
     pub custom_name: String,
     pub track: track::Tracker,
     /// 메타데이터를 다시 보내야 함
@@ -354,8 +396,14 @@ pub struct Ent {
     pub color: u8,
     /// 플레이어 투구 칸이 호박 (vo.c(wn): 엔더맨이 쳐다봐도 안 화남)
     pub pumpkin: bool,
+    /// ---- mob1165 ---- 금 갑옷을 하나라도 입음 (bet.a(aqm) isWearingGold — 피글린이 안 노림)
+    pub gold_armor: bool,
     /// vp.n() 엔더진드기가 플레이어 진주에서 나옴 (엔더맨 대상)
     pub player_spawned: bool,
+    /// bfw.bB 헤엄 상태 (플래그 4) 근사: 달리기 중이고 날지 않고 관전 아님. 물 판정은 쓰는 쪽에서
+    pub swimming: bool,
+    /// ---- raid1165 ---- 엔티티 UUID (벌 aqs AngryAt — 화난 대상 비교·저장)
+    pub uuid: u128,
 }
 
 /// AI·물리가 세계를 읽는 손잡이
@@ -370,6 +418,8 @@ pub struct Ctx<'a> {
     pub mob_loot: bool,
     /// adm.ab skylightSubtracted
     pub sky_sub: i32,
+    /// ---- isrv12c ---- 1.12 amr maxEntityCramming (1.8.9 서버는 0 = 끔)
+    pub cramming: i32,
 }
 
 /// 몹이 세계에 미치는 일 (틱 끝에 적용)
@@ -386,6 +436,8 @@ pub enum Fx {
     Reinforce { mob: Box<Mob>, target: i32 },
     Sound { name: &'static str, x: f64, y: f64, z: f64, vol: f32, pitch: f32 },
     Status { eid: i32, status: i8 },
+    /// ---- sp1165b ---- bal.fr 판다 재채기: 재채기한 판다 상자를 10 넓혀 그 안 판다(자기 포함) 중 어른·땅 위·물 밖·한가(bal.fh) 면 dK jumpFromGround
+    PandaSneeze { eid: i32 },
     /// 다른 철 골렘에게: sg 가 부르는 ty.s().n() (길 멈춤) · ty.a(false) (꽃 내려놓기 → 상태 11)
     Golem { eid: i32, stop_nav: bool, drop_rose: bool },
     /// agh.a(adm, cj, boolean) toggleDoor (ru 문 열기·닫기)
@@ -399,6 +451,8 @@ pub enum Fx {
     SetTarget { eid: i32, target: i32 },
     /// S28 세계 사건 (adm.a(wn, int, cj, int)) — 박쥐 1015 등
     Effect { id: i32, x: i32, y: i32, z: i32 },
+    /// ---- raid1165 ---- 세계 사건 + 자료 (2001 블록 조각 등)
+    EffectData { id: i32, x: i32, y: i32, z: i32, data: i32 },
     /// 가스트·블레이즈 화염구 (crate::fireball)
     Fireball { by: i32, small: bool, pos: (f64, f64, f64), accel: (f64, f64, f64), power: i32, seed: i64 },
     /// 말이 안장 없는 기수를 떨군다 (sd.e)
@@ -437,6 +491,9 @@ pub enum Fx {
     Village { eid: i32, ev: villager::VEvent },
     /// ---- isrv12b ---- 1.12.2 몹 (투사체·양 색·효과·카라반)
     M12(m12::M12Fx),
+    /// ---- raid1165 ---- 1.16 벌 (벌집 들기·침)
+    Bee(bee::BeeFx),
+    Raid(raid::RaidFx),
 }
 
 /// 다른 레인이 채우는 자리 (활·경험치 구슬은 rs-craft)
@@ -503,7 +560,7 @@ impl Mob {
             }
             _ => 0.0,
         };
-        let x_state = if let Some(e) = more::extra_for(kind, &mut rng).or_else(|| nether::extra_for(kind)).or_else(|| guardian::extra_for(kind)).or_else(|| wither::extra_for(kind)).or_else(|| m12::extra_for(kind)) { e } else { match kind {
+        let x_state = if let Some(e) = more::extra_for(kind, &mut rng).or_else(|| nether::extra_for(kind)).or_else(|| guardian::extra_for(kind)).or_else(|| wither::extra_for(kind)).or_else(|| m12::extra_for(kind)).or_else(|| m16::extra_for(kind)) { e } else { match kind {
             Kind::Zombie => Extra::Zombie { child: false, kind: ZombieKind::Plain, profession: 0 },
             Kind::Skeleton => Extra::Skeleton { kind: SkeletonKind::Normal, attack_time: -1, seen_ticks: 0 },
             Kind::Creeper => Extra::Creeper { state: -1, ignited: false, powered: false, since_ignited: 0, last_since: 0, fuse: 30, radius: 3 },
@@ -563,9 +620,14 @@ impl Mob {
             x: x_state,
             nbt_extra: Compound::new(),
             equipment: Default::default(),
+            offhand: None,
+            use_ticks: None,
+            strafe12: None,
+            mv_jumping: false,
             drop_chances: [0.085; 5],
             can_pick_up: false,
             no_ai: false,
+            aggressive: false,
             custom_name: String::new(),
             track: track::Tracker::default(),
             meta_dirty: false,
@@ -595,6 +657,8 @@ impl Mob {
         m.b.climber = kind.spider();
         m.b.slow_fall = kind == Kind::Chicken;
         ai::setup_tasks(&mut m);
+        // ---- raid1165 ---- 습격자 goal (1.16.5 서버만)
+        raid::add_tasks(&mut m);
         m
     }
 
@@ -607,6 +671,7 @@ impl Mob {
             Extra::Nether(nether::NExtra::PigZombie { child, .. }) => *child,
             Extra::Animal(a) => a.age < 0,
             Extra::More(more::MoreExtra::Villager { age, .. }) => *age < 0,
+            Extra::M16(s) => s.baby,
             _ => false,
         }
     }
@@ -616,6 +681,13 @@ impl Mob {
             return v.def.eye;
         }
         let mut e = self.kind.eye(self.b.height);
+        // ---- mob1165 ---- 아기 (bej 0.93 · bes 0.93 · bah h×0.85 — 1.16 아기는 크기 절반이라 kind.eye 가 h 비례가 아니면 따로)
+        if matches!(self.kind, Kind::M16(m16::N16::Drowned | m16::N16::Piglin)) && self.child() {
+            e = 0.93;
+        }
+        if self.kind == Kind::M16(m16::N16::Fox) && self.child() {
+            e = self.b.height * 0.85;
+        }
         if matches!(self.kind, Kind::Zombie | Kind::PigZombie) && self.child() {
             e -= 0.81;
         }
@@ -634,7 +706,7 @@ impl Mob {
     pub fn refresh_size(&mut self) {
         // ---- mods v5 5단계 ---- 정의 히트박스
         let v5 = if let Extra::V5(v) = &self.x { Some((v.def.width, v.def.height)) } else { None };
-        let (w, h) = v5.or_else(|| nether::size(self)).or_else(|| guardian::size(self)).unwrap_or_else(|| self.kind.size());
+        let (w, h) = v5.or_else(|| nether::size(self)).or_else(|| guardian::size(self)).or_else(|| m16::size(self)).unwrap_or_else(|| self.kind.size());
         let scale = match self.kind {
             Kind::Slime | Kind::LavaSlime => self.slime_size() as f32,
             _ if self.child() => 0.5,
@@ -700,7 +772,10 @@ impl Mob {
                 _ => 0,
             },
             pumpkin: false,
+            gold_armor: false,
             player_spawned: matches!(&self.x, Extra::More(more::MoreExtra::Endermite { player_spawned: true, .. })),
+            swimming: false,
+            uuid: self.uuid,
         }
     }
     /// pk.b(x,y,z,yaw,pitch) setLocationAndAngles
@@ -738,7 +813,10 @@ pub fn player_ent(p: &crate::player::Player) -> Ent {
         color: 0,
         // 투구 칸 (wm.b[3]) 이 호박(86)
         pumpkin: p.inv.armor[3].as_ref().is_some_and(|a| a.id == 86),
+        gold_armor: p.inv.armor.iter().any(|a| a.as_ref().is_some_and(|a| (314..=317).contains(&a.id))),
         player_spawned: false,
+        swimming: p.sprinting && !p.flying && p.mode != 3,
+        uuid: p.uuid,
     }
 }
 
@@ -802,6 +880,10 @@ impl Ctx<'_> {
     /// adm.w isDaytime: skylightSubtracted < 4
     pub fn daytime(&self) -> bool {
         self.sky_sub < 4
+    }
+    /// ---- rest165 ---- 1.16 brx.M() isDay: !dimensionType.hasFixedTime() && skyDarken < 4 — 네더(−1)·엔드(1)는 고정 시간이라 늘 거짓
+    pub fn is_day16(&self) -> bool {
+        self.w.dim == 0 && self.daytime()
     }
     pub fn block(&self, x: i32, y: i32, z: i32) -> u16 {
         if !(0..256).contains(&y) {
@@ -916,6 +998,8 @@ pub fn tick(srv: &mut Server) {
     let _t = crate::prof::Mark::new();
     track::tick(srv);
     _t.done(&mut srv.prof, "mob.track_tick");
+    // ---- mob1165 ---- 1.16 spawn-animals·spawn-npcs 끔: 보인 뒤(트래커 다음) 지움 표시 → 다음 틱 트래커가 없앰
+    m16::props_remove(srv);
     // 말 탄 사람 자리 맞추기 (tp.al updateRidden)
     let _t = crate::prof::Mark::new();
     more2::after_mobs(srv);
@@ -928,6 +1012,9 @@ pub fn tick(srv: &mut Server) {
     let _t = crate::prof::Mark::new();
     crate::v7::after_mobs(srv);
     _t.done(&mut srv.prof, "mob.v7_after_mobs");
+    // ---- animlib ---- 서버 모드가 튼 클립: 시간·새로 보게 된 사람에게 보내기·사건 시각
+    #[cfg(feature = "mods")]
+    crate::animlib::srv::tick(srv);
 }
 
 /// pk.a(pk) mountEntity: rider 의 m 을 vehicle 로, S1B(Attach Entity) 로 알린다.
@@ -1041,6 +1128,10 @@ fn mounted_offset_of(h: f32, kind: Kind) -> f64 {
 pub fn add(srv: &mut Server, mut m: Mob) -> i32 {
     m.eid = srv.mobs.alloc_eid();
     let eid = m.eid;
+    // ---- raid1165 ---- finalizeSpawn 때(eid 0) 정한 습격자 칸을 새 eid 로
+    if crate::flat::on() && raid::is_raider(m.kind) {
+        raid::adopt(eid);
+    }
     // ---- 버전 사슬 ---- 1.7.10 sg EntityList 에 없는 몹(토끼·수호자·엔더마이트)은 어디서 만들어도 세계에 안 들어간다
     // (정품 1.7 은 애초에 만드는 코드가 없다 — 스폰 목록은 spawn.rs, 바다 유적은 생성 설정에서 끔. 여기는 남은 길(엔더 진주 등)의 막이)
     if !srv.props.ver.has_entity(m.kind.net_id() as i32) {
@@ -1048,7 +1139,8 @@ pub fn add(srv: &mut Server, mut m: Mob) -> i32 {
     }
     // le.a(pk) spawnEntityInWorld: spawn-animals 가 꺼져 있으면 동물(tm)·물 몹(tz), spawn-npcs 가 꺼져 있으면 주민(wh)은 J() 로 바로 죽는다
     // (알·번식·/summon·차원 이동 모두). 청크에서 읽은 몹은 add_loaded (adm.a(Collection) loadEntities 는 이 검사가 없다)
-    if (!srv.props.spawn_animals && (m.kind.animal() || m.kind == Kind::Squid)) || (!srv.props.spawn_npcs && m.kind == Kind::Villager) {
+    // ---- mob1165 ---- 1.16.5 서버는 aag.tick 꼴: 들어간 뒤 그 엔티티 틱에서 ad() 로 지움 (m16::props_remove) — 받는 쪽은 생겼다 사라짐을 본다
+    if !crate::flat::on() && ((!srv.props.spawn_animals && (m.kind.animal() || m.kind == Kind::Squid)) || (!srv.props.spawn_npcs && m.kind == Kind::Villager)) {
         return eid;
     }
     // ---- mods v6 서버 ---- ENTITY_SPAWN PRE: 막으면 바로 위 spawn-animals 거절과 같이 세계에 안 들어감 (spawnEntityInWorld 가 거짓)
@@ -1120,6 +1212,17 @@ pub fn summon(srv: &mut Server, kind: Kind, x: f64, y: f64, z: f64) -> i32 {
     let mut m = Mob::new(kind, x, y, z, seed);
     let yaw = m.rng.next_float() * 360.0;
     m.place(x, y, z, yaw, 0.0);
+    spawn::on_initial_spawn(srv, &mut m);
+    add(srv, m)
+}
+
+/// ---- sp1165b ---- 1.16 SummonCommand: aqe.a(md, 세계, …) loadEntityRecursive → aqa.f(md) 가 Air 를 읽어 0 → (NBT 없으면) finalizeSpawn
+pub fn summon_cmd16(srv: &mut Server, kind: Kind, x: f64, y: f64, z: f64) -> i32 {
+    let seed = srv.mobs.rng().next_long();
+    let mut m = Mob::new(kind, x, y, z, seed);
+    let yaw = m.rng.next_float() * 360.0;
+    m.place(x, y, z, yaw, 0.0);
+    m.air = 0;
     spawn::on_initial_spawn(srv, &mut m);
     add(srv, m)
 }

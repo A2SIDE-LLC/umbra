@@ -33,7 +33,19 @@ pub fn modifiable(srv: &Server, i: usize, x: i32, z: i32) -> bool {
     !protected(srv, i, x, z) && srv.border.contains_block(x, z)
 }
 
+/// ---- s1165b ---- 1.16.5 서버만: ou ClientboundBlockBreakAckPacket (위치, 그 자리 **지금** 상태, 동작 0·1·2, 성공).
+/// 정품 aai.a(fx, sz.a, gc, int) handleBlockBreakAction 은 시작·그만·끝마다 이것으로 답하고 1.8 처럼 S23 을 따로 보내지 않는다
+fn ack16(srv: &Server, i: usize, x: i32, y: i32, z: i32, status: u8, ok: bool) {
+    let mut o = Out::id(0x07);
+    o.i64(crate::v1165::meta::pos14(x, y, z)).varint(crate::v1165::tables::state16(srv.world.get(x, y, z)) as i32).varint(status as i32).bool(ok);
+    srv.players[i].conn.send(crate::v1165::wire::raw16(o));
+}
+
 pub fn dig(srv: &mut Server, i: usize, status: u8, x: i32, y: i32, z: i32, face: u8) {
+    // ---- s1165b ---- 1.16.5: 부수기 동작(0·1·2)은 확인 패킷으로 끝맺는다 (dig16)
+    if srv.props.ver == crate::ver::SrvVer::V1_16_5 && status <= 2 {
+        return dig16(srv, i, status, x, y, z, face);
+    }
     match status {
         // 3 묶음 버리기 / 4 하나 버리기 (lm: 핫바 손에 든 것)
         3 | 4 => {
@@ -65,9 +77,27 @@ pub fn dig(srv: &mut Server, i: usize, status: u8, x: i32, y: i32, z: i32, face:
         }
         // 5 아이템 사용 끝 (활 쏘기·먹기 취소)
         5 => {
-            crate::bow::release(srv, i);
-            srv.players[i].using = None;
-            srv.players[i].v12.using_off = false
+            let off = srv.players[i].v12.using_off;
+            if off {
+                let h = srv.players[i].inv.held;
+                let inv = &mut srv.players[i].inv;
+                std::mem::swap(&mut inv.main[h], &mut inv.offhand);
+                if !crate::bow::ranged16::release(srv, i) {
+                    crate::bow::release(srv, i);
+                }
+                if i < srv.players.len() {
+                    let inv = &mut srv.players[i].inv;
+                    std::mem::swap(&mut inv.main[h], &mut inv.offhand);
+                    srv.send_slot(i, 36 + h as i16);
+                    srv.send_slot(i, 45);
+                }
+            } else if !crate::bow::ranged16::release(srv, i) {
+                crate::bow::release(srv, i);
+            }
+            if i < srv.players.len() {
+                srv.players[i].using = None;
+                srv.players[i].v12.using_off = false;
+            }
         }
         0 | 1 | 2 => {
             // lm.a(ir) 337-: 거리² > 36 이면 무시, 높이 >= 건축 한계(MinecraftServer.an — max-build-height) 이면 무시
@@ -145,6 +175,60 @@ pub fn dig(srv: &mut Server, i: usize, status: u8, x: i32, y: i32, z: i32, face:
     }
 }
 
+/// ---- s1165b ---- 1.16.5 aai.a(fx, sz.a, gc, int): 1.8 과 같은 판정(dig.rs)을 쓰고, 답만 정품 1.16 꼴 — 거절은 ack 거짓,
+/// 그 밖엔 ack 참 (부순 뒤면 공기 상태). 1.8 의 「바로잡는 S23」 대신 ack 가 그 자리 상태를 실어 간다 (블록이 바뀐 것은 세계 갱신이 0x0B 로 따로)
+fn dig16(srv: &mut Server, i: usize, status: u8, x: i32, y: i32, z: i32, face: u8) {
+    // "too far" (발 + 1.5 와 가운데 거리² > 36) · "too high" (y ≥ 건축 한계)
+    if !reach_ok(srv, i, x, y, z) || y >= srv.props.build_limit {
+        return ack16(srv, i, x, y, z, status, false);
+    }
+    match status {
+        0 => {
+            // "may not interact" (ServerLevel.a(bfw, fx) mayInteract = 스폰 보호·세계 경계)
+            if !modifiable(srv, i, x, z) {
+                return ack16(srv, i, x, y, z, status, false);
+            }
+            let state = srv.world.get(x, y, z);
+            if srv.players[i].creative() {
+                // "creative destroy": aai.a(fx) destroyBlock — 칼을 든 창작은 못 부숨(bmb.b().a(…) canAttackBlock 거짓 → 거짓)
+                let sword = srv.players[i].inv.held_item().is_some_and(|it| matches!(it.id, 267 | 268 | 272 | 276 | 283));
+                let mut ok = false;
+                if !sword && state >> 4 != 0 && !crate::v5::event::block_break_pre(srv, i, x, y, z) {
+                    break_block(srv, x, y, z, Some(i), false);
+                    crate::v5::event::block_break_post(srv, i, x, y, z, state);
+                    ok = true;
+                }
+                return ack16(srv, i, x, y, z, status, ok);
+            }
+            // "block action restricted" (모험 모드 CanDestroy)
+            if crate::dig::adventure_blocked(srv, i, state >> 4) {
+                return ack16(srv, i, x, y, z, status, false);
+            }
+            // 1.16 aai 에는 1.8 lg.a 의 extinguishFire(누른 면 옆 불) 가 없다 — 1.16 클라는 불 자체를 겨눠 바로 부순다
+            let _ = face;
+            crate::dig::start(srv, i, (x, y, z), |srv| match state >> 4 {
+                25 => crate::noteblock::clicked(srv, i, x, y, z),
+                92 => crate::clickable::cake(srv, i, x, y, z),
+                73 | 74 => crate::clickable::redstone_ore(srv, x, y, z),
+                122 => crate::clickable::dragon_egg(srv, x, y, z),
+                _ => {}
+            });
+            // "insta mine" (부서졌으면 공기 상태로 참) 또는 "actual start of destroying" 참
+            ack16(srv, i, x, y, z, status, true);
+        }
+        1 => {
+            // "aborted destroying"
+            crate::dig::cancel(srv, i);
+            ack16(srv, i, x, y, z, status, true);
+        }
+        _ => {
+            // "destroyed" 또는 "stopped destroying" — 둘 다 참
+            crate::dig::finish(srv, i, (x, y, z));
+            ack16(srv, i, x, y, z, status, true);
+        }
+    }
+}
+
 /// 블록 하나 부수기 (lg.b(cj) tryHarvestBlock → afh.b(adm, cj, alz, float, int) dropBlockAsItem). 문·침대 짝도 같이
 pub fn break_block(srv: &mut Server, x: i32, y: i32, z: i32, by: Option<usize>, drops: bool) {
     let state = srv.world.get(x, y, z);
@@ -156,6 +240,12 @@ pub fn break_block(srv: &mut Server, x: i32, y: i32, z: i32, by: Option<usize>, 
     if id == 34 {
         crate::piston::head_broken(srv, x, y, z);
     }
+    // ---- raid1165 ---- 벌집 bea.a(brx, fx, ceh, bfw) playerWillDestroy: 비상 방출·화난 벌 (1.16.5 서버만, 타일 지우기 전)
+    crate::mob::hive::on_break(srv, x, y, z, by);
+    // ---- fin1165 ---- 1.16.5 모드: 떨굼을 1.16 이름으로 맞출 블록 (보존 칸의 나무 종류·침대 색·매끈한 블록·돌 반 블록) + 깃발 타일
+    let s16 = crate::flat::on().then(|| srv.world.get16(x, y, z));
+    let name16 = s16.and_then(crate::flat::props_of).map(|(n, _)| n.trim_start_matches("minecraft:").to_string());
+    let banner = if matches!(id, 176 | 177) { crate::tile::get_nbt(srv, x, y, z) } else { None };
     // 해골은 타일의 SkullType 이 아이템 손상값 (ajm.j / aat)
     let skull_type = if id == 144 { Some(crate::tile::get_nbt(srv, x, y, z).map(|c| c.int("SkullType") as i16).unwrap_or(0)) } else { None };
     // 2001 블록 부서짐 효과 (소리·조각) — 부순 사람 빼고 (그 사람 클라는 스스로 낸다)
@@ -220,6 +310,7 @@ pub fn break_block(srv: &mut Server, x: i32, y: i32, z: i32, by: Option<usize>, 
         }
     }
     let creative = by.is_some_and(|i| srv.players[i].creative());
+    let held = by.and_then(|i| srv.players[i].inv.held_item().cloned());
     if let Some(i) = by {
         if !creative {
             // wn.a(afh) 부수기 허기 0.025
@@ -229,9 +320,19 @@ pub fn break_block(srv: &mut Server, x: i32, y: i32, z: i32, by: Option<usize>, 
         }
     }
     if drops && !creative && srv.level.rule_bool("doTileDrops") {
-        let held = by.and_then(|i| srv.players[i].inv.held_item().cloned());
         let r = srv.rand();
-        for it in crate::drops::drops(state, held.as_ref(), r) {
+        // ---- fin1165 ---- 부순 이가 없으면(destroyBlock) 도구 검사 없이
+        let mut list = crate::drops::drops_at(state, s16, held.as_ref(), r, by.is_some());
+        if let Some(n) = name16.as_deref() {
+            crate::drops::fix16(id, n, &mut list);
+        }
+        // ---- fin1165 ---- aea BlockBanner: 타일의 바탕색 = 손상값, 무늬는 BlockEntityTag (1.16 노획표 blocks/*_banner = copy_nbt Patterns)
+        if let Some(t) = banner.as_ref() {
+            if let Some(b) = crate::drops::banner_item(t, crate::flat::on()) {
+                list.push(b);
+            }
+        }
+        for it in list {
             entity::spawn_item(srv, x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5, it, true);
         }
         if let Some(d) = skull_type {
@@ -248,9 +349,13 @@ pub(super) fn damage_held_tool(srv: &mut Server, i: usize, block: u16) {
     let Some(it) = &mut p.inv.main[held] else { return };
     // zw.a(zx, adm, afh, cj, pr) onBlockDestroyed (dig.rs tool_wear)
     let Some(n) = crate::dig::tool_wear(it.id, block) else { return };
+    let before = it.clone();
     // zx.a(int, pr) damageItem → 내구성 (enchant::damage_item). 0 개가 되면 lg.b: wn.ca() 든 것 없앰
-    if crate::enchant::with_rng(|r| crate::enchant::damage_item(it, n, false, r)) {
+    let broken = crate::enchant::with_rng(|r| crate::enchant::damage_item(it, n, false, r));
+    let after_dmg = it.damage;
+    if broken {
         p.inv.main[held] = None;
     }
+    crate::v1122::advance::on_item_damaged(srv, i, &before, after_dmg);
     srv.send_slot(i, 36 + held as i16);
 }

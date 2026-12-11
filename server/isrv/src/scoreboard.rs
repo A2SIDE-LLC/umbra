@@ -40,6 +40,8 @@ pub struct Team {
     pub see_friendly_invisibles: bool,
     pub nametag: String,
     pub death_message: String,
+    /// ---- isrv12c ---- 1.12 bhm.a 충돌 규칙 (always·never·pushOtherTeams·pushOwnTeam)
+    pub collision: String,
     pub players: Vec<String>,
 }
 
@@ -55,6 +57,7 @@ impl Team {
             see_friendly_invisibles: true,
             nametag: "always".into(),
             death_message: "always".into(),
+            collision: "always".into(),
             players: Vec::new(),
         }
     }
@@ -272,6 +275,10 @@ pub fn load(dir: &std::path::Path) -> Scoreboard {
         if c.has("DeathMessageVisibility") {
             team.death_message = c.str("DeathMessageVisibility").to_string();
         }
+        // ---- isrv12c ---- bhl: CollisionRule (모르는 이름이면 그대로 always)
+        if c.has("CollisionRule") && COLLISION_RULES.contains(&c.str("CollisionRule")) {
+            team.collision = c.str("CollisionRule").to_string();
+        }
         for p in c.list("Players") {
             if let Some(n) = p.str() {
                 team.players.push(n.to_string());
@@ -331,6 +338,10 @@ pub fn save(dir: &std::path::Path, sb: &Scoreboard) -> std::io::Result<()> {
         c.set("SeeFriendlyInvisibles", Tag::Byte(t.see_friendly_invisibles as i8));
         c.set("NameTagVisibility", Tag::Str(t.nametag.clone()));
         c.set("DeathMessageVisibility", Tag::Str(t.death_message.clone()));
+        // ---- isrv12c ---- 1.12 서버만 (1.8.9 scoreboard.dat 모양 그대로)
+        if crate::ver::current().v19() {
+            c.set("CollisionRule", Tag::Str(t.collision.clone()));
+        }
         c.set("Players", Tag::List(8, t.players.iter().map(|p| Tag::Str(p.clone())).collect()));
         teams.push(Tag::Compound(c));
     }
@@ -413,8 +424,15 @@ pub fn team_packet(t: &Team, mode: i8) -> Out {
             p.string(pl);
         }
     }
+    // ---- isrv12c ---- 1.12 서버: 끝에 충돌 규칙 (v1122::wire 가 kl 자리로 옮김)
+    if (mode == 0 || mode == 2) && crate::ver::current().v19() {
+        p.string(&t.collision);
+    }
     p
 }
+
+/// ---- isrv12c ---- bhm.a 이름 (등록 순서)
+pub const COLLISION_RULES: [&str; 4] = ["always", "never", "pushOtherTeams", "pushOwnTeam"];
 
 /// hr(aul, players, 3|4) — S3E 팀에 사람 넣기/빼기
 pub fn team_players_packet(name: &str, players: &[String], mode: i8) -> Out {
@@ -826,8 +844,62 @@ fn players_cmd(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&
         };
         set_value(srv, &dst_who, &dst_obj, v);
         Ok(vec![tr::ok("commands.scoreboard.players.operation.success", &[])])
+    } else if eq(sub, "tag") && crate::ver::current() >= crate::ver::SrvVer::V1_12_2 {
+        // ---- iscmd ---- 1.12.2 dg.a(MinecraftServer, bn, String[], int) — players tag <entity> <add|remove|list> [tag] [dataTag]
+        if a.len() < 4 {
+            return Err(tr::usage("commands.scoreboard.players.tag.usage"));
+        }
+        players_tag12(srv, me, src, a)
     } else {
         Err(tr::usage("commands.scoreboard.players.usage"))
+    }
+}
+
+/// ---- iscmd ---- 1.12.2 dg.a(…, 2): f() 이름 → c() 엔티티 → list | add/remove (+ NBT 일치 검사)
+fn players_tag12(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&str]) -> R {
+    let who = take_name(srv, me, src, a[2])?;
+    let t = match crate::cmd_sel::one_entity(srv, me, src, a[2]) {
+        Ok(t) => t,
+        Err(e) => return Err(e),
+    };
+    let op = a[3];
+    let tags = crate::tags::get(srv, t);
+    if op == "list" {
+        let mut out = Vec::new();
+        if !tags.is_empty() {
+            // hp(…tag.list, 이름) 진녹(a.c) + ho(i.a(Object[]) joinNiceString) — 둘 다 sender.a 직접
+            out.push(tr::direct_colored("commands.scoreboard.players.tag.list", &[tr::s(&who)], "dark_green"));
+            let refs: Vec<&str> = tags.iter().map(|s| s.as_str()).collect();
+            out.push(tr::direct(serde_json::json!({ "text": crate::cmd::nice_join(&refs) })));
+        }
+        // bp.a.e QueryResult = 개수
+        crate::cmd::set_query(srv, tags.len() as i32);
+        return Ok(out);
+    }
+    if a.len() < 5 {
+        return Err(tr::usage("commands.scoreboard.players.tag.usage"));
+    }
+    let tag = a[4];
+    if a.len() > 5 {
+        // gp.a(i.a(args, 5)) 와 gj.a(want, entityToNBT, true)
+        let want = crate::snbt::parse(&a[5..].join(" ")).map_err(|e| tr::err("commands.scoreboard.players.tag.tagError", &[tr::s(e)]))?;
+        let have = crate::cmd_run::entity_nbt(srv, t);
+        if !crate::cmd_run::nbt_matches(&want, &have) {
+            return Err(tr::err("commands.scoreboard.players.tag.tagMismatch", &[tr::s(&who)]));
+        }
+    }
+    if op == "add" {
+        if !crate::tags::add(srv, t, tag) {
+            return Err(tr::err("commands.scoreboard.players.tag.tooMany", &[tr::s(crate::tags::MAX)]));
+        }
+        Ok(vec![tr::ok("commands.scoreboard.players.tag.success.add", &[tr::s(tag)])])
+    } else if op == "remove" {
+        if !crate::tags::remove(srv, t, tag) {
+            return Err(tr::err("commands.scoreboard.players.tag.notFound", &[tr::s(tag)]));
+        }
+        Ok(vec![tr::ok("commands.scoreboard.players.tag.success.remove", &[tr::s(tag)])])
+    } else {
+        Err(tr::usage("commands.scoreboard.players.tag.usage"))
     }
 }
 
@@ -863,6 +935,13 @@ fn team_color(s: &str) -> Option<i8> {
 }
 
 /// auq.a.a(): EnumVisible 이름 HashMap 의 열쇠 순서
+/// ---- isrv12c ---- bhm.a.a(): g.keySet() (HashMap 순서)
+fn collision_names() -> Vec<String> {
+    let mut v: Vec<String> = COLLISION_RULES.iter().map(|s| s.to_string()).collect();
+    tr::java_hash_order(&mut v, |s| s.as_str());
+    v
+}
+
 fn visibility_names() -> Vec<String> {
     let mut v: Vec<String> = ["always", "never", "hideForOtherTeams", "hideForOwnTeam"].iter().map(|s| s.to_string()).collect();
     tr::java_hash_order(&mut v, |s| s.as_str());
@@ -1037,12 +1116,15 @@ fn teams_cmd(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&st
             "seefriendlyinvisibles" => 2,
             "nametagvisibility" => 3,
             "deathmessagevisibility" => 4,
+            // ---- isrv12c ---- 1.12 dg collisionRule
+            "collisionrule" if srv.props.ver.v19() => 5,
             _ => return Err(tr::usage("commands.scoreboard.teams.option.usage")),
         };
         if a.len() == 4 {
             return Err(match kind {
                 0 => no_value(color_values()),
                 1 | 2 => no_value(tf()),
+                5 => no_value(collision_names()),
                 _ => no_value(visibility_names()),
             });
         }
@@ -1064,6 +1146,12 @@ fn teams_cmd(srv: &mut Server, me: Option<usize>, src: (f64, f64, f64), a: &[&st
                 } else {
                     t.see_friendly_invisibles = eq(val, "true");
                 }
+            }
+            5 => {
+                if !COLLISION_RULES.contains(&val) {
+                    return Err(no_value(collision_names()));
+                }
+                t.collision = val.to_string();
             }
             _ => {
                 if !["always", "never", "hideForOtherTeams", "hideForOwnTeam"].contains(&val) {
