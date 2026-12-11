@@ -10,7 +10,7 @@
 
 月蝕 Eklise との関係：Umbra は Eklise（Minecraft 1.8.9 の Rust 製クライアント）の内蔵・専用サーバーとして育ちました。**クライアントは別で非公開**で、このリポジトリにはサーバーだけが入っています。バニラのクライアントでも接続できます（バニラのプロトコルにそのまま従っています）。
 
-> ライセンス未定（現在、すべての権利を保有）
+> ライセンス：サーバーは AGPL-3.0（モッド例外付き）、SDK とサンプルは MIT または Apache-2.0。[ライセンス](#ライセンス)を参照。
 
 ## 構成
 
@@ -83,4 +83,16 @@ cargo run --release -p mc189-isrv --example serve   # サンプルのサーバ�
 
 ## ライセンス
 
-ライセンス未定（現在、すべての権利を保有）
+- サーバー本体：[GNU AGPL-3.0](LICENSE) に[モッド例外](LICENSE-EXCEPTION.md)を付けたもの。改造したサーバーを配布したり、**ネットワーク越しに公開して動かしたり**する場合は、そのソース全体を同じライセンスで公開する必要があります。
+- モッド例外：Veil ABI やサーバープラグインの仕組みだけでやり取りするモッド・プラグインは Umbra の派生物ではありません。作者は自由にライセンスを決められます（非公開でも構いません）。
+- `mods-sdk/`・`mods-examples/`：[MIT](LICENSE-MIT) または [Apache-2.0](LICENSE-APACHE) のどちらかを選べます。
+- `data/` のバニラから抜き出した表は、A2SIDE LLC のライセンスの対象外です。
+- 「Umbra」の名前とロゴ（`assets/`）はすべての権利を A2SIDE LLC が保有しています。フォークでは別の名前とロゴを使ってください。
+- 詳しくは [NOTICE.md](NOTICE.md) を見てください。
+
+---
+
+<p align="center">
+  <sub>開発</sub><br>
+  <a href="https://a2side.com"><img src="assets/a2side.png" alt="A2SIDE" width="200"></a>
+</p>

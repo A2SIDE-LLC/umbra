@@ -10,7 +10,7 @@
 
 月蝕 Eklise와의 관계: Umbra는 Eklise(러스트로 만든 마인크래프트 1.8.9 클라이언트)의 내장·전용 서버로 자랐습니다. **클라이언트는 따로 있고 비공개**이며, 이 저장소에는 서버만 들어 있습니다. 바닐라 클라이언트로도 접속할 수 있습니다(바닐라 프로토콜을 그대로 따릅니다).
 
-> 라이선스 미정(현재 모든 권리 보유)
+> 라이선스: 서버는 AGPL-3.0(모드 예외 포함), SDK와 예제는 MIT 또는 Apache-2.0. [라이선스](#라이선스)를 보세요.
 
 ## 구성
 
@@ -83,4 +83,16 @@ cargo run --release -p mc189-isrv --example serve   # 예제 서버 실행 프�
 
 ## 라이선스
 
-라이선스 미정(현재 모든 권리 보유)
+- 서버 본체: [GNU AGPL-3.0](LICENSE)에 [모드 예외](LICENSE-EXCEPTION.md)를 붙였습니다. 고친 서버를 배포하거나 **네트워크로 남에게 열어 돌리면** 그 소스 전체를 같은 라이선스로 공개해야 합니다.
+- 모드 예외: Veil ABI나 서버 플러그인 방식으로만 주고받는 모드·플러그인은 Umbra의 파생물이 아닙니다. 만든 사람이 라이선스를 자유롭게 정할 수 있습니다(비공개도 됩니다).
+- `mods-sdk/`·`mods-examples/`: [MIT](LICENSE-MIT)와 [Apache-2.0](LICENSE-APACHE) 중 골라 쓸 수 있습니다.
+- `data/`의 바닐라에서 뽑은 표는 A2SIDE LLC 라이선스 대상이 아닙니다.
+- 「Umbra」 이름과 로고(`assets/`)는 A2SIDE LLC가 모든 권리를 가집니다. 포크는 다른 이름과 로고를 써야 합니다.
+- 자세한 내용은 [NOTICE.md](NOTICE.md)를 보세요.
+
+---
+
+<p align="center">
+  <sub>개발</sub><br>
+  <a href="https://a2side.com"><img src="assets/a2side.png" alt="A2SIDE" width="200"></a>
+</p>

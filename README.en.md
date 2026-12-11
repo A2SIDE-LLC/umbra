@@ -10,7 +10,7 @@ You pick 1.7.10, 1.12.2 or 1.16.5 with `eklise-version` when starting the server
 
 Relationship to 月蝕 Eklise: Umbra grew up as the built-in, dedicated server of Eklise (a Minecraft 1.8.9 client written in Rust). **The client is separate and private**; this repository contains only the server. Vanilla clients can connect too (Umbra follows the vanilla protocol exactly).
 
-> License not decided yet (all rights currently reserved)
+> License: the server is AGPL-3.0 (with a mod exception); the SDK and examples are MIT or Apache-2.0. See [License](#license).
 
 ## Structure
 
@@ -83,4 +83,16 @@ The tables in `data/` (recipes, block sound names, collision boxes, physics, pis
 
 ## License
 
-License not decided yet (all rights currently reserved)
+- Server: [GNU AGPL-3.0](LICENSE) with a [mod exception](LICENSE-EXCEPTION.md). If you distribute a modified server **or run it for others over a network**, you must publish its full source under the same license.
+- Mod exception: mods and plugins that talk to Umbra only through the Veil ABI or the server plugin interface are not derived works of Umbra. Their authors may choose any license, including proprietary ones.
+- `mods-sdk/` and `mods-examples/`: [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+- The vanilla-extracted tables in `data/` are not covered by any license from A2SIDE LLC.
+- The Umbra name and logo (`assets/`) are all rights reserved by A2SIDE LLC. Forks must use their own name and logo.
+- See [NOTICE.md](NOTICE.md) for details.
+
+---
+
+<p align="center">
+  <sub>Developed by</sub><br>
+  <a href="https://a2side.com"><img src="assets/a2side.png" alt="A2SIDE" width="200"></a>
+</p>
